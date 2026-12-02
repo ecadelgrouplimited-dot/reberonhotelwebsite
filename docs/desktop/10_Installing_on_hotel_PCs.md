@@ -121,6 +121,46 @@ In The House on the terminal, **This computer** (title bar icon):
 Kitchen tickets print on the printer whose **stations** match the outlet (POS settings → outlet →
 station: Kitchen, Bar, …).
 
+## 7a. Barcode scanners
+
+Any USB or Bluetooth barcode scanner works — The House needs no driver or setting for it. Plug it
+in (or pair it), and check it once:
+
+1. Open Notepad and scan a product. The number must appear **in full** and the cursor must jump
+   to the **next line**. If not, scan the setup codes in the scanner's manual:
+   - **USB keyboard (HID) mode** — not "virtual COM" / serial mode.
+   - **Keyboard language: US** — with another layout the digits come out as symbols.
+   - **Suffix: Enter (CR)** — usually the factory setting. (Tab works too.)
+2. In The House, POS → any outlet: scan a product that's on the menu — it beeps and goes on the bill.
+
+Scanning works wherever the cursor is; nothing needs to be clicked first.
+
+**Giving products their barcodes** (once per product, by whoever manages stock):
+
+- **Inventory → Add SKU / Edit**: scan into **Barcodes**. A crate or carton usually has its own
+  barcode: add it too and set **one scan = 24 units** (or however many it holds).
+- The POS menu item for it: **Manage menu → the item → Deduct from stock item**. Its barcodes
+  then sell it at every outlet that links that stock item. A product sold but not stocked (or a
+  different barcode) can have its own: **Barcodes** in the menu item.
+- A barcode can belong to only one product; The House says which product already has it.
+
+**Using it:**
+
+| Where | Do | What happens |
+|---|---|---|
+| POS | Scan | The item goes on the bill (a crate's barcode adds the whole crate). Unknown → *Add it to the menu* (not in till mode) |
+| POS | Type the number under the barcode in **Search** + Enter | Same as a scan, for a label that won't read |
+| Inventory → **Scan stock** → *Receive a delivery* | Scan everything that came; fill in supplier and delivery note; **Record delivery** | Stock goes up; one movement per item; optional new unit cost |
+| Inventory → **Scan stock** → *Count stock* | Scan every item on the shelf (or type the count); **Save count** | Each listed item is set to what was counted; items not scanned are left alone |
+| Inventory → Scan stock | Scan something new | It waits under *A barcode we don't know yet*: **New item** or **It's an item we have** |
+
+The list in *Scan stock* is kept on the computer until it's recorded, so a half-done count
+survives closing the window or a power cut. Offline, a delivery or count is saved on the computer
+and sent when the connection is back.
+
+On a **phone or tablet** (The House in the browser), the **Camera** button scans with the camera
+instead.
+
 ## 8. Front desk and office PCs
 
 Install as in §5. Add the A4 printer as a normal Windows printer (documents print through the
@@ -137,6 +177,7 @@ On every computer:
 - [ ] Printers: test page; a POS bill prints on the receipt printer; a kitchen ticket prints in the kitchen.
 - [ ] Cash drawer opens on a cash payment and with **No sale** (PIN).
 - [ ] Customer display shows the total, the cash given and the change.
+- [ ] Barcode scanner (if any): scanning a product puts it on the bill.
 - [ ] Till mode / Kitchen screen comes back after a restart.
 - [ ] This computer → Updates → **Check for updates** says it's the latest version.
 
@@ -164,6 +205,8 @@ first (Your account → Sign out) so its offline changes are sent.
 | The House says Offline but the internet works | This computer → Server → Test and save; check `https://reberonhotel.com` opens in Edge |
 | A printer doesn't print | Test page from This computer; for network printers check the IP; for Installed printers print a Windows test page first |
 | Customer display shows nothing | Try the other COM ports and 9600 baud; check its cable |
+| A scan does nothing, or types odd symbols | Scanner in USB keyboard mode, US layout, Enter suffix (§7a); test in Notepad |
+| A scan says "No product has the barcode …" | Give that product its barcode (Inventory → Edit → Barcodes) |
 | No sound on the kitchen screen | Turn the speakers on and the Windows volume up; click the screen once after starting |
 | A print window won't close (version 1.0.0 only) | Quit The House from the tray (or Task Manager); it updates itself to a fixed version |
 | Anything else | This computer → Diagnostics → Copy report, and send it to Ecadel Group support |

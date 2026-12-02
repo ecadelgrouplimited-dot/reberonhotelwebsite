@@ -16,3 +16,6 @@ storage
 apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen/schemas
 apps/desktop/release-*/
+
+# Barcode reader copied from node_modules at dev/build (scripts/vendor-zxing.mjs)
+apps/admin/public/vendor/

@@ -666,3 +666,92 @@ describe('movement V: POS, health club, quotations, inventory & requisitions', (
     assert.equal(checkSpam.status, 404);
   });
 });
+
+describe('barcodes: scan and sell, scan to receive and count (ADR-057)', () => {
+  test('barcodes are normalised, unique, inherited by the menu, and drive receive/count batches', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const sku = `TEST-BC-${Date.now().toString(36).toUpperCase()}`;
+    // 12-digit UPC-A is stored as its EAN-13; a typo in the check digit is refused.
+    const bad = await owner.post('/admin/inventory/items', {
+      sku, name: 'TEST Soda 500ml', category: 'BEVERAGE', department: 'BAR', unit: 'BOTTLE', onHand: 10, parLevel: 5,
+      barcodes: [{ code: '5449000000997', packQuantity: 1 }],
+    });
+    assert.equal(bad.status, 422, 'wrong check digit');
+    const inv = await owner.post('/admin/inventory/items', {
+      sku, name: 'TEST Soda 500ml', category: 'BEVERAGE', department: 'BAR', unit: 'BOTTLE', onHand: 10, parLevel: 5,
+      barcodes: [
+        { code: ' 036000291452 ', packQuantity: 1 },
+        { code: '5449000000996', packQuantity: 24, label: 'TEST crate' },
+      ],
+    });
+    assert.equal(inv.status, 201, JSON.stringify(inv.body));
+    assert.deepEqual(inv.body.barcodes.map((b: { code: string }) => b.code).sort(), ['0036000291452', '5449000000996']);
+    let posItemId: string | null = null;
+    let inv2Id: string | null = null;
+    try {
+      // The same code on a second item is refused, naming the first.
+      const dup = await owner.post('/admin/inventory/items', {
+        sku: `${sku}-2`, name: 'TEST Other', category: 'BEVERAGE', department: 'BAR', barcodes: [{ code: '0036000291452' }],
+      });
+      assert.equal(dup.status, 400);
+      assert.match(dup.body.detail, /TEST Soda 500ml/);
+
+      // A menu item linked to the stock item sells by its barcodes; its own code is kept too.
+      const outlets = (await owner.get('/admin/pos/outlets')).body as { id: string; code: string; categories: { id: string }[] }[];
+      const bar = outlets.find((o) => o.code === 'BAR') ?? outlets[0]!;
+      const pos = await owner.post('/admin/pos/items', {
+        categoryId: bar.categories[0]!.id, sku: `${sku}-POS`, name: 'TEST Soda', priceMinorUGX: '3000',
+        inventoryItemId: inv.body.id, barcodes: ['5449000000996', '96385074'],
+      });
+      assert.equal(pos.status, 201, JSON.stringify(pos.body));
+      posItemId = pos.body.id;
+      const menu = (await owner.get('/admin/pos/outlets')).body as { categories: { items: { id: string; barcodes: { code: string; fromStock: boolean; packQuantity: number }[] }[] }[] }[];
+      const sold = menu.flatMap((o) => o.categories.flatMap((c) => c.items)).find((i) => i.id === posItemId)!;
+      // The crate code wasn't stored twice: it comes from the stock item.
+      assert.deepEqual(
+        sold.barcodes.map((b) => `${b.code}:${b.fromStock ? 'stock' : 'own'}:${b.packQuantity}`).sort(),
+        ['0036000291452:stock:1', '5449000000996:stock:24', '96385074:own:1'],
+      );
+      // A stock item can't take the menu item's own code from another product…
+      const inv2 = await owner.post('/admin/inventory/items', { sku: `${sku}-3`, name: 'TEST Third', category: 'BEVERAGE', department: 'BAR' });
+      inv2Id = inv2.body.id;
+      const steal = await owner.patch(`/admin/inventory/items/${inv2Id}`, { barcodes: [{ code: '96385074' }] });
+      assert.equal(steal.status, 400);
+      // …but its own stock item can (the code moves to where both use it).
+      const move = await owner.patch(`/admin/inventory/items/${inv.body.id}`, {
+        barcodes: [...inv.body.barcodes, { code: '96385074', packQuantity: 1 }],
+      });
+      assert.equal(move.status, 200, JSON.stringify(move.body));
+      assert.equal(move.body.barcodes.length, 3);
+
+      // Receive: two lines for the same item add up; unit cost updates.
+      const rec = await owner.post('/admin/inventory/receive', {
+        reference: 'TEST-DN-1', supplier: 'TEST Supplier',
+        lines: [{ itemId: inv.body.id, quantity: 24, unitCostMinor: '2100' }, { itemId: inv.body.id, quantity: 2 }],
+      });
+      assert.equal(rec.status, 201, JSON.stringify(rec.body));
+      assert.deepEqual(rec.body.lines.map((l: { before: number; after: number; quantity: number }) => [l.before, l.quantity, l.after]), [[10, 26, 36]]);
+
+      // Count: set to what's on the shelf, one adjustment movement.
+      const cnt = await owner.post('/admin/inventory/count', { lines: [{ itemId: inv.body.id, actualCount: 33 }, { itemId: inv2Id, actualCount: 0 }] });
+      assert.equal(cnt.status, 201, JSON.stringify(cnt.body));
+      const after = (await owner.get('/admin/inventory')).body.items.find((i: { id: string }) => i.id === inv.body.id);
+      assert.equal(after.onHand, 33);
+      assert.equal(after.unitCostMinor, '2100');
+      const moves = (await owner.get(`/admin/inventory/items/${inv.body.id}/movements`)).body as { type: string; quantity: number; balanceAfter: number }[];
+      assert.deepEqual(moves.slice(0, 2).map((m) => [m.type, m.quantity, m.balanceAfter]), [['ADJUSTMENT', 3, 33], ['STOCK_IN', 26, 36]]);
+
+      // Front desk can't receive stock (the API enforces roles).
+      const desk = await as('desk@reberonhotel.com');
+      assert.equal((await desk.post('/admin/inventory/receive', { lines: [{ itemId: inv.body.id, quantity: 1 }] })).status, 403);
+    } finally {
+      if (posItemId) await owner.del(`/admin/pos/items/${posItemId}`);
+      if (inv2Id) await owner.del(`/admin/inventory/items/${inv2Id}`);
+      await owner.del(`/admin/inventory/items/${inv.body.id}`);
+    }
+    // Deleting the items took their barcodes with them: the code is free again.
+    const again = await owner.post('/admin/inventory/items', { sku: `${sku}-4`, name: 'TEST Again', category: 'BEVERAGE', department: 'BAR', barcodes: [{ code: '5449000000996' }] });
+    assert.equal(again.status, 201);
+    await owner.del(`/admin/inventory/items/${again.body.id}`);
+  });
+});

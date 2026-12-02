@@ -21,6 +21,8 @@ import {
   zCreateRequisitionInput,
   zHandoverPosShiftInput,
   zRecordStockMovementInput,
+  zReceiveStockInput,
+  zStockCountBatchInput,
   zReviewRequisitionInput,
   zSettlePosOrderInput,
   zTogglePosItemInput,
@@ -418,6 +420,24 @@ export class OperationsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.ops.recordStockMovement(body, user);
+  }
+
+  @Post('inventory/receive')
+  @Requires('inventory:manage')
+  receiveStock(
+    @Body(new ZodPipe(zReceiveStockInput)) body: z.infer<typeof zReceiveStockInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.receiveStock(body, user);
+  }
+
+  @Post('inventory/count')
+  @Requires('inventory:manage')
+  countStock(
+    @Body(new ZodPipe(zStockCountBatchInput)) body: z.infer<typeof zStockCountBatchInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.countStockBatch(body, user);
   }
 
   /* ───── Inventory Categories ───── */

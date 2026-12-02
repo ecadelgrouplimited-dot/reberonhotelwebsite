@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -24,6 +24,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ScanBarcode,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -54,6 +55,9 @@ import { useRouter as useNavRouter } from 'next/navigation';
 import * as SI from 'lucide-react';
 import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
 import { SelectInput, TextInput } from '@/components/ui/field';
+import { BarcodeField, type BarcodeRow } from '@/components/ui/barcode-field';
+import { StockScanDialog, type ScanMode } from '@/components/inventory/stock-scan';
+import { useBarcodeScanner } from '@/lib/barcode-scan';
 
 const CATEGORY_SHORT: Record<InventoryCategory, string> = {
   LINEN_GYM: 'Gym Linen (Moss)',
@@ -101,8 +105,13 @@ export default function InventoryPage() {
   const [moveItem, setMoveItem] = useState<InventoryItemDTO | null>(null);
   const [deletingItem, setDeletingItem] = useState<InventoryItemDTO | null>(null);
   const [newSkuOpen, setNewSkuOpen] = useState(false);
+  // Scan stock (ADR-057): the sheet, the scan that opened it, and a new item started from a scan.
+  const [scan, setScan] = useState<{ mode: ScanMode; code?: string } | null>(null);
+  const [createFor, setCreateFor] = useState<{ code: string; resolve: (it: InventoryItemDTO | null) => void } | null>(null);
   useScreenActions('Inventory', [
     { label: 'New stock item', icon: SI.Plus, key: 'n', onSelect: () => setNewSkuOpen(true) },
+    { label: 'Receive a delivery (scan)', icon: SI.ScanBarcode, key: 'r', onSelect: () => setScan({ mode: 'RECEIVE' }) },
+    { label: 'Count stock (scan)', icon: SI.ClipboardCheck, key: 'c', onSelect: () => setScan({ mode: 'COUNT' }) },
     { label: 'Find an item', icon: SI.Search, key: 'f', onSelect: focusSearch },
     { kind: 'separator' },
     { label: 'Below par level', icon: SI.TriangleAlert, key: 'l', onSelect: () => { setTab('ALL'); setStockStatusFilter('LOW'); } },
@@ -140,6 +149,11 @@ export default function InventoryPage() {
   const sum = data?.summary;
   const items = data?.items ?? [];
 
+  // A scan anywhere on this screen opens the scan sheet with that item on it.
+  const anyDialog = !!(scan || createFor || newSkuOpen || editingItem || countingItem || moveItem || deletingItem || selectedItem);
+  useBarcodeScanner((code) => setScan({ mode: 'RECEIVE', code }), { enabled: can('inventory:manage') && !anyDialog && !!data });
+  const barcodeOwner = (code: string, except?: string) => items.find((i) => i.id !== except && i.barcodes.some((b) => b.code === code))?.name ?? null;
+
   const totalInventoryValuationMinor = useMemo(() => {
     return items.reduce((acc, i) => acc + BigInt(i.onHand) * BigInt(i.unitCostMinor), 0n);
   }, [items]);
@@ -157,6 +171,7 @@ export default function InventoryPage() {
         return (
           it.name.toLowerCase().includes(q) ||
           it.sku.toLowerCase().includes(q) ||
+          it.barcodes.some((b) => b.code.toLowerCase().includes(q)) ||
           it.department.toLowerCase().includes(q) ||
           (it.location ?? '').toLowerCase().includes(q)
         );
@@ -233,6 +248,15 @@ export default function InventoryPage() {
                   onClick={() => setNewSkuOpen(true)}
                 >
                   Add SKU
+                </Button>
+                <Button
+                  size="sm"
+                  variant="dark"
+                  icon={<ScanBarcode className="size-3.5" />}
+                  onClick={() => setScan({ mode: 'RECEIVE' })}
+                  title="Receive a delivery or count stock with a barcode scanner or the camera"
+                >
+                  Scan stock
                 </Button>
                 <Button
                   size="sm"
@@ -704,6 +728,7 @@ export default function InventoryPage() {
       {editingItem && (
         <EditInventoryItemDialog
           item={editingItem}
+          barcodeOwner={(c) => barcodeOwner(c, editingItem.id)}
           open={!!editingItem}
           onClose={() => setEditingItem(null)}
           onSuccess={() => {
@@ -740,14 +765,32 @@ export default function InventoryPage() {
         />
       )}
 
-      {/* Create New SKU Dialog */}
+      {/* Create New SKU Dialog (also for a barcode scanned that no item has yet) */}
       <CreateInventoryItemDialog
-        open={newSkuOpen}
-        onClose={() => setNewSkuOpen(false)}
-        onSuccess={() => {
+        open={newSkuOpen || !!createFor}
+        initialBarcode={createFor?.code}
+        barcodeOwner={(c) => barcodeOwner(c)}
+        onClose={() => {
           setNewSkuOpen(false);
+          createFor?.resolve(null);
+          setCreateFor(null);
+        }}
+        onSuccess={(it) => {
+          setNewSkuOpen(false);
+          createFor?.resolve(it);
+          setCreateFor(null);
           qc.invalidateQueries({ queryKey: ['inventory'] });
         }}
+      />
+
+      <StockScanDialog
+        open={!!scan}
+        items={items}
+        initialMode={scan?.mode ?? 'RECEIVE'}
+        firstCode={scan?.code}
+        onClose={() => setScan(null)}
+        onDone={() => qc.invalidateQueries({ queryKey: ['inventory'] })}
+        onCreateItem={(code) => new Promise((resolve) => setCreateFor({ code, resolve }))}
       />
     </div>
   );
@@ -1076,8 +1119,10 @@ function EditInventoryItemDialog({
   open,
   onClose,
   onSuccess,
+  barcodeOwner,
 }: {
   item: InventoryItemDTO;
+  barcodeOwner?: (code: string) => string | null;
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
@@ -1092,6 +1137,7 @@ function EditInventoryItemDialog({
   );
   const [location, setLocation] = useState(item.location ?? '');
   const [condition, setCondition] = useState(item.condition ?? 'GOOD');
+  const [barcodes, setBarcodes] = useState<BarcodeRow[]>(item.barcodes);
 
   const m = useMutation({
     mutationFn: () =>
@@ -1104,6 +1150,7 @@ function EditInventoryItemDialog({
         unitCostMinor: toMinorStr(unitCostMajor, 'UGX') ?? '0',
         location: location.trim() || null,
         condition: condition.trim(),
+        barcodes,
       }),
     onSuccess: () => {
       toast.success(`SKU ${item.sku} updated`);
@@ -1206,6 +1253,14 @@ function EditInventoryItemDialog({
             <option value="DISCARD">Pending Discard</option>
           </SelectInput>
         </div>
+
+        <BarcodeField
+          value={barcodes}
+          onChange={setBarcodes}
+          withPack
+          takenBy={(c) => barcodeOwner?.(c) ?? null}
+          hint="Scan every barcode this item comes with — the bottle's, and the crate's (set how many units the crate holds)."
+        />
       </div>
     </Dialog>
   );
@@ -1316,10 +1371,15 @@ function CreateInventoryItemDialog({
   open,
   onClose,
   onSuccess,
+  initialBarcode,
+  barcodeOwner,
 }: {
   open: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (item: InventoryItemDTO) => void;
+  /** Started from a scan: the barcode is on it, and it starts at 0 (the scan sheet adds the units) */
+  initialBarcode?: string;
+  barcodeOwner?: (code: string) => string | null;
 }) {
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
@@ -1330,10 +1390,24 @@ function CreateInventoryItemDialog({
   const [parLevel, setParLevel] = useState('20');
   const [unitCostMajor, setUnitCostMajor] = useState('5000');
   const [location, setLocation] = useState('');
+  const [barcodes, setBarcodes] = useState<BarcodeRow[]>([]);
+
+  // Fresh form each time it opens; from a scan, with that barcode and nothing on hand yet.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      setSku(initialBarcode && initialBarcode.length <= 40 ? initialBarcode : '');
+      setName('');
+      setLocation('');
+      setOnHand(initialBarcode ? '0' : '50');
+      setBarcodes(initialBarcode ? [{ code: initialBarcode, packQuantity: 1, label: null }] : []);
+    }
+    wasOpen.current = open;
+  }, [open, initialBarcode]);
 
   const m = useMutation({
     mutationFn: () =>
-      post('/inventory/items', {
+      post<InventoryItemDTO>('/inventory/items', {
         sku: sku.trim().toUpperCase(),
         name: name.trim(),
         category,
@@ -1343,10 +1417,11 @@ function CreateInventoryItemDialog({
         parLevel: Number(parLevel) || 0,
         unitCostMinor: toMinorStr(unitCostMajor, 'UGX') ?? '0',
         location: location.trim() || undefined,
+        barcodes,
       }),
-    onSuccess: () => {
+    onSuccess: (it) => {
       toast.success(`Added SKU ${sku.toUpperCase()}`);
-      onSuccess();
+      onSuccess(it);
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not create item'),
   });
@@ -1452,6 +1527,14 @@ function CreateInventoryItemDialog({
             onChange={(e) => setLocation(e.target.value)}
           />
         </div>
+
+        <BarcodeField
+          value={barcodes}
+          onChange={setBarcodes}
+          withPack
+          takenBy={(c) => barcodeOwner?.(c) ?? null}
+          hint={initialBarcode ? 'From your scan. Add the crate’s barcode too, if it has one.' : 'Scan the product’s barcode so it can be received, counted and sold by scanning.'}
+        />
       </div>
     </Dialog>
   );

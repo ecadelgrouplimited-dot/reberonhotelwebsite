@@ -72,7 +72,9 @@ import {
 } from '@/components/pos/pos-kit';
 import { BillCard, KitchenBoard } from '@/components/pos/boards';
 import { SettleDialog } from '@/components/pos/settle-dialog';
-import { CategoryDialog, MenuItemDialog, type PosStockItem } from '@/components/pos/menu-dialogs';
+import { CategoryDialog, MenuItemDialog, type BarcodeOwner, type PosStockItem } from '@/components/pos/menu-dialogs';
+import { normalizeBarcode } from '@reberon/contracts';
+import { scanBeep, useBarcodeScanner } from '@/lib/barcode-scan';
 import { ShiftDialog } from '@/components/pos/shift-dialog';
 import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as _Wallet } from 'lucide-react';
 import { useScreenActions } from '@/components/os/screen-actions';
@@ -147,7 +149,7 @@ export default function PosPage() {
 
   // Dialogs
   const [settleOrder, setSettleOrder] = useState<PosOrderDTO | null>(null);
-  const [itemDialog, setItemDialog] = useState<{ item: PosItemDTO | null } | null>(null);
+  const [itemDialog, setItemDialog] = useState<{ item: PosItemDTO | null; barcode?: string } | null>(null);
   const [catOpen, setCatOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [deletingMenuItem, setDeletingMenuItem] = useState<PosItemDTO | null>(null);
@@ -179,7 +181,7 @@ export default function PosPage() {
   const { data: stockItems } = useQuery({
     queryKey: ['pos', 'stock-items'],
     queryFn: () => get<PosStockItem[]>('/pos/stock-items'),
-    enabled: manage,
+    enabled: manage || !!itemDialog,
   });
 
   const currentOutlet = useMemo(
@@ -231,6 +233,7 @@ export default function PosPage() {
             !q ||
             it.name.toLowerCase().includes(q) ||
             it.sku.toLowerCase().includes(q) ||
+            it.barcodes.some((b) => b.code.toLowerCase().includes(q)) ||
             (it.description ?? '').toLowerCase().includes(q),
         )
         .map((it) => ({ ...it, dot: CATEGORY_DOTS[ci % CATEGORY_DOTS.length]! })),
@@ -355,17 +358,89 @@ export default function PosPage() {
   }, [view]);
 
   // ── Cart handlers ──
-  const addToCart = (item: PosItemDTO) => {
-    if (!item.isAvailable) return toast.error(`${item.name} is sold out`);
-    if (unitPrice(item, currency) === null) return toast.error(`${item.name} has no ${currency} price`);
+  const addToCart = (item: PosItemDTO, qty = 1): boolean => {
+    if (!item.isAvailable) {
+      toast.error(`${item.name} is sold out`);
+      return false;
+    }
+    if (unitPrice(item, currency) === null) {
+      toast.error(`${item.name} has no ${currency} price`);
+      return false;
+    }
     setCart((prev) => {
       const idx = prev.findIndex((x) => x.item.id === item.id);
-      if (idx < 0) return [...prev, { item, quantity: 1, notes: '' }];
+      if (idx < 0) return [...prev, { item, quantity: qty, notes: '' }];
       const copy = [...prev];
-      copy[idx] = { ...copy[idx]!, quantity: copy[idx]!.quantity + 1 };
+      copy[idx] = { ...copy[idx]!, quantity: copy[idx]!.quantity + qty };
       return copy;
     });
+    return true;
   };
+
+  // ── Scan and sell (ADR-057) ──
+  // Every barcode on every outlet's menu, from the menu already loaded: a scan resolves at once,
+  // and offline too. A menu item's own barcode beats one it has through its stock item.
+  const scanIndex = useMemo(() => {
+    const map = new Map<string, { item: PosItemDTO; outlet: PosOutletDTO; pack: number; own: boolean }[]>();
+    for (const o of outlets ?? [])
+      for (const c of o.categories)
+        for (const it of c.items)
+          for (const b of it.barcodes) {
+            const list = map.get(b.code) ?? [];
+            list.push({ item: it, outlet: o, pack: b.packQuantity, own: !b.fromStock });
+            map.set(b.code, list);
+          }
+    for (const list of map.values()) list.sort((a, b) => Number(b.own) - Number(a.own) || Number(b.item.isAvailable) - Number(a.item.isAvailable));
+    return map;
+  }, [outlets]);
+
+  const barcodeOwner = (code: string): BarcodeOwner | null => {
+    const st = stockItems?.find((s) => s.barcodes.some((b) => b.code === code));
+    if (st) return { kind: 'stock', id: st.id, name: st.name };
+    const own = scanIndex.get(code)?.find((h) => h.own);
+    return own ? { kind: 'menu', id: own.item.id, name: own.item.name } : null;
+  };
+
+  const onScan = async (code: string) => {
+    if (!currentOutlet) return;
+    if (view !== 'SELL') setView('SELL');
+    const hits = scanIndex.get(code) ?? [];
+    const here = hits.filter((h) => h.outlet.id === currentOutlet.id);
+    if (here.length) {
+      const h = here[0]!;
+      if (addToCart(h.item, h.pack)) {
+        scanBeep('ok');
+        toast.success(h.pack > 1 ? `${h.pack} × ${h.item.name}` : h.item.name, { id: 'pos-scan', duration: 1500 });
+      } else scanBeep('error');
+      return;
+    }
+    scanBeep('unknown');
+    if (hits.length) {
+      const names = [...new Set(hits.map((h) => h.outlet.name))].join(' and ');
+      toast.error(`${hits[0]!.item.name} is sold at ${names}, not ${currentOutlet.name}`, { id: 'pos-scan' });
+      return;
+    }
+    // Not on any menu. Is it a stock item that just isn't for sale yet?
+    let stock: PosStockItem | undefined;
+    try {
+      const list = await qc.fetchQuery({ queryKey: ['pos', 'stock-items'], queryFn: () => get<PosStockItem[]>('/pos/stock-items'), staleTime: 60_000 });
+      stock = list.find((s) => s.barcodes.some((b) => b.code === code));
+    } catch {
+      /* offline with nothing cached: treat as unknown */
+    }
+    const addable = !till && currentOutlet.categories.length > 0;
+    toast.error(stock ? `${stock.name} is in stock but not on the ${currentOutlet.name} menu` : `No product has the barcode ${code}`, {
+      id: 'pos-scan',
+      duration: 8000,
+      ...(addable
+        ? { action: { label: stock ? 'Put it on the menu' : 'Add it to the menu', onClick: () => setItemDialog({ item: null, barcode: code }) } }
+        : { description: till ? 'Ask a manager to add it to the menu.' : undefined }),
+    });
+  };
+
+  useBarcodeScanner((code) => void onScan(code), {
+    enabled: !kitchenScreen && view !== 'KITCHEN' && !itemDialog && !settleOrder && !shiftOpen && !catOpen,
+  });
 
   const updateQty = (itemId: string, delta: number) =>
     setCart((prev) =>
@@ -451,6 +526,7 @@ export default function PosPage() {
           isAvailable: true,
           prepMinutes: null,
           inventoryItemId: null,
+          barcodes: [],
         },
         quantity: line.quantity,
         notes: line.notes ?? '',
@@ -975,7 +1051,7 @@ export default function PosPage() {
                 <input
                   ref={searchRef}
                   className="input !min-h-10 pl-9 pr-12 text-[13px]"
-                  placeholder="Search the menu or scan a SKU…"
+                  placeholder="Search the menu, or scan a barcode…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -983,10 +1059,20 @@ export default function PosPage() {
                       setSearch('');
                       e.currentTarget.blur();
                     }
-                    if (e.key === 'Enter' && visibleItems.length >= 1 && !manage) {
-                      e.preventDefault();
-                      addToCart(visibleItems[0]!);
-                      setSearch('');
+                    if (e.key === 'Enter' && !manage) {
+                      // A barcode typed by hand (a label the scanner can't read) sells like a scan.
+                      const code = normalizeBarcode(search);
+                      if (scanIndex.has(code) || (/^\d{8,14}$/.test(code) && !visibleItems.some((it) => it.name.toLowerCase().includes(search.trim().toLowerCase())))) {
+                        e.preventDefault();
+                        setSearch('');
+                        void onScan(code);
+                        return;
+                      }
+                      if (visibleItems.length >= 1) {
+                        e.preventDefault();
+                        addToCart(visibleItems[0]!);
+                        setSearch('');
+                      }
                     }
                   }}
                 />
@@ -1493,6 +1579,8 @@ export default function PosPage() {
         canDelete={canDeleteRecords}
         onClose={() => setItemDialog(null)}
         onDelete={setDeletingMenuItem}
+        initialBarcode={itemDialog?.barcode}
+        barcodeOwner={barcodeOwner}
       />
       <CategoryDialog open={catOpen} outlet={currentOutlet} onClose={() => setCatOpen(false)} />
 

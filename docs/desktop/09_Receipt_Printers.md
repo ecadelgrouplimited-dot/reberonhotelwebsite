@@ -64,6 +64,7 @@ Not yet tried on a physical printer and drawer — do that on the front-desk PC 
 | Rear LED customer display ("LED8") or 2-line VFD | Total while ringing up, cash given, change, 0 when idle — over its COM port | This computer → Customer pole display (port, 2400 or 9600 baud, kind, **Test** shows 8888.88) |
 | Xprinter thermal printers (kitchen, bar) | Kitchen/bar tickets: **Network** (port 9100) or **USB/Installed printer** | Receipt printers → "Prints kitchen and bar tickets", stations Kitchen / Bar |
 | Mini PCs in the kitchen and bar | POS → **Kitchen screen**: that outlet's orders only, full screen, a chime per new order | On the mini PC itself |
+| Barcode scanner (USB or Bluetooth, keyboard mode) | POS: scan to sell. Inventory: scan to receive a delivery or count stock. Nothing to install — it types like a keyboard | Nothing in The House; set the scanner to US keyboard + Enter suffix ([10 §7a](10_Installing_on_hotel_PCs.md)) |
 
 **Windows 7 won't run The House.** Tauri (2.12+) and Rust (1.78+) need Windows 10, and the last
 Chrome for Windows 7 (109) can't render the House's styles. Install 64-bit **Windows 10 IoT

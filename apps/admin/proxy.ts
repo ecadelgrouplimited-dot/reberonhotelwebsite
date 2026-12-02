@@ -16,4 +16,4 @@ export function proxy(req: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/((?!_next|v1|favicon|icon|sw\\.js|manifest\\.webmanifest|pwa/|brand/|.*\\.(?:svg|png|jpg|webp|ico|js|webmanifest)$).*)'] };
+export const config = { matcher: ['/((?!_next|v1|favicon|icon|sw\\.js|manifest\\.webmanifest|pwa/|brand/|vendor/|.*\\.(?:svg|png|jpg|webp|ico|js|webmanifest)$).*)'] };

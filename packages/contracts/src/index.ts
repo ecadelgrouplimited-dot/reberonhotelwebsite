@@ -19,3 +19,4 @@ export * from './prefs.js';
 export * from './consent.js';
 export * from './public-life.js';
 export * from './slip.js';
+export * from './barcode.js';

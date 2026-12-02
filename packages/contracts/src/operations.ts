@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { CurrencyCode } from './booking.js';
+import { zBarcodeList, zPosBarcodeList, type PosBarcodeDTO, type ProductBarcodeDTO } from './barcode.js';
 
 // ───────────────────────── Enums & Constants ─────────────────────────
 
@@ -84,6 +85,8 @@ export interface PosItemDTO {
   prepMinutes: number | null;
   inventoryItemId: string | null;
   stockOnHand?: number | null;
+  /** Scan any of these to sell it (its own, and its stock item's) */
+  barcodes: PosBarcodeDTO[];
 }
 
 export interface PosCategoryDTO {
@@ -281,6 +284,8 @@ export const zCreatePosItemInput = z.object({
   prepMinutes: z.number().int().min(0).max(240).optional().nullable(),
   inventoryItemId: z.string().uuid().optional().nullable(),
   isAvailable: z.boolean().default(true),
+  /** The item's own barcodes (a stock item's barcodes come with the stock link) */
+  barcodes: zPosBarcodeList.optional(),
 });
 
 export const zTogglePosItemInput = z.object({
@@ -293,6 +298,8 @@ export const zTogglePosItemInput = z.object({
   priceMinorUSD: z.string().regex(/^\d+$/).optional().nullable(),
   prepMinutes: z.number().int().min(0).max(240).optional().nullable(),
   inventoryItemId: z.string().uuid().optional().nullable(),
+  /** Replaces the item's own barcodes when given */
+  barcodes: zPosBarcodeList.optional(),
 });
 
 // ───────────────────────── Health Club & Spa ─────────────────────────
@@ -480,6 +487,7 @@ export interface InventoryItemDTO {
   condition: string;
   isLowStock: boolean;
   updatedAt: string;
+  barcodes: ProductBarcodeDTO[];
 }
 
 export interface StockMovementDTO {
@@ -532,6 +540,7 @@ export const zCreateInventoryItemInput = z.object({
   parLevel: z.number().int().min(0).default(10),
   unitCostMinor: z.string().regex(/^\d+$/).default('0'),
   location: z.string().trim().max(80).optional(),
+  barcodes: zBarcodeList.optional(),
 });
 
 export const zUpdateInventoryItemInput = z.object({
@@ -543,6 +552,8 @@ export const zUpdateInventoryItemInput = z.object({
   unitCostMinor: z.string().regex(/^\d+$/).optional(),
   location: z.string().trim().max(80).optional().nullable(),
   condition: z.string().trim().max(40).optional(),
+  /** Replaces the item's barcodes when given */
+  barcodes: zBarcodeList.optional(),
 });
 
 export const zAdjustStockCountInput = z.object({

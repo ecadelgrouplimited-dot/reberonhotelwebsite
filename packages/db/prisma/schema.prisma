@@ -1652,8 +1652,9 @@ model PosItem {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  category   PosCategory    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  category   PosCategory      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   orderItems PosOrderItem[]
+  barcodes   ProductBarcode[]
 
   @@index([categoryId])
 }
@@ -1857,8 +1858,30 @@ model InventoryItem {
   updatedAt      DateTime          @updatedAt
 
   movements StockMovement[]
+  barcodes  ProductBarcode[]
 
   @@index([category, department])
+}
+
+/// A barcode printed on a product (EAN-13, UPC, EAN-8, Code 128…). It belongs to exactly one stock
+/// item or one POS menu item; POS items linked to a stock item sell by the stock item's barcodes too.
+/// packQuantity: how many units one scan stands for (a crate's barcode = 24 bottles).
+model ProductBarcode {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  /// Normalised (normalizeBarcode): no spaces, upper case, 12-digit UPC-A stored as EAN-13
+  code            String   @unique
+  inventoryItemId String?  @db.Uuid
+  posItemId       String?  @db.Uuid
+  packQuantity    Int      @default(1)
+  label           String?
+  isSeed          Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  posItem       PosItem?       @relation(fields: [posItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId])
+  @@index([posItemId])
 }
 
 model StockMovement {

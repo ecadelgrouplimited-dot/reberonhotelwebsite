@@ -8,6 +8,7 @@ import { toMinorStr } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextInput } from '@/components/ui/field';
+import { BarcodeField, type BarcodeRow } from '@/components/ui/barcode-field';
 import { toMajorStr } from './pos-kit';
 
 export interface PosStockItem {
@@ -18,7 +19,11 @@ export interface PosStockItem {
   department: string;
   onHand: number;
   unit: string;
+  barcodes: BarcodeRow[];
 }
+
+/** Who already uses a barcode, for the menu item dialog to link or refuse it before saving. */
+export type BarcodeOwner = { kind: 'stock'; id: string; name: string } | { kind: 'menu'; id: string; name: string };
 
 const blankForm = {
   categoryId: '',
@@ -30,6 +35,7 @@ const blankForm = {
   prepMinutes: '10',
   inventoryItemId: '',
   isAvailable: true,
+  barcodes: [] as BarcodeRow[],
 };
 
 /** Add or edit a menu item. Prices are typed in normal units (shillings, dollars). */
@@ -42,9 +48,14 @@ export function MenuItemDialog({
   canDelete,
   onClose,
   onDelete,
+  initialBarcode,
+  barcodeOwner,
 }: {
   open: boolean;
   item: PosItemDTO | null;
+  /** A new item started from an unknown scan */
+  initialBarcode?: string;
+  barcodeOwner?: (code: string) => BarcodeOwner | null;
   outlet: PosOutletDTO | undefined;
   defaultCategoryId: string;
   stockItems: PosStockItem[];
@@ -69,6 +80,7 @@ export function MenuItemDialog({
         prepMinutes: item.prepMinutes !== null ? String(item.prepMinutes) : '',
         inventoryItemId: item.inventoryItemId ?? '',
         isAvailable: item.isAvailable,
+        barcodes: item.barcodes.filter((b) => !b.fromStock).map(({ code, packQuantity, label }) => ({ code, packQuantity, label })),
       });
     } else {
       const prefix = outlet?.code.slice(0, 3).toUpperCase() ?? 'POS';
@@ -77,10 +89,27 @@ export function MenuItemDialog({
         categoryId: defaultCategoryId || categories[0]?.id || '',
         sku: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
       });
+      if (initialBarcode) adoptCode(initialBarcode, blankForm.barcodes);
     }
     // Reset only when the dialog opens for a new target.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, item]);
+
+  // A barcode that belongs to a stock item links this menu item to it (sales then deduct that
+  // stock, and all its barcodes sell this item); otherwise it becomes this item's own.
+  function adoptCode(code: string, own: BarcodeRow[]) {
+    const owner = barcodeOwner?.(code);
+    if (owner?.kind === 'stock') {
+      const stock = stockItems.find((s) => s.id === owner.id);
+      setForm((f) => ({ ...f, inventoryItemId: owner.id, name: f.name || stock?.name || '' }));
+      toast.success(`Linked to the stock item ${owner.name} — its barcodes sell this item`);
+      return true;
+    }
+    setForm((f) => ({ ...f, barcodes: [...own, { code, packQuantity: 1, label: null }] }));
+    return true;
+  }
+
+  const linkedStock = stockItems.find((s) => s.id === form.inventoryItemId);
 
   const ugx = toMinorStr(form.priceUGX, 'UGX');
   const usd = form.priceUSD.trim() ? toMinorStr(form.priceUSD, 'USD') : null;
@@ -98,6 +127,7 @@ export function MenuItemDialog({
         prepMinutes: form.prepMinutes ? Number(form.prepMinutes) : null,
         inventoryItemId: form.inventoryItemId || null,
         isAvailable: form.isAvailable,
+        barcodes: form.barcodes.map((b) => b.code),
       };
       return item ? patch(`/pos/items/${item.id}`, body) : post('/pos/items', body);
     },
@@ -189,6 +219,23 @@ export function MenuItemDialog({
             </option>
           ))}
         </SelectInput>
+        <BarcodeField
+          value={form.barcodes}
+          onChange={(barcodes) => setForm((f) => ({ ...f, barcodes }))}
+          inherited={linkedStock?.barcodes ?? []}
+          inheritedNote={linkedStock ? `from ${linkedStock.name}` : undefined}
+          intercept={(code) => (barcodeOwner?.(code)?.kind === 'stock' && barcodeOwner(code)!.id !== form.inventoryItemId ? adoptCode(code, form.barcodes) : false)}
+          takenBy={(code) => {
+            const o = barcodeOwner?.(code);
+            if (!o || (o.kind === 'menu' && o.id === item?.id)) return null;
+            return o.kind === 'menu' ? `the menu item ${o.name}` : null;
+          }}
+          hint={
+            linkedStock
+              ? 'Scan the product to sell it. Barcodes of the stock item work too.'
+              : 'Scan the product to sell it. Link a stock item above and its barcodes work too.'
+          }
+        />
         <Switch
           checked={form.isAvailable}
           onChange={(v) => setForm({ ...form, isAvailable: v })}

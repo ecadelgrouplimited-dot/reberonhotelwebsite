@@ -24,6 +24,7 @@ import type {
 } from '@reberon/contracts';
 import { z } from 'zod';
 import type { Request } from 'express';
+import type { Prisma } from '@reberon/db';
 import type { zDrawerOpenInput } from '@reberon/contracts';
 import { hotelToday } from '@reberon/utils';
 import {
@@ -53,6 +54,9 @@ import {
   zUpdateDepartmentInput,
   zUpdateInventoryItemInput,
   zUpdatePosOrderInput,
+  zReceiveStockInput,
+  zStockCountBatchInput,
+  type StockBatchResultDTO,
 } from '@reberon/contracts';
 import { PrismaService } from '../../common/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -64,6 +68,7 @@ import { renderQrSvg } from '../documents/qr.js';
 import { posSlip } from '../documents/slip.js';
 import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { barcodeDto, describeCodes, posBarcodes, setInventoryBarcodes, setPosBarcodes } from './barcodes.js';
 
 @Injectable()
 export class OperationsService {
@@ -93,13 +98,16 @@ export class OperationsService {
         include: {
           categories: {
             orderBy: { sortOrder: 'asc' },
-            include: { items: { orderBy: { name: 'asc' } } },
+            include: { items: { orderBy: { name: 'asc' }, include: { barcodes: { orderBy: { createdAt: 'asc' } } } } },
           },
         },
       }),
-      this.prisma.inventoryItem.findMany({ select: { id: true, onHand: true } }),
+      this.prisma.inventoryItem.findMany({
+        select: { id: true, onHand: true, barcodes: { orderBy: { createdAt: 'asc' } } },
+      }),
     ]);
     const stockMap = new Map(invItems.map((i) => [i.id, i.onHand]));
+    const stockCodes = new Map(invItems.map((i) => [i.id, i.barcodes]));
 
     return outlets.map((o) => ({
       id: o.id,
@@ -126,6 +134,7 @@ export class OperationsService {
           prepMinutes: it.prepMinutes,
           inventoryItemId: it.inventoryItemId,
           stockOnHand: it.inventoryItemId ? (stockMap.get(it.inventoryItemId) ?? 0) : null,
+          barcodes: posBarcodes(it.barcodes, it.inventoryItemId ? stockCodes.get(it.inventoryItemId) : []),
         })),
       })),
     }));
@@ -421,9 +430,12 @@ export class OperationsService {
     const items = await this.prisma.inventoryItem.findMany({
       where: { category: { in: ['BEVERAGE', 'FOOD_KITCHEN', 'CONSUMABLE'] } },
       orderBy: { name: 'asc' },
-      select: { id: true, sku: true, name: true, category: true, department: true, onHand: true, unit: true },
+      select: {
+        id: true, sku: true, name: true, category: true, department: true, onHand: true, unit: true,
+        barcodes: { orderBy: { createdAt: 'asc' } },
+      },
     });
-    return items;
+    return items.map((i) => ({ ...i, barcodes: i.barcodes.map(barcodeDto) }));
   }
 
   async createOrder(input: z.infer<typeof zCreatePosOrderInput>, actor: AuthUser): Promise<PosOrderDTO> {
@@ -1087,27 +1099,31 @@ export class OperationsService {
   }
 
   async createItem(input: z.infer<typeof zCreatePosItemInput>, actor: AuthUser) {
-    const existingSku = await this.prisma.posItem.findUnique({ where: { sku: input.sku } });
+    const existingSku = await this.prisma.posItem.findUnique({ where: { sku: input.sku.toUpperCase() } });
     if (existingSku) throw badRequest(`Menu SKU "${input.sku}" already exists`);
-    const item = await this.prisma.posItem.create({
-      data: {
-        categoryId: input.categoryId,
-        sku: input.sku.toUpperCase(),
-        name: input.name,
-        description: input.description ?? null,
-        priceMinorUGX: BigInt(input.priceMinorUGX),
-        priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null,
-        prepMinutes: input.prepMinutes ?? null,
-        inventoryItemId: input.inventoryItemId || null,
-        isAvailable: input.isAvailable ?? true,
-      },
+    const item = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.posItem.create({
+        data: {
+          categoryId: input.categoryId,
+          sku: input.sku.toUpperCase(),
+          name: input.name,
+          description: input.description ?? null,
+          priceMinorUGX: BigInt(input.priceMinorUGX),
+          priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null,
+          prepMinutes: input.prepMinutes ?? null,
+          inventoryItemId: input.inventoryItemId || null,
+          isAvailable: input.isAvailable ?? true,
+        },
+      });
+      if (input.barcodes?.length) await setPosBarcodes(tx, created.id, input.barcodes, created.inventoryItemId);
+      return created;
     });
     await this.audit.record({
       actor,
       action: 'pos.item.create',
       entityType: 'PosItem',
       entityId: item.id,
-      summary: `Added POS menu item ${item.name} (${item.sku})`,
+      summary: `Added POS menu item ${item.name} (${item.sku})${input.barcodes?.length ? ` · barcodes ${describeCodes(input.barcodes)}` : ''}`,
     });
     return {
       id: item.id,
@@ -1119,30 +1135,39 @@ export class OperationsService {
   }
 
   async toggleItem(id: string, input: z.infer<typeof zTogglePosItemInput>, actor: AuthUser) {
-    const item = await this.prisma.posItem.update({
-      where: { id },
-      data: {
-        ...(input.isAvailable !== undefined ? { isAvailable: input.isAvailable } : {}),
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.sku ? { sku: input.sku.toUpperCase() } : {}),
-        ...(input.categoryId ? { categoryId: input.categoryId } : {}),
-        ...(input.description !== undefined ? { description: input.description || null } : {}),
-        ...(input.priceMinorUGX ? { priceMinorUGX: BigInt(input.priceMinorUGX) } : {}),
-        ...(input.priceMinorUSD !== undefined
-          ? { priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null }
-          : {}),
-        ...(input.prepMinutes !== undefined ? { prepMinutes: input.prepMinutes } : {}),
-        ...(input.inventoryItemId !== undefined
-          ? { inventoryItemId: input.inventoryItemId || null }
-          : {}),
-      },
+    const before = input.barcodes
+      ? await this.prisma.productBarcode.findMany({ where: { posItemId: id }, select: { code: true } })
+      : [];
+    const item = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.posItem.update({
+        where: { id },
+        data: {
+          ...(input.isAvailable !== undefined ? { isAvailable: input.isAvailable } : {}),
+          ...(input.name ? { name: input.name } : {}),
+          ...(input.sku ? { sku: input.sku.toUpperCase() } : {}),
+          ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+          ...(input.description !== undefined ? { description: input.description || null } : {}),
+          ...(input.priceMinorUGX ? { priceMinorUGX: BigInt(input.priceMinorUGX) } : {}),
+          ...(input.priceMinorUSD !== undefined
+            ? { priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null }
+            : {}),
+          ...(input.prepMinutes !== undefined ? { prepMinutes: input.prepMinutes } : {}),
+          ...(input.inventoryItemId !== undefined
+            ? { inventoryItemId: input.inventoryItemId || null }
+            : {}),
+        },
+      });
+      if (input.barcodes) await setPosBarcodes(tx, id, input.barcodes, updated.inventoryItemId);
+      return updated;
     });
+    const codesChanged =
+      input.barcodes && describeCodes(before.map((b) => b.code).sort()) !== describeCodes([...input.barcodes].sort());
     await this.audit.record({
       actor,
       action: 'pos.item.update',
       entityType: 'PosItem',
       entityId: id,
-      summary: `Updated POS item ${item.name}`,
+      summary: `Updated POS item ${item.name}${codesChanged ? ` · barcodes ${describeCodes(before.map((b) => b.code))} → ${describeCodes(input.barcodes!)}` : ''}`,
     });
     return { id: item.id, isAvailable: item.isAvailable };
   }
@@ -1911,6 +1936,28 @@ export class OperationsService {
 
   /* ───────────────────────── 4. Inventory, Segregated Linen & Fixed Assets ───────────────────────── */
 
+  private invItemDto(
+    i: Prisma.InventoryItemGetPayload<{ include: { barcodes: true } }>,
+  ): InventoryItemDTO {
+    return {
+      id: i.id,
+      sku: i.sku,
+      name: i.name,
+      category: i.category,
+      department: i.department,
+      unit: i.unit,
+      onHand: i.onHand,
+      inUseOrLaundry: i.inUseOrLaundry,
+      parLevel: i.parLevel,
+      unitCostMinor: i.unitCostMinor.toString(),
+      location: i.location,
+      condition: i.condition,
+      isLowStock: i.category !== 'FIXED_ASSET' && i.onHand <= i.parLevel,
+      updatedAt: i.updatedAt.toISOString(),
+      barcodes: [...i.barcodes].sort((a, b) => +a.createdAt - +b.createdAt).map(barcodeDto),
+    };
+  }
+
   async listInventoryByCategory(category?: string) {
     const items = await this.prisma.inventoryItem.findMany({
       where: category ? { category: category as any } : undefined,
@@ -1930,7 +1977,10 @@ export class OperationsService {
 
   async inventoryDashboard(): Promise<InventoryDashboardDTO> {
     const [items, movements] = await Promise.all([
-      this.prisma.inventoryItem.findMany({ orderBy: [{ category: 'asc' }, { name: 'asc' }] }),
+      this.prisma.inventoryItem.findMany({
+        orderBy: [{ category: 'asc' }, { name: 'asc' }],
+        include: { barcodes: { orderBy: { createdAt: 'asc' } } },
+      }),
       this.prisma.stockMovement.findMany({
         include: { item: { select: { name: true, sku: true, category: true } } },
         orderBy: { createdAt: 'desc' },
@@ -1946,22 +1996,7 @@ export class OperationsService {
     );
 
     return {
-      items: items.map((i) => ({
-        id: i.id,
-        sku: i.sku,
-        name: i.name,
-        category: i.category,
-        department: i.department,
-        unit: i.unit,
-        onHand: i.onHand,
-        inUseOrLaundry: i.inUseOrLaundry,
-        parLevel: i.parLevel,
-        unitCostMinor: i.unitCostMinor.toString(),
-        location: i.location,
-        condition: i.condition,
-        isLowStock: i.category !== 'FIXED_ASSET' && i.onHand <= i.parLevel,
-        updatedAt: i.updatedAt.toISOString(),
-      })),
+      items: items.map((i) => this.invItemDto(i)),
       movements: movements.map((m) => ({
         id: m.id,
         itemId: m.itemId,
@@ -1991,47 +2026,38 @@ export class OperationsService {
   }
 
   async createInventoryItem(input: z.infer<typeof zCreateInventoryItemInput>, actor: AuthUser): Promise<InventoryItemDTO> {
-    const item = await this.prisma.inventoryItem.create({
-      data: {
-        sku: input.sku.toUpperCase(),
-        name: input.name,
-        category: input.category as any,
-        department: input.department as any,
-        unit: input.unit,
-        onHand: input.onHand,
-        parLevel: input.parLevel,
-        unitCostMinor: BigInt(input.unitCostMinor || '0'),
-        location: input.location ?? null,
-        lastCountedAt: new Date(),
-      },
+    const sku = input.sku.toUpperCase();
+    if (await this.prisma.inventoryItem.findUnique({ where: { sku } })) throw badRequest(`SKU ${sku} already exists`);
+    const item = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.inventoryItem.create({
+        data: {
+          sku,
+          name: input.name,
+          category: input.category as any,
+          department: input.department as any,
+          unit: input.unit,
+          onHand: input.onHand,
+          parLevel: input.parLevel,
+          unitCostMinor: BigInt(input.unitCostMinor || '0'),
+          location: input.location ?? null,
+          lastCountedAt: new Date(),
+        },
+      });
+      if (input.barcodes?.length) await setInventoryBarcodes(tx, created.id, input.barcodes);
+      return tx.inventoryItem.findUniqueOrThrow({ where: { id: created.id }, include: { barcodes: true } });
     });
     await this.audit.record({
       actor,
       action: 'inventory.item.create',
       entityType: 'InventoryItem',
       entityId: item.id,
-      summary: `Added inventory SKU ${item.sku} (${item.name})`,
+      summary: `Added inventory SKU ${item.sku} (${item.name})${input.barcodes?.length ? ` · barcodes ${describeCodes(input.barcodes.map((b) => b.code))}` : ''}`,
     });
-    return {
-      id: item.id,
-      sku: item.sku,
-      name: item.name,
-      category: item.category,
-      department: item.department,
-      unit: item.unit,
-      onHand: item.onHand,
-      inUseOrLaundry: item.inUseOrLaundry,
-      parLevel: item.parLevel,
-      unitCostMinor: item.unitCostMinor.toString(),
-      location: item.location,
-      condition: item.condition,
-      isLowStock: item.onHand <= item.parLevel,
-      updatedAt: item.updatedAt.toISOString(),
-    };
+    return this.invItemDto(item);
   }
 
   async updateInventoryItem(id: string, input: z.infer<typeof zUpdateInventoryItemInput>, actor: AuthUser): Promise<InventoryItemDTO> {
-    const existing = await this.prisma.inventoryItem.findUnique({ where: { id } });
+    const existing = await this.prisma.inventoryItem.findUnique({ where: { id }, include: { barcodes: true } });
     if (!existing) throw notFound('Inventory Item');
 
     const data: Record<string, unknown> = {};
@@ -2044,35 +2070,24 @@ export class OperationsService {
     if (input.location !== undefined) data.location = input.location;
     if (input.condition !== undefined) data.condition = input.condition;
 
-    const item = await this.prisma.inventoryItem.update({
-      where: { id },
-      data,
+    const item = await this.prisma.$transaction(async (tx) => {
+      await tx.inventoryItem.update({ where: { id }, data });
+      if (input.barcodes) await setInventoryBarcodes(tx, id, input.barcodes);
+      return tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { barcodes: true } });
     });
 
+    const fmt = (l: { code: string; packQuantity: number }[]) =>
+      describeCodes(l.map((b) => (b.packQuantity > 1 ? `${b.code}×${b.packQuantity}` : b.code)).sort());
+    const codesChanged = input.barcodes && fmt(existing.barcodes) !== fmt(item.barcodes);
     await this.audit.record({
       actor,
       action: 'inventory.item.update',
       entityType: 'InventoryItem',
       entityId: item.id,
-      summary: `Updated inventory SKU ${item.sku} (${item.name})`,
+      summary: `Updated inventory SKU ${item.sku} (${item.name})${codesChanged ? ` · barcodes ${fmt(existing.barcodes)} → ${fmt(item.barcodes)}` : ''}`,
     });
 
-    return {
-      id: item.id,
-      sku: item.sku,
-      name: item.name,
-      category: item.category,
-      department: item.department,
-      unit: item.unit,
-      onHand: item.onHand,
-      inUseOrLaundry: item.inUseOrLaundry,
-      parLevel: item.parLevel,
-      unitCostMinor: item.unitCostMinor.toString(),
-      location: item.location,
-      condition: item.condition,
-      isLowStock: item.category !== 'FIXED_ASSET' && item.onHand <= item.parLevel,
-      updatedAt: item.updatedAt.toISOString(),
-    };
+    return this.invItemDto(item);
   }
 
   async deleteInventoryItem(id: string, actor: AuthUser): Promise<{ ok: boolean }> {
@@ -2106,6 +2121,7 @@ export class OperationsService {
         onHand: input.actualCount,
         lastCountedAt: new Date(),
       },
+      include: { barcodes: true },
     });
 
     const notes = input.notes || (diff >= 0 ? `Physical stock count surplus (+${diff})` : `Physical stock count deficit (${diff})`);
@@ -2132,22 +2148,7 @@ export class OperationsService {
       summary: `Physical count for ${item.sku}: ${previousCount} → ${input.actualCount} (${notes})`,
     });
 
-    return {
-      id: updated.id,
-      sku: updated.sku,
-      name: updated.name,
-      category: updated.category,
-      department: updated.department,
-      unit: updated.unit,
-      onHand: updated.onHand,
-      inUseOrLaundry: updated.inUseOrLaundry,
-      parLevel: updated.parLevel,
-      unitCostMinor: updated.unitCostMinor.toString(),
-      location: updated.location,
-      condition: updated.condition,
-      isLowStock: updated.category !== 'FIXED_ASSET' && updated.onHand <= updated.parLevel,
-      updatedAt: updated.updatedAt.toISOString(),
-    };
+    return this.invItemDto(updated);
   }
 
   async getItemMovements(id: string): Promise<StockMovementDTO[]> {
@@ -2244,6 +2245,99 @@ export class OperationsService {
       recordedByName: mov.recordedByName,
       createdAt: mov.createdAt.toISOString(),
     };
+  }
+
+  /** Lock the rows, so two people scanning the same delivery or count never lose each other's numbers. */
+  private async lockItems(tx: Prisma.TransactionClient, ids: string[]) {
+    const rows = await tx.$queryRaw<{ id: string; sku: string; name: string; onHand: number; department: string }[]>`
+      SELECT id::text, sku, name, "onHand", department::text FROM "InventoryItem" WHERE id = ANY(${ids}::uuid[]) FOR UPDATE`;
+    if (rows.length !== ids.length) throw notFound('Inventory item');
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /** Scan-to-receive: a whole delivery in one go, one Stock In movement per item. */
+  async receiveStock(input: z.infer<typeof zReceiveStockInput>, actor: AuthUser): Promise<StockBatchResultDTO> {
+    // The same item scanned in two places on the list counts once, added up.
+    const merged = new Map<string, { quantity: number; unitCostMinor?: string }>();
+    for (const l of input.lines) {
+      const m = merged.get(l.itemId);
+      merged.set(l.itemId, { quantity: (m?.quantity ?? 0) + l.quantity, unitCostMinor: l.unitCostMinor ?? m?.unitCostMinor });
+    }
+    const reference = input.reference || 'DELIVERY';
+    const notes = [input.supplier ? `From ${input.supplier}` : '', input.notes ?? ''].filter(Boolean).join(' · ') || 'Received by scanning';
+    const lines = await this.prisma.$transaction(async (tx) => {
+      const items = await this.lockItems(tx, [...merged.keys()]);
+      const out: StockBatchResultDTO['lines'] = [];
+      for (const [itemId, l] of merged) {
+        const it = items.get(itemId)!;
+        const after = await tx.inventoryItem.update({
+          where: { id: itemId },
+          data: { onHand: { increment: l.quantity }, ...(l.unitCostMinor ? { unitCostMinor: BigInt(l.unitCostMinor) } : {}) },
+          select: { onHand: true },
+        });
+        await tx.stockMovement.create({
+          data: {
+            itemId, type: 'STOCK_IN', quantity: l.quantity, balanceAfter: after.onHand, department: it.department,
+            reference, notes, recordedById: actor.id, recordedByName: actor.name,
+          },
+        });
+        out.push({ itemId, name: it.name, sku: it.sku, quantity: l.quantity, before: it.onHand, after: after.onHand });
+      }
+      const units = out.reduce((a, x) => a + x.quantity, 0);
+      await this.audit.record(
+        {
+          actor,
+          action: 'inventory.receive',
+          entityType: 'InventoryItem',
+          entityId: out[0]?.itemId, // so the changes feed (needs an id) tells other computers
+          summary: `Received ${units} unit${units === 1 ? '' : 's'} of ${out.length} item${out.length === 1 ? '' : 's'} (${reference}${input.supplier ? `, ${input.supplier}` : ''}): ${out.map((x) => `${x.quantity} × ${x.name}`).join(', ')}`.slice(0, 1000),
+          after: { reference, supplier: input.supplier ?? null, lines: out },
+        },
+        tx,
+      );
+      return out;
+    });
+    return { lines };
+  }
+
+  /** Scan-to-count: a stock take of many items, each set to what was counted. */
+  async countStockBatch(input: z.infer<typeof zStockCountBatchInput>, actor: AuthUser): Promise<StockBatchResultDTO> {
+    const counted = new Map(input.lines.map((l) => [l.itemId, l.actualCount])); // the last count of an item wins
+    const lines = await this.prisma.$transaction(async (tx) => {
+      const items = await this.lockItems(tx, [...counted.keys()]);
+      const now = new Date();
+      const out: StockBatchResultDTO['lines'] = [];
+      for (const [itemId, actual] of counted) {
+        const it = items.get(itemId)!;
+        const diff = actual - it.onHand;
+        await tx.inventoryItem.update({ where: { id: itemId }, data: { onHand: actual, lastCountedAt: now } });
+        if (diff !== 0) {
+          await tx.stockMovement.create({
+            data: {
+              itemId, type: 'ADJUSTMENT', quantity: Math.abs(diff), balanceAfter: actual, department: it.department,
+              reference: 'STOCK_COUNT',
+              notes: input.notes || (diff > 0 ? `Stock count surplus (+${diff})` : `Stock count deficit (${diff})`),
+              recordedById: actor.id, recordedByName: actor.name,
+            },
+          });
+        }
+        out.push({ itemId, name: it.name, sku: it.sku, quantity: diff, before: it.onHand, after: actual });
+      }
+      const changed = out.filter((x) => x.quantity !== 0);
+      await this.audit.record(
+        {
+          actor,
+          action: 'inventory.count',
+          entityType: 'InventoryItem',
+          entityId: out[0]?.itemId, // so the changes feed (needs an id) tells other computers
+          summary: `Stock count of ${out.length} item${out.length === 1 ? '' : 's'}: ${changed.length ? changed.map((x) => `${x.name} ${x.before} → ${x.after}`).join(', ') : 'everything matched'}`.slice(0, 1000),
+          after: { lines: out },
+        },
+        tx,
+      );
+      return out;
+    });
+    return { lines };
   }
 
   /* ───────────────────────── 5. Requisitions, Internal Comms & Devices ───────────────────────── */
