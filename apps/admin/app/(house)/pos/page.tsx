@@ -76,6 +76,7 @@ import { CategoryDialog, MenuItemDialog, type PosStockItem } from '@/components/
 import { ShiftDialog } from '@/components/pos/shift-dialog';
 import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as _Wallet } from 'lucide-react';
 import { useScreenActions } from '@/components/os/screen-actions';
+import { publishCustomerView } from '@/lib/customer-display';
 import type { MenuItem } from '@/components/os/context-menu';
 import { FloorView, TableChips } from '@/components/pos/floor';
 
@@ -253,6 +254,28 @@ export default function PosPage() {
     ? openTabs.find((o) => o.id === pickedTable.openBills[0]!.id) ?? null
     : null;
   const ticketLocked = !!(editingOpenOrder || targetOpenOrder);
+
+  // ── What the guest sees on a customer display (The House Desktop) ──
+  useEffect(() => {
+    const base = editingOpenOrder ?? targetOpenOrder;
+    if (!cart.length && !base) return publishCustomerView(null);
+    const existing = (base?.items ?? []).map((i) => ({ name: i.itemName, quantity: i.quantity, amountMinor: i.totalMinor }));
+    const added = cart.map((l) => ({ name: l.item.name, quantity: l.quantity, amountMinor: (lineUnit(l) * BigInt(l.quantity)).toString() }));
+    const baseSub = base ? BigInt(base.subtotalMinor) : 0n;
+    const baseDisc = base ? BigInt(base.discountMinor) : 0n;
+    publishCustomerView({
+      outletName: currentOutlet?.name ?? '',
+      currency: base?.currency ?? currency,
+      lines: [...existing, ...added],
+      subtotalMinor: (baseSub + subtotal).toString(),
+      discountMinor: (baseDisc + discountMinor).toString(),
+      totalMinor: (baseSub - baseDisc + total).toString(),
+      tenderedMinor: checkout && tendered !== null && tendered > 0n ? tendered.toString() : null,
+      paying: checkout,
+      guestName: customerName.trim() || base?.customerName || null,
+    });
+  }, [cart, editingOpenOrder, targetOpenOrder, currentOutlet, currency, subtotal, discountMinor, total, tendered, checkout, customerName]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => publishCustomerView(null), []);
 
   // ── Right-click & keys on this screen ──
   useScreenActions('Point of Sale', [

@@ -202,24 +202,51 @@ export function SyncCenter() {
           ) : (
             <ul className="divide-y divide-line rounded-xl border border-line">
               {p.items.map((i) => (
-                <li key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                <li key={i.id} className={cn('flex flex-wrap items-center gap-2 px-3 py-2.5', i.conflict && 'bg-warning/10')}>
                   <span className="min-w-0 flex-1">
                     <span className="font-medium">{i.label}</span>
                     <span className="block text-[11.5px] text-fg-subtle">{since(i.createdAt)}{i.userName ? ` · ${i.userName}` : ''}{i.route ? ` · from ${i.route}` : ''}{i.attempts ? ` · ${i.attempts} attempt${i.attempts === 1 ? '' : 's'}` : ''}</span>
-                    {i.error && <span className={cn('block text-[12px]', i.status === 'failed' ? 'text-danger' : 'text-fg-muted')}>{i.error}</span>}
+                    {i.error && <span className={cn('mt-0.5 block text-[12px]', i.conflict ? 'font-medium text-warning' : i.status === 'failed' ? 'text-danger' : 'text-fg-muted')}>{i.error}</span>}
                   </span>
-                  {i.status === 'failed' ? <Pill tone="red">not saved</Pill> : i.status === 'syncing' ? <Pill tone="blue">sending</Pill> : <Pill tone="amber">waiting</Pill>}
-                  {i.status === 'failed' && <Button size="sm" icon={<RotateCcw className="size-3" />} onClick={() => p.retry(i.id)}>Retry</Button>}
-                  <button
-                    type="button"
-                    className="grid size-7 place-items-center rounded-md text-fg-subtle hover:bg-danger/10 hover:text-danger"
-                    aria-label="Discard this change"
-                    onClick={async () => {
-                      if (await confirm({ title: `Discard “${i.label}”?`, body: 'It was never saved on the server and will be lost.', confirm: 'Discard', danger: true })) p.discard(i.id);
-                    }}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  {i.conflict ? (
+                    <Pill tone="amber">edited elsewhere</Pill>
+                  ) : i.status === 'failed' ? (
+                    <Pill tone="red">not saved</Pill>
+                  ) : i.status === 'syncing' ? (
+                    <Pill tone="blue">sending</Pill>
+                  ) : (
+                    <Pill tone="amber">waiting</Pill>
+                  )}
+                  {i.conflict ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button size="sm" variant="primary" icon={<RotateCcw className="size-3" />} onClick={() => p.retry(i.id)}>
+                        Apply mine anyway
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={async () => {
+                          if (await confirm({ title: `Keep the server’s version and discard “${i.label}”?`, body: 'Your offline edit will be discarded so the newer version on the server stays intact.', confirm: 'Keep server version', danger: true })) p.discard(i.id);
+                        }}
+                      >
+                        Keep server’s
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      {i.status === 'failed' && <Button size="sm" icon={<RotateCcw className="size-3" />} onClick={() => p.retry(i.id)}>Retry</Button>}
+                      <button
+                        type="button"
+                        className="grid size-7 place-items-center rounded-md text-fg-subtle hover:bg-danger/10 hover:text-danger"
+                        aria-label="Discard this change"
+                        onClick={async () => {
+                          if (await confirm({ title: `Discard “${i.label}”?`, body: 'It was never saved on the server and will be lost.', confirm: 'Discard', danger: true })) p.discard(i.id);
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -305,12 +332,24 @@ export function SyncCenter() {
         {/* app */}
         <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3.5">
           <div>
-            <p className="flex items-center gap-1.5 font-semibold"><MonitorSmartphone className="size-4 text-fg-subtle" />{p.installed ? 'Installed as an app' : 'Install as an app'}</p>
-            <p className="text-[12px] text-fg-muted">{p.installed ? 'Opens from the home screen or dock, full-screen, with an alert badge.' : p.isIos ? 'Safari: Share → Add to Home Screen.' : 'One tap — opens full-screen and starts without a browser.'}</p>
+            <p className="flex items-center gap-1.5 font-semibold"><MonitorSmartphone className="size-4 text-fg-subtle" />{process.env.NEXT_PUBLIC_DESKTOP ? 'The House Desktop' : p.installed ? 'Installed as an app' : 'Install on this computer'}</p>
+            <p className="text-[12px] text-fg-muted">
+              {process.env.NEXT_PUBLIC_DESKTOP
+                ? 'Running natively with encrypted offline store, receipt printers and auto-updates.'
+                : 'For Windows PCs at the front desk, bar and offices: install The House Desktop (.exe) for offline sync, receipt printers and cash drawers.'}
+            </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {p.updateReady && <Button size="sm" variant="primary" icon={<RefreshCw className="size-3.5" />} onClick={p.applyUpdate}>Update now</Button>}
-            {p.installable && !p.installed && <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} onClick={() => void p.install()}>Install</Button>}
+            {!process.env.NEXT_PUBLIC_DESKTOP && (
+              <a
+                href="https://reberonhotel.com/desktop/The-House-windows-x64-setup.exe"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white transition hover:opacity-90"
+              >
+                <Download className="size-3.5" /> Windows installer (.exe)
+              </a>
+            )}
+            {p.installable && !p.installed && <Button size="sm" variant="secondary" icon={<Download className="size-3.5" />} onClick={() => void p.install()}>Browser app</Button>}
           </div>
         </section>
         <p className="text-[11px] text-fg-subtle">Version {process.env.NEXT_PUBLIC_APP_VERSION ?? 'dev'}</p>

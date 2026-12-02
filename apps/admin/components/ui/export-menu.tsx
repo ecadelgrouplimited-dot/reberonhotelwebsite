@@ -1,12 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FileSpreadsheet, FileText, Printer, Sheet } from 'lucide-react';
+import { ChevronDown, Download, ExternalLink, FileSpreadsheet, FileText, Printer, Sheet } from 'lucide-react';
 import { toast } from 'sonner';
 import { exportData, type ExportFormat, type ExportSpec } from '@/lib/export';
 import { printScreen, type PrintOptions } from '@/lib/print';
 import { Button } from './button';
 
+const IS_DESKTOP = !!process.env.NEXT_PUBLIC_DESKTOP;
+
 const OPTIONS: { f: ExportFormat; label: string; hint: string; icon: typeof Sheet }[] = [
+  ...(IS_DESKTOP ? [{ f: 'xlsx-open' as const, label: 'Open in Excel', hint: 'Opens straight in Excel or Calc', icon: ExternalLink }] : []),
   { f: 'xlsx', label: 'Excel', hint: 'Formatted workbook with totals', icon: FileSpreadsheet },
   { f: 'pdf', label: 'PDF / Print', hint: 'Branded A4 document', icon: FileText },
   { f: 'csv', label: 'CSV', hint: 'Plain data for other systems', icon: Sheet },
@@ -46,7 +49,7 @@ export function ExportMenu({
     if (!s || !s.rows.length) return toast.info('Nothing to export with the current filters');
     try {
       await exportData(f, s);
-      if (f !== 'pdf') toast.success(`${s.title} exported`);
+      if (f !== 'pdf' && f !== 'xlsx-open') toast.success(`${s.title} exported`);
     } catch {
       toast.error('Could not export this list');
     }

@@ -1,0 +1,57 @@
+[package]
+name = "reberon-house"
+version = "1.0.0"
+description = "The House Desktop — Reberon Hotel. Tauri 2 shell + Rust core: session in the OS keyring, encrypted offline store, outbox sync."
+authors = ["Ecadel Group Limited"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "reberon_house_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-log = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The API, from Rust: no CORS, bearer tokens never visible to the webview. rustls: no system OpenSSL at runtime.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# Encrypted local store (offline copy + outbox). Vendored OpenSSL so all three systems build the same way.
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+# Tokens and the database key live in the OS credential store.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+base64 = "0.22"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+getrandom = "0.2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Receipt printers: errors as sentences, and the logo PNG → 1-bit raster.
+thiserror = "2"
+png = "0.17"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+# Hashing is unusably slow unoptimised; keep the PIN screen snappy in dev builds.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3

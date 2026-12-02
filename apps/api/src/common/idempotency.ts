@@ -3,6 +3,7 @@ import type { RedisService } from './redis.service.js';
 /**
  * Replays the stored result when the same Idempotency-Key arrives again
  * (a phone on a bad network retrying a form post must not create two enquiries).
+ * Results are kept 7 days: a desktop that was offline for days replays safely.
  */
 export async function idempotent<T>(redis: RedisService, scope: string, key: string | undefined, fn: () => Promise<T>): Promise<T> {
   if (!key || key.length > 100) return fn();
@@ -27,7 +28,7 @@ export async function idempotent<T>(redis: RedisService, scope: string, key: str
   }
   // Remembering the answer must never turn a success into a failure.
   try {
-    await redis.client.set(k, JSON.stringify(result ?? null, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)), 'EX', 86_400);
+    await redis.client.set(k, JSON.stringify(result ?? null, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)), 'EX', 7 * 86_400);
   } catch {
     await redis.client.del(k).catch(() => undefined);
   }

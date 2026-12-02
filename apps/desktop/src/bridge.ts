@@ -1,0 +1,398 @@
+/**
+ * Installed before any House module loads (main.tsx). Makes the House's browser code work in
+ * the app window:
+ *
+ * - every `/v1/...` fetch goes to Rust (`api_request`), which signs it, refreshes the pass,
+ *   and answers from the encrypted offline copy when the server can't be reached. A write with
+ *   no network rejects like a browser fetch, so the House queues it exactly as on the web;
+ * - links, popups, iframes and images that point at `/v1/...` (CSV exports, statements,
+ *   document previews) are fetched the same way: HTML opens in a print window, files are saved
+ *   into Documents/Reberon;
+ * - `<a download>` of a blob saves the file; external links open in the system browser;
+ * - printing goes through a print window (WKWebView on macOS has no window.print());
+ * - `Notification` raises native notifications; a stub service worker keeps PWA code quiet.
+ */
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import { toast } from 'sonner';
+import { b64ToBytes, bytesToB64, native, type DesktopInfo } from './native';
+import { navigate } from './shims/navigation';
+import { installCounter, onApiDone, onApiQueued, thankOnDisplay } from './counter';
+import { installDisplayRelay } from './display/relay';
+import { installUpdater } from './updater';
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __RB_MEDIA_URL__: string;
+  // eslint-disable-next-line no-var
+  var __RB_SERVER__: string;
+}
+
+const realFetch = window.fetch.bind(window);
+
+function apiPath(input: RequestInfo | URL): string | null {
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const u = new URL(raw, location.href);
+  const server = new URL(globalThis.__RB_SERVER__ ?? 'http://localhost:4000');
+  if ((u.origin === location.origin || u.origin === server.origin) && u.pathname.startsWith('/v1/')) return u.pathname + u.search;
+  // Media from the server (logos, photos in documents): through Rust too, so it's kept offline.
+  if (u.origin === server.origin && u.pathname.startsWith('/media/')) return u.pathname + u.search;
+  return null;
+}
+
+/** fetch() for `/v1/...`, through Rust. */
+async function apiFetch(path: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // Counted so "Save for offline" can tell when a hidden screen has finished loading.
+  const w = window as Window & { __rbRequests?: number };
+  w.__rbRequests = (w.__rbRequests ?? 0) + 1;
+  const req = new Request(new URL(path, 'http://x').href, { method: init?.method ?? (input instanceof Request ? input.method : 'GET'), headers: init?.headers ?? (input instanceof Request ? input.headers : undefined), body: init?.body ?? (input instanceof Request && !['GET', 'HEAD'].includes(input.method) ? await input.clone().arrayBuffer() : undefined) });
+  const method = req.method.toUpperCase();
+  const headers: [string, string][] = [];
+  req.headers.forEach((v, k) => headers.push([k, v]));
+  let body: string | null = null;
+  let json: unknown = null;
+  if (method !== 'GET' && method !== 'HEAD') {
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (buf.length) body = bytesToB64(buf);
+    if (buf.length && (req.headers.get('content-type') ?? '').includes('json')) {
+      try {
+        json = JSON.parse(new TextDecoder().decode(buf));
+      } catch {
+        /* not JSON */
+      }
+    }
+  }
+  let res;
+  try {
+    res = await native.request({ method, path, headers, body });
+  } catch (e) {
+    // The counter acts on what it can now (the cash drawer) and prints the rest after sync.
+    void onApiQueued(method, path, json, req.headers.get('idempotency-key')).catch(() => undefined);
+    // Same as a browser with no network: the House's own offline handling takes over.
+    throw new TypeError(`Failed to fetch (${String(e)})`);
+  }
+  if (method === 'POST' && res.status >= 200 && res.status < 300 && (path.startsWith('/v1/admin/pos/orders') || path.startsWith('/v1/admin/desk/reservations/'))) {
+    let answer: unknown = null;
+    try {
+      answer = JSON.parse(new TextDecoder().decode(b64ToBytes(res.body)));
+    } catch {
+      /* empty */
+    }
+    // After the screen has its answer: tickets, receipts and the drawer.
+    setTimeout(() => {
+      thankOnDisplay(path, json, answer);
+      void onApiDone(method, path, json, answer).catch(() => undefined);
+    }, 0);
+  }
+  const h = new Headers();
+  for (const [k, v] of res.headers) {
+    try {
+      h.append(k, v);
+    } catch {
+      /* a header the Headers class refuses */
+    }
+  }
+  const nullBody = [101, 204, 205, 304].includes(res.status);
+  return new Response(nullBody ? null : (b64ToBytes(res.body) as BlobPart), { status: res.status, headers: h });
+}
+
+/* ───────────── files and documents ───────────── */
+
+const FOLDERS: [RegExp, string][] = [
+  [/folio|statement|reservations/, 'Folios & statements'],
+  [/receipt/, 'Receipts'],
+  [/invoice/, 'Invoices'],
+  [/quotation/, 'Quotations'],
+  [/day-close|end-of-day/, 'End of day'],
+  [/payroll|payslip/, 'Payroll'],
+  [/requisition/, 'Requisitions'],
+  [/pos/, 'POS'],
+  [/careers|cv/, 'Careers'],
+  [/lost-found/, 'Lost & found'],
+  [/events|registrations/, 'Events'],
+];
+export const folderFor = (hint: string) => FOLDERS.find(([re]) => re.test(hint.toLowerCase()))?.[1] ?? 'Downloads';
+
+export async function saveBlob(blob: Blob, name: string, folder = folderFor(name), openNow = false) {
+  const id = toast.loading(openNow ? `Opening ${name}…` : `Saving ${name}…`);
+  try {
+    const data = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
+    const path = await native.saveFile(folder, name, data, openNow ? true : undefined);
+    if (path === 'CANCELLED') {
+      toast.dismiss(id);
+      return null;
+    }
+    const short = path.split(/[\\/]/).slice(-3).join(' › ');
+    if (openNow) {
+      await native.openSaved(path, false);
+      toast.success(`Opened ${name}`, {
+        id,
+        duration: 5000,
+        action: { label: 'Show in folder', onClick: () => void native.openSaved(path, true).catch((e) => toast.error(String(e))) },
+      });
+      return path;
+    }
+    toast.success(`Saved ${short}`, {
+      id,
+      duration: 8000,
+      action: { label: 'Open', onClick: () => void native.openSaved(path).catch((e) => toast.error(String(e))) },
+      cancel: { label: 'Show in folder', onClick: () => void native.openSaved(path, true).catch((e) => toast.error(String(e))) },
+    });
+    return path;
+  } catch (e) {
+    toast.error(`Couldn’t save ${name}: ${String(e)}`, { id });
+    return null;
+  }
+}
+
+/** Printable HTML from the API, ready for srcdoc / a print window: absolute assets, no scripts. */
+export function printableHtml(html: string) {
+  const base = `<base href="${globalThis.__RB_SERVER__}/">`;
+  const clean = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  return /<head[^>]*>/i.test(clean) ? clean.replace(/<head([^>]*)>/i, `<head$1>${base}`) : base + clean;
+}
+
+/** A document's <title>, entities decoded ("Lost &amp; found" → "Lost & found"). */
+export function titleOf(html: string, fallback = 'Document') {
+  const raw = /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim();
+  if (!raw) return fallback;
+  return new DOMParser().parseFromString(`<p>${raw}</p>`, 'text/html').body.textContent || fallback;
+}
+
+const fileNameOf = (res: Response, path: string) => {
+  const cd = res.headers.get('content-disposition') ?? '';
+  const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
+  const fromHeader = m ? decodeURIComponent(m[1] ?? m[2] ?? '') : '';
+  return fromHeader || path.split('?')[0]!.split('/').filter(Boolean).slice(-2).join('-') || 'download';
+};
+
+/** A `/v1/...` link or popup: HTML documents open in a print window, anything else is saved. */
+export async function openApiUrl(href: string, downloadName?: string | null) {
+  const path = apiPath(href) ?? href;
+  try {
+    const res = await fetch(path);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.detail ?? `The server said ${res.status}`);
+    }
+    const ct = res.headers.get('content-type') ?? '';
+    if (ct.includes('text/html') && !downloadName) {
+      const html = await res.text();
+      const title = titleOf(html);
+      await native.openPrint(printableHtml(html), title, false);
+      return;
+    }
+    await saveBlob(await res.blob(), downloadName || fileNameOf(res, path), folderFor(path));
+  } catch (e) {
+    toast.error((e as Error).message || 'Couldn’t open that');
+  }
+}
+
+/** Prints a document already in the page (an iframe the House built) through a print window. */
+async function printFrame(frame: HTMLIFrameElement) {
+  const doc = frame.contentDocument;
+  if (!doc) return;
+  const html = '<!doctype html>' + doc.documentElement.outerHTML;
+  await native.openPrint(printableHtml(html), doc.title || document.title, true).catch((e) => toast.error(String(e)));
+  frame.contentWindow?.dispatchEvent(new Event('afterprint'));
+}
+
+function hookFrame(f: HTMLIFrameElement) {
+  const patch = () => {
+    try {
+      const w = f.contentWindow as (Window & { __rbPrint?: boolean }) | null;
+      if (w && !w.__rbPrint) {
+        w.__rbPrint = true;
+        w.print = () => void printFrame(f);
+      }
+    } catch {
+      /* cross-origin frame: not ours to print */
+    }
+  };
+  patch();
+  f.addEventListener('load', patch);
+}
+
+/** `/v1/...` in an iframe or image: fetched through Rust instead of the app's own origin. */
+async function resolveSrc(el: HTMLIFrameElement | HTMLImageElement, src: string) {
+  try {
+    const res = await fetch(src);
+    if (el instanceof HTMLIFrameElement) {
+      el.srcdoc = printableHtml(await res.text());
+    } else {
+      const url = URL.createObjectURL(await res.blob());
+      setSrc.call(el, url);
+    }
+  } catch {
+    /* leave it empty */
+  }
+}
+
+const setAttr = Element.prototype.setAttribute;
+const iframeSrc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!;
+const imgSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!;
+function setSrc(this: HTMLImageElement, v: string) {
+  imgSrc.set!.call(this, v);
+}
+
+function handleAnchor(a: HTMLAnchorElement, e?: Event): boolean {
+  const href = a.getAttribute('href') ?? '';
+  if (!href || href.startsWith('#') || href.startsWith('javascript:')) return false;
+  if (a.hasAttribute('download') && /^(blob:|data:)/.test(a.href)) {
+    e?.preventDefault();
+    const name = a.getAttribute('download') || 'download';
+    const openNow = a.dataset.openNow === '1';
+    void fetch(a.href)
+      .then((r) => r.blob())
+      .then((b) => saveBlob(b, name, folderFor(name), openNow));
+    return true;
+  }
+  if (apiPath(a.href)) {
+    e?.preventDefault();
+    void openApiUrl(a.href, a.hasAttribute('download') ? a.getAttribute('download') || null : null);
+    return true;
+  }
+  const u = new URL(a.href, location.href);
+  if (u.origin !== location.origin || /^(mailto|tel|whatsapp):/.test(href)) {
+    e?.preventDefault();
+    void openUrl(u.href).catch(() => toast.error('Couldn’t open the link'));
+    return true;
+  }
+  if (a.target === '_blank' || (e instanceof MouseEvent && (e.ctrlKey || e.metaKey))) {
+    e?.preventDefault();
+    void invoke('open_window', { path: u.pathname + u.search + u.hash }).catch(() => navigate(u.pathname + u.search + u.hash));
+    return true;
+  }
+  return false;
+}
+
+/** "Notifications on this computer" (the House's Account → Offline & notifications switch). */
+export function notificationsOn() {
+  try {
+    return localStorage.getItem('rb-desktop-notify') !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function installNotifications() {
+  class DesktopNotification extends EventTarget {
+    static permission: NotificationPermission = 'granted';
+    static async requestPermission(): Promise<NotificationPermission> {
+      let ok = await isPermissionGranted();
+      if (!ok) ok = (await requestPermission()) === 'granted';
+      DesktopNotification.permission = ok ? 'granted' : 'denied';
+      return DesktopNotification.permission;
+    }
+    onclick: ((e: Event) => void) | null = null;
+    onclose: ((e: Event) => void) | null = null;
+    constructor(title: string, opts?: NotificationOptions) {
+      super();
+      if (notificationsOn()) sendNotification({ title, body: opts?.body });
+    }
+    close() {}
+  }
+  void isPermissionGranted().then((ok) => (DesktopNotification.permission = ok ? 'granted' : 'default'));
+  Object.defineProperty(window, 'Notification', { value: DesktopNotification, configurable: true, writable: true });
+}
+
+function installServiceWorkerStub() {
+  if ('serviceWorker' in navigator && navigator.serviceWorker) return;
+  const stub = {
+    controller: null,
+    ready: new Promise(() => {}),
+    register: () => Promise.reject(new Error('No service worker in the desktop app')),
+    getRegistration: () => Promise.resolve(undefined),
+    getRegistrations: () => Promise.resolve([]),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  Object.defineProperty(navigator, 'serviceWorker', { value: stub, configurable: true });
+}
+
+export async function installBridge(): Promise<DesktopInfo> {
+  const info = await native.info();
+  globalThis.__RB_SERVER__ = info.server.replace(/\/$/, '');
+  globalThis.__RB_MEDIA_URL__ = `${globalThis.__RB_SERVER__}/media`;
+
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = apiPath(input);
+    return path ? apiFetch(path, input, init) : realFetch(input, init);
+  };
+
+  // Popups: app screens navigate in place, documents open in a print window, the web opens outside.
+  window.open = ((url?: string | URL) => {
+    if (!url) return null;
+    const href = String(url);
+    if (apiPath(href)) void openApiUrl(href);
+    else {
+      const u = new URL(href, location.href);
+      // "Open in a new tab" on a House screen: a second House window.
+      if (u.origin === location.origin) void invoke('open_window', { path: u.pathname + u.search + u.hash }).catch(() => navigate(u.pathname + u.search + u.hash));
+      else void openUrl(u.href).catch(() => toast.error('Couldn’t open the link'));
+    }
+    return null;
+  }) as typeof window.open;
+
+  window.print = () => void native.printWindow().catch((e) => toast.error(String(e)));
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (e.defaultPrevented || (e as MouseEvent).button !== 0) return;
+      const a = (e.target as Element | null)?.closest?.('a');
+      if (a instanceof HTMLAnchorElement) handleAnchor(a, e);
+    },
+    true,
+  );
+  // Detached <a download> elements clicked from code never reach the document.
+  const anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    if (!this.isConnected && handleAnchor(this)) return;
+    anchorClick.call(this);
+  };
+
+  Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
+    if (name.toLowerCase() === 'src' && (this instanceof HTMLIFrameElement || this instanceof HTMLImageElement) && apiPath(String(value))) {
+      void resolveSrc(this, String(value));
+      return;
+    }
+    setAttr.call(this, name, value);
+  };
+  Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+    ...iframeSrc,
+    set(this: HTMLIFrameElement, v: string) {
+      if (apiPath(String(v))) void resolveSrc(this, String(v));
+      else iframeSrc.set!.call(this, v);
+    },
+  });
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {
+    ...imgSrc,
+    set(this: HTMLImageElement, v: string) {
+      if (apiPath(String(v))) void resolveSrc(this, String(v));
+      else imgSrc.set!.call(this, v);
+    },
+  });
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLIFrameElement) hookFrame(n);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  installNotifications();
+  installServiceWorkerStub();
+  // Printers, the drawer and the customer display are driven from the main window only, so a
+  // popped-out window never prints a ticket twice.
+  if (window.self === window.top && getCurrentWindow().label === 'main') {
+    installCounter();
+    installDisplayRelay();
+    installUpdater();
+  }
+
+  // From Rust: the tray, the global shortcut, reberon:// links.
+  void listen('rb-palette', () => window.dispatchEvent(new CustomEvent('rb:palette', { detail: {} })));
+  void listen('rb-lock', () => window.dispatchEvent(new Event('rb:lock')));
+  void listen<string>('rb-navigate', (e) => navigate(e.payload));
+  return info;
+}

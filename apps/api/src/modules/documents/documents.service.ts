@@ -13,6 +13,7 @@ import { env } from '../../config.js';
 import { lt } from '../content/mappers.js';
 import { MessagingService } from '../notifications/messaging.service.js';
 import { amountInWords } from './words.js';
+import { documentSlip } from './slip.js';
 import { renderDocument, type Paper } from './render.js';
 
 type Tx = Prisma.TransactionClient;
@@ -324,6 +325,28 @@ export class DocumentsService {
         copy: o.countPrint ? copy : 0, paper: o.paper, autoprint: o.autoprint, nonce, verifyUrl: `${env.WEB_URL.replace(/^https?:\/\//, '')}/verify`, altPaperUrl,
       }),
     };
+  }
+
+  /** The same document as a thermal slip for The House Desktop. Counts as a print, like html(). */
+  async slip(id: string, o: { countPrint: boolean; actor?: AuthUser | null }) {
+    const doc = await this.prisma.issuedDocument.findUnique({ where: { id } });
+    if (!doc) throw notFound('Document');
+    const copy = doc.printCount;
+    if (o.countPrint) {
+      await this.prisma.issuedDocument.update({ where: { id }, data: { printCount: { increment: 1 }, lastPrintedAt: new Date() } });
+      if (o.actor) await this.audit.record({ actor: o.actor, action: 'document.print', entityType: 'IssuedDocument', entityId: id, summary: `Printed ${doc.number} on a receipt printer${copy ? ` (copy ${copy + 1})` : ''}` });
+    }
+    const check = this.checkCode(doc.number);
+    return documentSlip(
+      {
+        kind: doc.kind, number: doc.number, issuedAt: doc.issuedAt, currency: doc.currency, amountMinor: doc.amountMinor,
+        issuedTo: doc.issuedTo as { name: string; phone?: string | null } | null, data: doc.data as unknown as DocumentData,
+        voided: doc.voidedAt ? { at: doc.voidedAt, reason: doc.voidReason ?? '' } : null,
+        copy: o.countPrint ? copy : 0,
+        verifyUrl: `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(check)}`,
+      },
+      env.WEB_URL.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    );
   }
 
   /** An unnumbered statement of the live bill: "not a receipt". */

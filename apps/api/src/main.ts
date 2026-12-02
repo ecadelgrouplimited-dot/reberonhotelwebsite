@@ -27,7 +27,7 @@ async function bootstrap() {
   app.enableCors({
     origin: [env.WEB_URL, env.ADMIN_URL],
     credentials: true,
-    allowedHeaders: ['content-type', 'x-reberon-client', 'if-match', 'idempotency-key', 'x-turnstile-token', 'x-preview-token'],
+    allowedHeaders: ['content-type', 'x-reberon-client', 'if-match', 'idempotency-key', 'x-turnstile-token', 'x-preview-token', 'x-offline-queued-at', 'x-offline-overwrite'],
     exposedHeaders: ['content-disposition'],
   });
 

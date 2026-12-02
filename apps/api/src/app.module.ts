@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { PushModule } from './modules/push/push.module.js';
 import { IdempotencyInterceptor } from './common/idempotency.interceptor.js';
+import { OfflineConflictInterceptor } from './common/offline-conflict.interceptor.js';
+import { SyncController } from './modules/sync/sync.controller.js';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -43,10 +45,12 @@ import { HealthController } from './modules/health.controller.js';
     ConciergeModule,
     PublicLifeModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, SyncController],
   providers: [
     { provide: APP_GUARD, useClass: AppThrottlerGuard },
     { provide: APP_GUARD, useClass: AdminGuard },
+    // Before idempotency: a refused stale offline edit must not be remembered as an answer.
+    { provide: APP_INTERCEPTOR, useClass: OfflineConflictInterceptor },
     { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
     { provide: APP_FILTER, useClass: ProblemFilter },
   ],

@@ -1,0 +1,217 @@
+name: The House Desktop — release
+
+# Push a tag `house-vX.Y.Z` (matching apps/desktop/src-tauri/tauri.conf.json's version) to build
+# the installers for Windows, macOS and Linux and publish them as a GitHub release. On the VPS,
+# the publish script copies them to https://house.reberonhotel.com/desktop/ and writes
+# update.json, which installed copies read (docs/desktop/05_Release_and_Updates.md).
+#
+# Unsigned for now (Phase 4): Windows SmartScreen and macOS Gatekeeper ask once.
+# Updates ARE signed — with the House's own updater key (never SBB's).
+
+on:
+  push:
+    tags: ["house-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            args: --bundles nsis msi
+            out: target/release/bundle
+          - name: macos
+            os: macos-latest
+            args: --target universal-apple-darwin --bundles app dmg
+            out: target/universal-apple-darwin/release/bundle
+          - name: linux
+            os: ubuntu-22.04
+            args: --bundles deb rpm appimage
+            out: target/release/bundle
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches the app's version (all three files)
+        shell: bash
+        run: |
+          conf="$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
+          pkg="$(node -p "require('./apps/desktop/package.json').version")"
+          cargo="$(grep -m1 '^version' apps/desktop/src-tauri/Cargo.toml | cut -d'"' -f2)"
+          if [ "$conf" != "$pkg" ] || [ "$conf" != "$cargo" ]; then
+            echo "Versions differ: tauri.conf.json $conf, package.json $pkg, Cargo.toml $cargo" >&2; exit 1
+          fi
+          got="${GITHUB_REF_NAME#house-v}"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$conf" != "$got" ]; then
+            echo "Tag says $got but the app is $conf" >&2; exit 1
+          fi
+          echo "VERSION=$conf" >> "$GITHUB_ENV"
+
+      - name: Linux system libraries (WebKitGTK 4.1 etc.)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file rpm \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libdbus-1-dev
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      # The desktop compiles the House's own screens (apps/admin) and the shared packages.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@reberon/desktop^...
+
+      # Straight to the tauri CLI: through `pnpm run`, `--bundles` is eaten by pnpm.
+      # When TAURI_SIGNING_PRIVATE_KEY is configured in repo secrets, Tauri signs updater artifacts in CI;
+      # otherwise we still build native installers and sign them with ~/.tauri/reberon-house-updater.key during VPS publish.
+      - name: Build native installers
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            npx tauri build ${{ matrix.args }}
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY not set in GitHub secrets — building installers without CI .sig (sign before publishing update.json)"
+            npx tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+
+      - name: Name the installers plainly
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '1' || '' }}
+        run: |
+          set -euo pipefail
+          b="apps/desktop/src-tauri/${{ matrix.out }}"
+          mkdir -p out
+          v="$VERSION"
+          put() { cp "$1" "out/$2"; if [ -f "$1.sig" ]; then cp "$1.sig" "out/$2.sig"; fi; }
+          case "${{ matrix.name }}" in
+            windows)
+              put "$(ls "$b"/nsis/*-setup.exe | head -1)" "The-House-$v-windows-x64-setup.exe"
+              put "$(ls "$b"/msi/*.msi | head -1)"        "The-House-$v-windows-x64.msi" ;;
+            macos)
+              put "$(ls "$b"/dmg/*.dmg | head -1)"        "The-House-$v-macos-universal.dmg"
+              if ls "$b"/macos/*.app.tar.gz >/dev/null 2>&1; then
+                put "$(ls "$b"/macos/*.app.tar.gz | head -1)" "The-House-$v-macos-universal.app.tar.gz"
+              elif ls -d "$b"/macos/*.app >/dev/null 2>&1; then
+                app_dir="$(ls -d "$b"/macos/*.app | head -1)"
+                tar -czf "out/The-House-$v-macos-universal.app.tar.gz" -C "$(dirname "$app_dir")" "$(basename "$app_dir")"
+              fi ;;
+            linux)
+              put "$(ls "$b"/deb/*.deb | head -1)"        "The-House-$v-linux-amd64.deb"
+              put "$(ls "$b"/rpm/*.rpm | head -1)"        "The-House-$v-linux-x86_64.rpm"
+              put "$(ls "$b"/appimage/*.AppImage | head -1)" "The-House-$v-linux-x86_64.AppImage" ;;
+          esac
+          if [ -n "$HAS_KEY" ]; then
+            ls out/*.sig >/dev/null 2>&1 || { echo "No update signatures generated despite TAURI_SIGNING_PRIVATE_KEY" >&2; exit 1; }
+          fi
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums, the update manifest and the download list
+        run: |
+          set -euo pipefail
+          cd dist
+          ls The-House-* | grep -v '\.sig$' | xargs sha256sum > SHA256SUMS
+          VERSION="$(node -p "require('../apps/desktop/src-tauri/tauri.conf.json').version")" \
+          TAG="${GITHUB_REF_NAME}" REPO="${GITHUB_REPOSITORY}" python3 - <<'PY'
+          import hashlib, json, os, datetime
+          v, tag, repo = os.environ["VERSION"], os.environ["TAG"], os.environ["REPO"]
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          now = datetime.datetime.now(datetime.timezone.utc)
+          def sig(name):
+              with open(name + ".sig") as f:
+                  return f.read().strip()
+          # What installed copies read (Tauri's static update format). Windows updates with the
+          # NSIS installer itself; macOS with the .app archive; Linux with the AppImage.
+          platforms = {}
+          def add(keys, name):
+              if os.path.exists(name) and os.path.exists(name + ".sig"):
+                  for k in keys:
+                      platforms[k] = {"signature": sig(name), "url": f"{base}/{name}"}
+          add(["windows-x86_64", "windows-x86_64-nsis"], f"The-House-{v}-windows-x64-setup.exe")
+          add(["windows-x86_64-msi"], f"The-House-{v}-windows-x64.msi")
+          add(["darwin-x86_64", "darwin-aarch64"], f"The-House-{v}-macos-universal.app.tar.gz")
+          add(["linux-x86_64"], f"The-House-{v}-linux-x86_64.AppImage")
+          if platforms:
+              json.dump({"version": v, "notes": f"The House {v}", "pub_date": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "platforms": platforms}, open("latest.json", "w"), indent=2)
+          # For a download page.
+          kinds = {
+              "windows-x64-setup.exe": ("windows", "Windows 10/11 installer (recommended)"),
+              "windows-x64.msi": ("windows", "Windows MSI (for IT-managed computers)"),
+              "macos-universal.dmg": ("macos", "macOS 10.15+ (Intel and Apple Silicon)"),
+              "linux-amd64.deb": ("linux", "Ubuntu, Debian, Linux Mint"),
+              "linux-x86_64.rpm": ("linux", "Fedora, RHEL, openSUSE"),
+              "linux-x86_64.AppImage": ("linux", "Any Linux (no install)"),
+          }
+          files = []
+          for name in sorted(os.listdir(".")):
+              for suffix, (platform, label) in kinds.items():
+                  if name.endswith(suffix):
+                      data = open(name, "rb").read()
+                      files.append({"platform": platform, "label": label, "name": name, "url": f"{base}/{name}", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+          json.dump({"version": v, "released": now.strftime("%Y-%m-%d"), "files": files}, open("downloads.json", "w"), indent=2)
+          if os.path.exists("latest.json"):
+              print(open("latest.json").read())
+          PY
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: The House Desktop ${{ github.ref_name }}
+          files: |
+            dist/The-House-*
+            dist/SHA256SUMS
+            dist/latest.json
+            dist/downloads.json
+          body: |
+            The House Desktop — installers for Windows, macOS and Linux.
+
+            **Windows PCs:** download `The-House-…-windows-x64-setup.exe` and run it (no administrator
+            password needed). Until the app is code-signed, Windows may say "Windows protected your PC":
+            choose **More info → Run anyway**. Installed copies update themselves.
+      # Installed copies look for updates at one fixed address: the `house-updates` release's
+      # latest.json. A pre-release, so it never becomes the repository's "latest" release.
+      - name: Tell installed copies about this version
+        if: hashFiles('dist/latest.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view house-updates -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create house-updates -R "$GITHUB_REPOSITORY" --prerelease --title "The House Desktop — update feed" \
+              --notes "Read by installed copies of The House Desktop. Not an installer: download from the newest house-v* release."
+          gh release upload house-updates dist/latest.json dist/downloads.json -R "$GITHUB_REPOSITORY" --clobber

@@ -7,6 +7,7 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'CONFLICT'
   | 'CONFLICT_VERSION'
+  | 'EDITED_ELSEWHERE'
   | 'RATE_LIMITED'
   | 'IN_USE'
   | 'BAD_REQUEST';

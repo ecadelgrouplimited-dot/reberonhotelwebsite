@@ -23,6 +23,8 @@ import type {
   TerminalDeviceDTO,
 } from '@reberon/contracts';
 import { z } from 'zod';
+import type { Request } from 'express';
+import type { zDrawerOpenInput } from '@reberon/contracts';
 import { hotelToday } from '@reberon/utils';
 import {
   zAppendPosOrderItemsInput,
@@ -59,6 +61,7 @@ import { badRequest, forbidden, notFound } from '../../common/errors.js';
 import { env } from '../../config.js';
 import { DocumentsService } from '../documents/documents.service.js';
 import { renderQrSvg } from '../documents/qr.js';
+import { posSlip } from '../documents/slip.js';
 import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 
@@ -1184,6 +1187,40 @@ export class OperationsService {
       entityType: 'PosCategory',
       entityId: id,
       summary: `Deleted POS category ${cat.name}`,
+    });
+    return { ok: true };
+  }
+
+  /** The kitchen ticket or bill as a thermal slip (The House Desktop's receipt printers). */
+  async posOrderSlip(id: string, kind: 'KOT' | 'BILL', last?: number) {
+    const order = await this.prisma.posOrder.findUnique({ where: { id }, include: { outlet: true, items: true } });
+    if (!order) throw notFound('POS Order');
+    const hotel = await loadHotel(this.prisma);
+    let verifyUrl: string | null = null;
+    let receiptNumber: string | null = null;
+    if (kind === 'BILL' && order.documentId) {
+      const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
+      if (doc) {
+        receiptNumber = doc.number;
+        verifyUrl = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(this.docs.checkCode(doc.number))}`;
+      }
+    }
+    return posSlip(order, kind, hotel, { last, verifyUrl, receiptNumber });
+  }
+
+  /** A cash drawer opened at a desktop till. Recorded for every opening; a No sale says why. */
+  async recordDrawerOpen(input: z.infer<typeof zDrawerOpenInput>, actor: AuthUser, req?: Request) {
+    let order: { orderNumber: string } | null = null;
+    if (input.orderId) order = await this.prisma.posOrder.findUnique({ where: { id: input.orderId }, select: { orderNumber: true } });
+    const what = input.reason === 'NO_SALE' ? `No sale — ${input.note}` : input.reason === 'SALE' ? `Cash sale${order ? ` ${order.orderNumber}` : ''}` : 'Printer test';
+    await this.audit.record({
+      actor,
+      action: input.reason === 'NO_SALE' ? 'pos.drawer_no_sale' : 'pos.drawer_open',
+      entityType: input.orderId ? 'PosOrder' : 'CashDrawer',
+      entityId: input.orderId ?? null,
+      summary: `Cash drawer opened on ${input.device}: ${what}${input.confirmedWith ? ` (confirmed with ${input.confirmedWith.toLowerCase()})` : ''}`,
+      after: { ...input },
+      req,
     });
     return { ok: true };
   }

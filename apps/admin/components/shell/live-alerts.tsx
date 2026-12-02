@@ -243,7 +243,8 @@ export function LiveAlertCenterButton() {
   });
 
   const pwa = usePwa();
-  const pushOn = !!pwa?.push.subscribed;
+  // The desktop app has no Web Push: there, "on" means this screen raises native notifications itself.
+  const pushOn = !!pwa?.push.subscribed && !process.env.NEXT_PUBLIC_DESKTOP;
 
   // Watch for new live events targeted to the current user
   useEffect(() => {
@@ -275,7 +276,7 @@ export function LiveAlertCenterButton() {
       }
       setActiveToasts((prev) => [...newEvents, ...prev].slice(0, 4));
       // Tab in the background and no Web Push on this device: raise a system notification ourselves.
-      if (document.visibilityState === 'hidden' && !pushOn && 'Notification' in window && Notification.permission === 'granted') {
+      if ((document.visibilityState === 'hidden' || (!!process.env.NEXT_PUBLIC_DESKTOP && !document.hasFocus())) && !pushOn && 'Notification' in window && Notification.permission === 'granted') {
         void navigator.serviceWorker?.getRegistration().then((reg) => {
           for (const ev of newEvents.slice(0, 3)) {
             const opts = { body: ev.summary ?? ev.action, icon: '/pwa/notify-192.png', badge: '/pwa/badge-96.png', tag: ev.id, data: { url: ev.href } };

@@ -45,6 +45,13 @@ export class DocumentsAdminController {
     sendHtml(res, await this.docs.html(id, { paper: paperOf(paper, await this.docs.defaultPaper()), autoprint: autoprint === '1', countPrint: purpose !== 'pdf', actor: user }));
   }
 
+  /** The document for a receipt printer (The House Desktop). Counts as a print, like the HTML. */
+  @Get('documents/:id/slip')
+  @Requires('receipts:read')
+  slip(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.docs.slip(id, { countPrint: true, actor: user });
+  }
+
   @Post('documents/:id/send')
   @HttpCode(200)
   @Requires('receipts:issue')

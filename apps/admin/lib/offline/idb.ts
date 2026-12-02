@@ -19,6 +19,10 @@ export interface OutboxItem {
   userId?: string | null;
   userName?: string | null;
   route?: string;
+  /** True when the server returned 409 EDITED_ELSEWHERE (someone else updated the record while we were offline). */
+  conflict?: boolean;
+  /** True after the user clicks "Apply mine anyway" on a conflict. */
+  overwrite?: boolean;
 }
 
 let dbp: Promise<IDBDatabase> | null = null;

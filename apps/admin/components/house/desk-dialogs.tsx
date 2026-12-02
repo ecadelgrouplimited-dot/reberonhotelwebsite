@@ -15,6 +15,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Switch, TextArea, TextInput } from '@/components/ui/field';
 import { HkBadge } from './hk';
 import { printDocument } from '@/components/documents/documents-panel';
+import { publishCustomerView } from '@/lib/customer-display';
 import type { DocumentRegisterDTO } from '@reberon/contracts';
 
 /** The minimum a desk dialog needs to know about a stay. */
@@ -167,6 +168,29 @@ export function CheckInDialog({ stay, open, onClose, onDone }: { stay: StayRef |
 
   const { picked, setPicked, assignments, complete, dirtyChosen } = usePicker(opts.data, stay?.keep);
 
+  useEffect(() => {
+    if (!open || !stay) return;
+    const chosenRooms = opts.data?.flatMap((o) => o.rooms.filter((rm) => picked[o.reservationRoomId]?.includes(rm.id)).map((rm) => rm.number)) ?? [];
+    const cur = stay.currency === 'USD' ? 'USD' : 'UGX';
+    const tendered = pay && method === 'CASH' && amount ? toMinorStr(amount, cur) : null;
+    publishCustomerView({
+      outletName: `Check-in · ${stay.code}`,
+      subtitle: `${dateRange(stay.arrival, stay.departure)} · ${stay.nights} night${stay.nights === 1 ? '' : 's'}${chosenRooms.length ? ` · Room ${chosenRooms.join(', ')}` : ''}`,
+      currency: cur,
+      lines: (opts.data?.length
+        ? opts.data.map((o) => ({ name: `${o.name} (${stay.nights} night${stay.nights === 1 ? '' : 's'})`, quantity: o.quantity, amountMinor: o.reservationRoomId === opts.data![0]!.reservationRoomId ? (balance > 0n ? stay.balanceMinor : '0') : '0' }))
+        : [{ name: `Stay (${stay.nights} night${stay.nights === 1 ? '' : 's'})`, quantity: 1, amountMinor: balance > 0n ? stay.balanceMinor : '0' }]),
+      subtotalMinor: balance > 0n ? stay.balanceMinor : '0',
+      discountMinor: '0',
+      totalMinor: balance > 0n ? stay.balanceMinor : '0',
+      totalLabel: balance > 0n ? 'Balance due' : 'Prepaid / Settled',
+      tenderedMinor: tendered,
+      paying: pay && balance > 0n,
+      guestName: stay.guest.name,
+    });
+    return () => publishCustomerView(null);
+  }, [open, stay, opts.data, picked, pay, amount, method, balance]);
+
   const m = useMutation({
     mutationFn: () => {
       const payment = pay && balance > 0n && can('payments:record') ? { amount: toMinorStr(amount, stay!.currency), method, reference: reference || undefined } : undefined;
@@ -268,6 +292,30 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
 
   const ready = balance <= 0n || (writeOff ? reason.trim().length >= 3 : !!amount);
   const shown = d.data?.folio.filter((l) => !['PAYMENT', 'REFUND'].includes(l.kind)) ?? [];
+
+  useEffect(() => {
+    if (!open || !stay) return;
+    const cur = (d.data?.currency ?? stay.currency) === 'USD' ? 'USD' : 'UGX';
+    const due = writeOff ? 0n : balance > 0n ? balance : 0n;
+    const tendered = due > 0n && method === 'CASH' && amount ? toMinorStr(amount, cur) : null;
+    publishCustomerView({
+      outletName: `Check-out · ${stay.code}`,
+      subtitle: `${dateRange(stay.arrival, stay.departure)} · ${stay.nights} night${stay.nights === 1 ? '' : 's'}`,
+      currency: cur,
+      lines: shown.length
+        ? shown.map((l) => ({ name: `${dateShort(l.date)} · ${l.description}`, quantity: 1, amountMinor: l.amountMinor }))
+        : [{ name: `Stay (${stay.nights} night${stay.nights === 1 ? '' : 's'})`, quantity: 1, amountMinor: d.data?.totalMinor ?? stay.balanceMinor }],
+      subtotalMinor: d.data?.totalMinor ?? (due > 0n ? due.toString() : '0'),
+      discountMinor: '0',
+      paidMinor: d.data && BigInt(d.data.paidMinor) > 0n ? d.data.paidMinor : null,
+      totalMinor: due.toString(),
+      totalLabel: due > 0n ? 'Balance due' : 'Settled',
+      tenderedMinor: tendered,
+      paying: due > 0n,
+      guestName: stay.guest.name,
+    });
+    return () => publishCustomerView(null);
+  }, [open, stay, d.data, shown, balance, writeOff, amount, method]);
 
   return (
     <Dialog

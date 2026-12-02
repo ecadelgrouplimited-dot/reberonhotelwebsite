@@ -1,0 +1,32 @@
+/* The House's typography variables (apps/admin/lib/fonts.ts), with fonts bundled in the app.
+ * The four defaults ship with the installer (no Google request, works offline). Other
+ * families a hotel may pick are used if installed on the computer, else the nearest default. */
+.rb-desktop-fonts {
+  --ff-fraunces: 'Fraunces Variable', Georgia, serif;
+  --ff-playfair-display: 'Playfair Display', 'Fraunces Variable', Georgia, serif;
+  --ff-cormorant-garamond: 'Cormorant Garamond', 'Fraunces Variable', Georgia, serif;
+  --ff-bodoni-moda: 'Bodoni Moda', 'Fraunces Variable', Georgia, serif;
+  --ff-lora: 'Lora', 'Fraunces Variable', Georgia, serif;
+  --ff-eb-garamond: 'EB Garamond', 'Fraunces Variable', Georgia, serif;
+  --ff-libre-baskerville: 'Libre Baskerville', 'Fraunces Variable', Georgia, serif;
+  --ff-source-serif-4: 'Source Serif 4', 'Fraunces Variable', Georgia, serif;
+  --ff-newsreader: 'Newsreader', 'Fraunces Variable', Georgia, serif;
+  --ff-instrument-serif: 'Instrument Serif', 'Fraunces Variable', Georgia, serif;
+  --ff-dm-serif-display: 'DM Serif Display', 'Fraunces Variable', Georgia, serif;
+  --ff-inter: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-plus-jakarta-sans: 'Plus Jakarta Sans Variable', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-manrope: 'Manrope', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-dm-sans: 'DM Sans', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-outfit: 'Outfit', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-figtree: 'Figtree', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-work-sans: 'Work Sans', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-nunito-sans: 'Nunito Sans', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-montserrat: 'Montserrat', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-raleway: 'Raleway', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-source-sans-3: 'Source Sans 3', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-urbanist: 'Urbanist', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-space-grotesk: 'Space Grotesk', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-sora: 'Sora', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --ff-libre-franklin: 'Libre Franklin', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono-face: 'JetBrains Mono Variable', ui-monospace, monospace;
+}

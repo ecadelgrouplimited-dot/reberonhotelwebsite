@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -19,6 +19,7 @@ import {
   Printer,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
 } from 'lucide-react';
 import type {
@@ -37,6 +38,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, TextInput } from '@/components/ui/field';
 import { fileSlug, printScreen } from '@/lib/print';
 import { Empty, Skeleton, Tabs } from '@/components/ui/bits';
+import { useUpload } from '@/components/media/media-picker';
+import { cn } from '@/lib/cn';
 
 function calculatePreviewPaye(gross: number): number {
   if (gross <= 235_000) return 0;
@@ -556,6 +559,24 @@ export function StaffDetailModal({
   const [docKind, setDocKind] = useState('CONTRACT');
   const [docExpiry, setDocExpiry] = useState('');
   const [docNotes, setDocNotes] = useState('');
+  const [docDrag, setDocDrag] = useState(false);
+  const docFileRef = useRef<HTMLInputElement>(null);
+  const { upload: uploadHrFile, busy: hrUploadBusy } = useUpload('HR');
+
+  const handleDroppedHrFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (!list.length) return;
+    const uploaded = await uploadHrFile(list);
+    for (const item of uploaded) {
+      const cleanTitle = docTitle.trim() || item.originalName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
+      addDocMutation.mutate({
+        title: cleanTitle,
+        kind: docKind,
+        expiryDate: docExpiry || null,
+        notes: [docNotes.trim(), `File: ${item.originalName} (${item.id.slice(0, 8)})`].filter(Boolean).join(' · '),
+      });
+    }
+  };
 
   const { data: dossier, isLoading } = useQuery({
     queryKey: ['hr-staff-dossier', staff.id],
@@ -857,7 +878,36 @@ export function StaffDetailModal({
         )}
 
         {subTab === 'DOCS' && dossier && (
-          <div className="space-y-3">
+          <div
+            className={cn('space-y-3 rounded-xl transition', docDrag && 'outline-2 outline-dashed outline-brand outline-offset-4')}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDocDrag(true);
+            }}
+            onDragLeave={(e) => e.currentTarget === e.target && setDocDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDocDrag(false);
+              if (e.dataTransfer.files?.length) void handleDroppedHrFiles(e.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={docFileRef}
+              type="file"
+              accept="application/pdf,image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) void handleDroppedHrFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-line-strong bg-surface-2/30 px-3.5 py-2 text-xs text-fg-muted">
+              <span>Drop a signed contract, ID scan, or certificate here to upload &amp; log automatically.</span>
+              <Button size="sm" variant="secondary" type="button" loading={hrUploadBusy > 0} icon={<Upload className="size-3.5" />} onClick={() => docFileRef.current?.click()}>
+                {hrUploadBusy ? `Uploading ${hrUploadBusy}…` : 'Upload file'}
+              </Button>
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();

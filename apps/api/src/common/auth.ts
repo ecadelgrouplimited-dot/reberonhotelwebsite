@@ -74,7 +74,8 @@ export class AdminGuard implements CanActivate {
     if (!req.path.startsWith('/v1/admin')) return true;
     const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [ctx.getHandler(), ctx.getClass()]);
 
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-reberon-client'] !== 'admin') {
+    // 'desktop' is The House Desktop (Tauri): same custom-header protection, requests come from its Rust core.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !['admin', 'desktop'].includes(String(req.headers['x-reberon-client']))) {
       throw forbidden('Missing client header');
     }
     if (isPublic) return true;

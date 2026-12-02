@@ -100,6 +100,16 @@ export class AuthService {
     return { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: 'lax' as const, path, maxAge: maxAgeMs };
   }
 
+  /**
+   * The House Desktop signs in through its Rust core, which keeps tokens in the OS credential
+   * store and sends no cookies. Tokens are handed back in response headers only to such a
+   * cookie-less desktop request — a browser session (which always has cookies) never sees them,
+   * so httpOnly protection is unchanged for the web.
+   */
+  private desktopTokens(req: Request) {
+    return req.headers['x-reberon-client'] === 'desktop' && !req.cookies?.[REFRESH_COOKIE] && !req.cookies?.[ACCESS_COOKIE];
+  }
+
   private async issue(user: User, res: Response, req: Request, family: string = randomUUID()) {
     const refresh = newToken();
     await this.prisma.session.create({
@@ -110,6 +120,11 @@ export class AuthService {
     res.cookie(REFRESH_COOKIE, refresh, this.cookieOpts(REFRESH_TTL_MS, '/v1/admin/auth'));
     // Not a credential: only tells the admin app's router that a session probably exists.
     res.cookie(SESSION_HINT_COOKIE, '1', { ...this.cookieOpts(REFRESH_TTL_MS), httpOnly: false });
+    if (this.desktopTokens(req)) {
+      res.setHeader('x-reberon-access', access);
+      res.setHeader('x-reberon-refresh', refresh);
+      res.setHeader('x-reberon-access-expires', new Date(Date.now() + ACCESS_TTL_SECONDS * 1000).toISOString());
+    }
   }
 
   clear(res: Response) {
@@ -153,7 +168,8 @@ export class AuthService {
 
   /** The people remembered on this device (most recent first), from its signed cookie. */
   private async terminal(req: Request): Promise<{ id: string; users: string[] }> {
-    const raw = req.cookies?.[TERMINAL_COOKIE];
+    const header = req.headers['x-reberon-terminal'];
+    const raw = req.cookies?.[TERMINAL_COOKIE] ?? (typeof header === 'string' ? header : undefined);
     if (raw) {
       try {
         const { payload } = await jwtVerify(raw, termKey, { issuer: 'reberon-terminal' });
@@ -166,15 +182,16 @@ export class AuthService {
     return { id: randomUUID(), users: [] };
   }
 
-  private async writeTerminal(t: { id: string; users: string[] }, res: Response) {
+  private async writeTerminal(t: { id: string; users: string[] }, res: Response, req?: Request) {
     const token = await new SignJWT({ users: t.users }).setProtectedHeader({ alg: 'HS256' }).setSubject(t.id).setIssuer('reberon-terminal').setIssuedAt().sign(termKey);
     res.cookie(TERMINAL_COOKIE, token, this.cookieOpts(TERMINAL_TTL_MS, '/v1/admin/auth'));
+    if (req && this.desktopTokens(req)) res.setHeader('x-reberon-terminal', token);
   }
 
   private async rememberOnTerminal(userId: string, req: Request, res: Response) {
     const t = await this.terminal(req);
     t.users = [userId, ...t.users.filter((u) => u !== userId)].slice(0, TERMINAL_MAX);
-    await this.writeTerminal(t, res);
+    await this.writeTerminal(t, res, req);
   }
 
   /** Who can come back on this device. Only the holder of the device's cookie sees this list. */
@@ -200,12 +217,12 @@ export class AuthService {
   async forgetOnTerminal(userId: string, req: Request, res: Response) {
     const t = await this.terminal(req);
     t.users = t.users.filter((u) => u !== userId);
-    await this.writeTerminal(t, res);
+    await this.writeTerminal(t, res, req);
   }
 
   /** Lock: end this session but keep the device's list, so the next person can come in with a PIN. */
   async lock(actor: AuthUser, req: Request, res: Response) {
-    await this.endFamily(req.cookies?.[REFRESH_COOKIE]);
+    await this.endFamily(req.cookies?.[REFRESH_COOKIE] ?? req.header('x-reberon-refresh'));
     this.clear(res);
     await this.audit.record({ actor, action: 'auth.lock', entityType: 'User', entityId: actor.id, summary: 'Locked the screen', req });
   }
@@ -249,7 +266,7 @@ export class AuthService {
     }
     await this.issue(user, res, req);
     t.users = [user.id, ...t.users.filter((u) => u !== user.id)].slice(0, TERMINAL_MAX);
-    await this.writeTerminal(t, res);
+    await this.writeTerminal(t, res, req);
     await this.audit.record({ actor: this.asActor(user), action: 'auth.unlock', entityType: 'User', entityId: user.id, summary: body.pin !== undefined ? 'Unlocked with PIN' : 'Unlocked with password', req });
     return this.me(user);
   }

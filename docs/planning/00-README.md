@@ -21,6 +21,7 @@ When the spec and these documents disagree, the spec wins on **scope**, these do
 | 12 | [Decisions log](12-decisions-log.md) | ADRs and open questions for Denis / Wilson |
 | 13 | [Deployment and go-live](13-deployment.md) | The server, CI, and what to plug in when keys and data arrive |
 | 14 | [Public site: cookie consent, Events, Careers](14-public-site-events-careers.md) | Genuine consent, events with bookings, jobs and applications |
+| — | [The House Desktop (Tauri 2)](../desktop/00_README.md) | Desktop app plan: architecture, porting, native features, roadmap, release — in `docs/desktop/` |
 
 ## One-paragraph summary
 

@@ -19,6 +19,7 @@ import { DocumentsPanel } from '@/components/documents/documents-panel';
 import { AmendDialog } from '@/components/house/amend-dialog';
 import { useTrackRecent } from '@/lib/recents';
 import { useConfirm } from '@/components/ui/confirm';
+import { publishCustomerView } from '@/lib/customer-display';
 
 type Detail = {
   id: string; code: string; status: string; source: string; currency: string; arrival: string; departure: string; nights: number; adults: number; children: number;
@@ -57,6 +58,37 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
       setEta(r.eta ?? '');
     }
   }, [r?.staffNotes, r?.eta]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!r || !['HELD', 'CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'].includes(r.status)) {
+      publishCustomerView(null);
+      return;
+    }
+    const charges = r.folio.filter((l) => !['PAYMENT', 'REFUND'].includes(l.kind));
+    const lines = charges.length
+      ? charges.map((l) => ({ name: `${dateShort(l.date)} · ${l.description}`, quantity: 1, amountMinor: l.amountMinor }))
+      : r.rooms.map((rm) => ({
+          name: `${rm.name} (${r.nights} night${r.nights === 1 ? '' : 's'})`,
+          quantity: rm.quantity,
+          amountMinor: rm.nightly.reduce((s, n) => s + BigInt(n.amountMinor) * BigInt(rm.quantity), 0n).toString(),
+        }));
+    const activeRooms = r.assignments.filter((a) => a.active).map((a) => a.number);
+    const bal = BigInt(r.balanceMinor);
+    publishCustomerView({
+      outletName: `Front Desk · ${r.code}`,
+      subtitle: `${dateRange(r.arrival, r.departure)}${activeRooms.length ? ` · Room ${activeRooms.join(', ')}` : ''}`,
+      currency: (r.currency === 'USD' ? 'USD' : 'UGX'),
+      lines,
+      subtotalMinor: r.totalMinor,
+      discountMinor: '0',
+      paidMinor: BigInt(r.paidMinor) > 0n ? r.paidMinor : null,
+      totalMinor: bal > 0n ? r.balanceMinor : '0',
+      totalLabel: bal > 0n ? 'Balance due' : 'Settled',
+      tenderedMinor: null,
+      paying: dialog === 'pay',
+      guestName: r.contact.name,
+    });
+    return () => publishCustomerView(null);
+  }, [r, dialog]);
   const refresh = (d?: Detail) => {
     if (d) qc.setQueryData(['reservation', id], d);
     else qc.invalidateQueries({ queryKey: ['reservation', id] });

@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
-import type { Response } from 'express';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { zDrawerOpenInput } from '@reberon/contracts';
 import {
   zAppendPosOrderItemsInput,
   zAdjustStockCountInput,
@@ -117,6 +118,22 @@ export class OperationsController {
     const k = kind?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT';
     const out = await this.ops.renderPosOrderPrintHtml(id, k, autoprint === '1');
     sendDocument(res, out);
+  }
+
+  /** The ticket or bill for The House Desktop's receipt printers. `last`: only the last N items (added to an open order). */
+  @Get('pos/orders/:id/slip')
+  @Requires('pos:operate')
+  posSlip(@Param('id', ParseUUIDPipe) id: string, @Query('kind') kind: string | undefined, @Query('last') last: string | undefined) {
+    const n = last ? Math.min(500, Math.max(0, Number.parseInt(last, 10) || 0)) : undefined;
+    return this.ops.posOrderSlip(id, kind?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT', n);
+  }
+
+  /** Every opening of a desktop till's cash drawer is recorded here (queued while offline). */
+  @Post('pos/drawer')
+  @HttpCode(200)
+  @Requires('pos:operate')
+  drawer(@Body(new ZodPipe(zDrawerOpenInput)) body: z.infer<typeof zDrawerOpenInput>, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.ops.recordDrawerOpen(body, user, req);
   }
 
   @Patch('pos/orders/:id')

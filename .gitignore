@@ -12,3 +12,6 @@ coverage
 next-env.d.ts
 packages/db/src/generated
 storage
+# The House Desktop (Tauri)
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen/schemas

@@ -1,8 +1,9 @@
 'use client';
 import { idbAll, idbDelete, idbPut, metaGet, metaSet, type OutboxItem } from './idb';
+import { labelFor } from './labels';
 
-/** Shown instead of an error when a change is kept on the device for later. */
-export const QUEUED_MESSAGE = 'Saved on this device — it will sync automatically when the connection is back.';
+export { QUEUED_MESSAGE, labelFor, queueable } from './labels';
+
 
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('rb-outbox') : null;
 export function onOutbox(fn: (msg: { type: string; [k: string]: unknown }) => void) {
@@ -15,48 +16,6 @@ function notify(msg: { type: string; [k: string]: unknown }) {
   // BroadcastChannel does not deliver to its own sender.
   window.dispatchEvent(new CustomEvent('rb:outbox', { detail: msg }));
 }
-
-/** Plain-language names for what is waiting to sync. */
-const LABELS: [RegExp, string][] = [
-  [/^POST \/reservations\/[^/]+\/payments$/, 'Payment recorded'],
-  [/^POST \/reservations\/[^/]+\/refunds$/, 'Refund recorded'],
-  [/^POST \/reservations\/[^/]+\/cancel$/, 'Booking cancelled'],
-  [/^POST \/reservations\/[^/]+\/amend$/, 'Booking changed'],
-  [/^POST \/reservations\/[^/]+\/confirm$/, 'Booking confirmed'],
-  [/^POST \/reservations\/[^/]+\/extend-hold$/, 'Hold extended'],
-  [/^POST \/reservations$/, 'New reservation'],
-  [/^PATCH \/reservations\/[^/]+$/, 'Booking notes'],
-  [/^POST \/desk\/reservations\/[^/]+\/check-in$/, 'Check-in'],
-  [/^POST \/desk\/reservations\/[^/]+\/check-out$/, 'Check-out'],
-  [/^POST \/desk\/reservations\/[^/]+\/assign$/, 'Room given'],
-  [/^POST \/desk\/reservations\/[^/]+\/move$/, 'Room move'],
-  [/^POST \/desk\/reservations\/[^/]+\/charges$/, 'Charge on a bill'],
-  [/^POST \/desk\/reservations\/[^/]+\/no-show$/, 'No-show'],
-  [/^PATCH \/rack\/[^/]+\/status$/, 'Room status'],
-  [/^(POST|PATCH|DELETE) \/housekeeping/, 'Housekeeping update'],
-  [/^(POST|PATCH) \/pos.*\/(settle|pay)/, 'POS payment'],
-  [/^(POST|PATCH|DELETE) \/pos/, 'POS order'],
-  [/^(POST|PATCH|DELETE) \/expenses/, 'Expense'],
-  [/^(POST|PATCH|DELETE) \/requisitions/, 'Requisition'],
-  [/^(POST|PATCH|DELETE) \/inventory/, 'Stock update'],
-  [/^(POST|PATCH|DELETE) \/health-club/, 'Health club'],
-  [/^(POST|PATCH|DELETE) \/(conversations|inbox)/, 'Inbox reply'],
-  [/^(POST|PATCH|DELETE) \/waitlist/, 'Waitlist update'],
-  [/^(POST|PATCH|DELETE) \/guests/, 'Guest profile'],
-  [/^(POST|PATCH|DELETE) \/(hr|staff|leave|shifts|payroll)/, 'HR update'],
-  [/^(POST|PATCH|DELETE) \/quotations/, 'Quotation'],
-  [/^(POST|PATCH|DELETE) \/receipts/, 'Receipt'],
-];
-export function labelFor(method: string, path: string) {
-  const sig = `${method} ${path.split('?')[0]}`;
-  const hit = LABELS.find(([re]) => re.test(sig));
-  if (hit) return hit[1];
-  const seg = path.split('/').filter(Boolean)[0] ?? 'change';
-  return `${method === 'DELETE' ? 'Delete' : method === 'POST' ? 'New' : 'Update'} · ${seg.replace(/-/g, ' ')}`;
-}
-
-/** Writes that must happen live (signing in, devices) are never queued. */
-export const queueable = (method: string, path: string) => method !== 'GET' && !/^\/(auth|push)\//.test(path);
 
 /** In-memory copy of what is still waiting, so every read can show it applied. */
 export let pendingSnapshot: OutboxItem[] = [];
@@ -109,7 +68,7 @@ export async function enqueue(input: { id: string; method: OutboxItem['method'];
 export async function retry(id: string) {
   const it = (await listOutbox()).find((i) => i.id === id);
   if (!it) return;
-  await idbPut('outbox', { ...it, status: 'pending', error: undefined });
+  await idbPut('outbox', { ...it, status: 'pending', error: undefined, conflict: false, overwrite: it.conflict ? true : it.overwrite });
   notify({ type: 'changed' });
   return syncNow();
 }
@@ -151,6 +110,7 @@ async function replayHere() {
   let failed = 0;
   for (const it of items) {
     const headers: Record<string, string> = { 'x-reberon-client': 'admin', 'idempotency-key': it.id, 'x-offline-queued-at': new Date(it.createdAt).toISOString() };
+    if (it.overwrite) headers['x-offline-overwrite'] = '1';
     let body: BodyInit | undefined;
     if (it.form) {
       const fd = new FormData();
@@ -183,9 +143,10 @@ async function replayHere() {
       break;
     } else {
       const j = await res.json().catch(() => ({}));
-      await idbPut('outbox', { ...it, status: 'failed', attempts: it.attempts + 1, error: j.detail ?? `Server said ${res.status}`, failedAt: Date.now() });
+      const conflict = res.status === 409 && j.code === 'EDITED_ELSEWHERE';
+      await idbPut('outbox', { ...it, status: 'failed', attempts: it.attempts + 1, error: j.detail ?? `Server said ${res.status}`, failedAt: Date.now(), conflict });
       failed += 1;
-      notify({ type: 'item-failed', id: it.id, label: it.label, error: j.detail });
+      notify({ type: 'item-failed', id: it.id, label: it.label, error: j.detail, conflict });
     }
   }
   const left = (await listOutbox()).filter((i) => i.status !== 'failed').length;

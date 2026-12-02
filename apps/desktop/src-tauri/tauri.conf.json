@@ -1,0 +1,99 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "The House",
+  "version": "1.0.0",
+  "identifier": "com.reberonhotel.house",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "The House · Reberon Hotel",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 640,
+        "decorations": false,
+        "center": true,
+        "backgroundColor": "#1A1E43",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob: https: http://localhost:*; media-src 'self' data: blob: https: http://localhost:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; frame-src 'self' blob: data:; object-src 'none'",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1430 http://localhost:1430; img-src 'self' data: blob: https: http://localhost:*; media-src 'self' data: blob: https: http://localhost:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline'; frame-src 'self' blob: data:; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi",
+      "dmg",
+      "app",
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "category": "Business",
+    "publisher": "Ecadel Group Limited",
+    "copyright": "© 2026 Reberon Hotel · Technology by Ecadel Group Limited",
+    "shortDescription": "The House — Reberon Hotel",
+    "longDescription": "The House on your computer: front desk, bookings, POS, housekeeping, HR and finance for Reberon Hotel. Keeps working without the internet and sends every change once the connection is back.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15",
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "section": "office"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUxMjJGRjYyQTY3NUNEMzgKUldRNHpYV21ZdjhpNGM2MUZZbHk5eitNM2gzcjRHenJOclhBSFR6cVBlU2tQSjhRVUg0aVhLcVUK",
+      "endpoints": [
+        "https://reberonhotel.com/desktop/update.json",
+        "https://house.reberonhotel.com/desktop/update.json",
+        "https://github.com/ecadelgrouplimited-dot/reberonhotelwebsite/releases/download/house-updates/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "reberon"
+        ]
+      }
+    }
+  }
+}

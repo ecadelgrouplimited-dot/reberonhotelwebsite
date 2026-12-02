@@ -1,0 +1,227 @@
+/**
+ * "This computer": the settings only the desktop has — the server, the computer's name,
+ * kiosk mode, starting with the computer, automatic filing, the offline copy and updates.
+ * Reachable before signing in (the server address) from the title bar.
+ */
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
+import { ArrowLeft, ClipboardCopy, Cloud, CloudOff, FolderOpen, HardDrive, LifeBuoy, Monitor, RefreshCw, Server, ShieldCheck, Download } from 'lucide-react';
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from '@tauri-apps/plugin-autostart';
+import { checkNow, installNow } from '../updater';
+import { Button } from '@/components/ui/button';
+import { native, type DesktopInfo } from '../native';
+import { PrintersCard } from './Printers';
+import { DisplayCard } from './DisplayCard';
+import { BackupsCard } from './BackupsCard';
+import { ConfirmProvider } from '@/components/ui/confirm';
+
+const mb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const when = (s: string | null) => (s ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kampala', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s)) : 'never');
+
+function Card({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-line bg-surface p-5">
+      <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold">
+        {icon}
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4 py-2">
+      <span>
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-[12.5px] text-fg-muted">{hint}</span>
+      </span>
+      <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={on} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}
+
+/** Outside the House shell, so it brings its own confirm dialogs. */
+export function DesktopSettings() {
+  return (
+    <ConfirmProvider>
+      <Settings />
+    </ConfirmProvider>
+  );
+}
+
+function Settings() {
+  const [info, setInfo] = useState<DesktopInfo | null>(null);
+  const [server, setServer] = useState('');
+  const [name, setName] = useState('');
+  const [autostart, setAutostart] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const read = useCallback(async () => {
+    const i = await native.info();
+    setInfo(i);
+    setServer((s) => s || i.server);
+    setName((n) => n || i.deviceName);
+    setAutostart(await autostartIsOn().catch(() => false));
+  }, []);
+  useEffect(() => {
+    void read();
+    const t = setInterval(() => void read(), 5000);
+    return () => clearInterval(t);
+  }, [read]);
+
+  const run = async (key: string, f: () => Promise<unknown>, ok?: string) => {
+    setBusy(key);
+    try {
+      await f();
+      if (ok) toast.success(ok);
+      await read();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!info) return null;
+  return (
+    <div className="mx-auto max-w-3xl px-6 py-8">
+      <button type="button" className="mb-5 inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg" onClick={() => (history.length > 1 ? history.back() : (location.href = '/'))}>
+        <ArrowLeft className="size-4" /> Back
+      </button>
+      <h1 className="text-2xl font-semibold tracking-tight">This computer</h1>
+      <p className="mt-1 text-sm text-fg-muted">
+        The House {info.version} · {info.platform} · settings that belong to this computer, not to anyone’s account.
+      </p>
+
+      <div className="mt-6 grid gap-4">
+        <Card icon={info.online ? <Cloud className="size-4 text-success" /> : <CloudOff className="size-4 text-warning" />} title="Connection & sync">
+          <p className="text-sm">
+            {info.online ? 'Connected to the server.' : 'No connection. Everything you do is kept on this computer, encrypted, and sent once the connection is back — each change exactly once.'}
+          </p>
+          <p className="mt-1 text-[13px] text-fg-muted">
+            {info.waiting} change{info.waiting === 1 ? '' : 's'} waiting to be sent{info.failed ? ` · ${info.failed} refused by the server (review them in the sync centre)` : ''} · last sent {when(info.lastSyncAt)}
+          </p>
+          <div className="mt-3">
+            <Button size="sm" icon={<RefreshCw className="size-3.5" />} loading={busy === 'sync'} onClick={() => void run('sync', async () => {
+              const r = await native.syncNow();
+              toast.success(r.done ? `Sent ${r.done} change${r.done === 1 ? '' : 's'}` : r.left ? `${r.left} still waiting — the server can’t be reached` : 'Nothing waiting to send');
+            })}>
+              Sync now
+            </Button>
+          </div>
+        </Card>
+
+        <Card icon={<Monitor className="size-4" />} title="Name and kiosk">
+          <label className="block text-sm font-medium" htmlFor="rb-device-name">
+            This computer’s name
+          </label>
+          <p className="text-[12.5px] text-fg-muted">Shown in People &amp; Access → active devices and in the audit log, e.g. “Front Desk PC 1”.</p>
+          <div className="mt-2 flex gap-2">
+            <input id="rb-device-name" className="h-9 flex-1 rounded-md border border-line bg-[var(--bg)] px-3 text-sm" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+            <Button size="sm" disabled={!name.trim() || name.trim() === info.deviceName} loading={busy === 'name'} onClick={() => void run('name', () => native.setDevice({ name }), 'Name saved')}>
+              Save
+            </Button>
+          </div>
+          <div className="mt-3 divide-y divide-line">
+            <Toggle
+              on={info.kiosk}
+              label="Shared terminal (kiosk)"
+              hint="Full screen, starts with the computer, and can’t be closed while locked — for the front desk and bar."
+              onChange={(v) => void run('kiosk', async () => {
+                await native.setDevice({ kiosk: v });
+                if (v) await autostartOn();
+              }, v ? 'Kiosk mode is on' : 'Kiosk mode is off')}
+            />
+            <Toggle on={autostart} label="Start with the computer" hint="The House opens when this computer starts, so the front desk is ready." onChange={(v) => void run('auto', () => (v ? autostartOn() : autostartOff()))} />
+          </div>
+        </Card>
+
+        <PrintersCard />
+
+        <DisplayCard info={info} onChange={() => void read()} />
+
+        <BackupsCard />
+
+        <Card icon={<FolderOpen className="size-4" />} title="Documents">
+          <Toggle on={info.filing} label="File documents automatically" hint="PDFs and exports are saved in Documents › Reberon, sorted into Receipts, Invoices, Folios & statements, End of day…" onChange={(v) => void run('filing', () => native.setDevice({ filing: v }))} />
+          <Button size="sm" icon={<FolderOpen className="size-3.5" />} onClick={() => void native.openSaved('').catch((e) => toast.error(String(e)))}>
+            Open the documents folder
+          </Button>
+        </Card>
+
+        <Card icon={<HardDrive className="size-4" />} title="Offline copy">
+          <p className="text-sm">
+            {info.cache.entries ? `${info.cache.entries} saved answers (${mb(info.cache.bytes)}) for ${info.userName ?? 'the person signed in'} · newest ${when(info.cache.newest)}` : 'Nothing saved yet — screens are saved as they are opened.'}
+          </p>
+          <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-fg-muted">
+            <ShieldCheck className="size-3.5" /> Encrypted on this computer; the key is kept in the system’s credential store. Each person’s copy is separate. Refreshed every 10 minutes while online.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" loading={busy === 'clear'} onClick={() => void run('clear', () => native.cacheClear(false), 'Offline copy cleared — it fills again as screens are opened')}>
+              Clear my offline copy
+            </Button>
+          </div>
+        </Card>
+
+        <Card icon={<Server className="size-4" />} title="Server">
+          <p className="text-[12.5px] text-fg-muted">Where The House’s data lives. Changing it signs everyone out of this computer.</p>
+          <div className="mt-2 flex gap-2">
+            <input className="h-9 flex-1 rounded-md border border-line bg-[var(--bg)] px-3 font-mono text-[13px]" value={server} onChange={(e) => setServer(e.target.value)} spellCheck={false} />
+            <Button size="sm" disabled={server.trim().replace(/\/$/, '') === info.server} loading={busy === 'server'} onClick={() => void run('server', async () => {
+              await native.setServer(server);
+              location.href = '/login';
+            }, 'Server saved')}>
+              Test and save
+            </Button>
+          </div>
+        </Card>
+
+        <Card icon={<Download className="size-4" />} title="Updates">
+          <p className="text-sm">Updates are checked when The House starts, every hour and when the connection comes back, and downloaded in the background. They install when you choose — or by themselves when nobody is working (signed out or locked, nothing waiting to sync).</p>
+          <Button size="sm" className="mt-3" loading={busy === 'update'} onClick={() => void run('update', async () => {
+            const v = await checkNow();
+            if (!v) return toast.success(`The House ${info.version} is the latest version`);
+            toast.success(`The House ${v} is downloaded and ready`, { duration: 15_000, action: { label: 'Install and restart', onClick: () => void installNow() } });
+          })}>
+            Check for updates
+          </Button>
+        </Card>
+
+        <Card icon={<LifeBuoy className="size-4" />} title="Diagnostics">
+          <p className="text-[12.5px] text-fg-muted">Copies a technical summary of this computer (app version, system, connection, sync queue and printers — never guest names, bookings or tokens) to send to support.</p>
+          <Button
+            size="sm"
+            className="mt-3"
+            icon={<ClipboardCopy className="size-3.5" />}
+            onClick={() =>
+              void run('diag', async () => {
+                const [fresh, pr, bk] = await Promise.all([native.info(), native.printersGet().catch(() => null), native.backupsList().catch(() => [])]);
+                const report = [
+                  `The House Desktop ${fresh.version} (${fresh.platform})`,
+                  `Device: ${fresh.deviceName} (${fresh.deviceId})`,
+                  `Server: ${fresh.server} (${fresh.online ? 'online' : `offline since ${fresh.offlineSince ?? 'unknown'}`})`,
+                  `Kiosk: ${fresh.kiosk ? 'on' : 'off'} · Auto-filing: ${fresh.filing ? 'on' : 'off'} · Customer display: ${fresh.displayAuto ? 'auto' : 'manual'}`,
+                  `Sync queue: ${fresh.waiting} waiting · ${fresh.failed} failed · last synced ${fresh.lastSyncAt ?? 'never'}`,
+                  `Offline cache: ${fresh.cache.entries} entries (${mb(fresh.cache.bytes)}) · newest ${fresh.cache.newest ?? 'none'}`,
+                  `Backups: ${bk.length} encrypted snapshot(s)`,
+                  `Printers: ${pr ? pr.settings.printers.map((p) => `${p.name} [${p.target.kind}, ${p.paper}]`).join(', ') || 'none configured' : 'unavailable'}`,
+                  `Generated: ${new Date().toISOString()}`,
+                ].join('\n');
+                await navigator.clipboard.writeText(report);
+                toast.success('Support report copied to clipboard');
+              })
+            }
+          >
+            Copy a report for support
+          </Button>
+        </Card>
+
+        <p className="text-[12px] text-fg-subtle">
+          Device {info.deviceId} · data in {info.dataFolder}
+        </p>
+      </div>
+    </div>
+  );
+}

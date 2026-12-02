@@ -32,7 +32,7 @@ export interface ExportSpec {
   filename?: string;
   orientation?: 'portrait' | 'landscape';
 }
-export type ExportFormat = 'xlsx' | 'csv' | 'pdf';
+export type ExportFormat = 'xlsx' | 'xlsx-open' | 'csv' | 'pdf';
 
 const isMoney = (v: Cell): v is MoneyCell => !!v && typeof v === 'object' && 'currency' in v;
 const cols = (s: ExportSpec): Column[] => s.columns.map((c) => (typeof c === 'string' ? { label: c } : c));
@@ -57,11 +57,12 @@ const sheetTime = (t: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'A
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
 const defaultName = (brand: Brand, s: ExportSpec) => s.filename ?? `${fileSlug(brand.name)}-${fileSlug(s.title)}-${today()}`;
 
-function download(blob: Blob, name: string) {
+function download(blob: Blob, name: string, openNow = false) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
+  if (openNow) a.dataset.openNow = '1';
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -320,7 +321,7 @@ export async function exportData(format: ExportFormat, s: ExportSpec) {
   const brand = await Promise.race([loadBrand(), new Promise<Brand>((r) => setTimeout(() => r(brandNow()), 1500))]);
   const name = defaultName(brand, s);
   if (format === 'csv') return download(new Blob([toCsv(s)], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
-  if (format === 'xlsx') return download(toXlsx(brand, s), `${name}.xlsx`);
+  if (format === 'xlsx' || format === 'xlsx-open') return download(toXlsx(brand, s), `${name}.xlsx`, format === 'xlsx-open');
   return printDocument({
     title: s.title,
     subtitle: s.subtitle,

@@ -1,9 +1,9 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlarmClock, BedDouble, CheckCircle2, CircleSlash, Hammer, MapPin, MessageSquarePlus, Pause, Play, Plus, RotateCcw, Search, UserRound, Wrench } from 'lucide-react';
+import { AlarmClock, BedDouble, CheckCircle2, CircleSlash, Hammer, ImagePlus, MapPin, MessageSquarePlus, Pause, Play, Plus, RotateCcw, Search, UserRound, Wrench } from 'lucide-react';
 import {
   WORK_ORDER_CATEGORIES,
   WORK_ORDER_CATEGORY_LABEL,
@@ -14,7 +14,7 @@ import {
   type WorkOrderPriority,
   type WorkOrderStatus,
 } from '@reberon/contracts';
-import { ApiError, del, get, patch, post } from '@/lib/api';
+import { ApiError, del, get, patch, post, thumb } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { ago, dateTime } from '@/lib/format';
 import { money, toMinorStr } from '@/lib/money';
@@ -24,6 +24,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Empty, PageHeader, Pill, Skeleton } from '@/components/ui/bits';
 import { SelectInput, TextArea, TextInput } from '@/components/ui/field';
 import { useScreenActions } from '@/components/os/screen-actions';
+import { useUpload } from '@/components/media/media-picker';
 
 const PRIORITY: Record<WorkOrderPriority, { label: string; bar: string; tone: 'red' | 'amber' | 'neutral' | 'blue' }> = {
   URGENT: { label: 'Urgent', bar: 'bg-rose-500', tone: 'red' },
@@ -328,6 +329,9 @@ function WorkOrderDialog({ id, list, onClose }: { id: string; list?: WorkOrderLi
   const [cost, setCost] = useState('');
   const [currency, setCurrency] = useState<'UGX' | 'USD'>('UGX');
   const [until, setUntil] = useState(plusDays(kampalaToday(), 1));
+  const [drag, setDrag] = useState(false);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const { upload: uploadPhoto, busy: photoBusy } = useUpload('Maintenance');
 
   const refresh = (d: WorkOrderDTO) => {
     qc.setQueryData(['work-order', id], d);
@@ -349,13 +353,21 @@ function WorkOrderDialog({ id, list, onClose }: { id: string; list?: WorkOrderLi
   });
   const edit = useMutation({ mutationFn: (body: Record<string, unknown>) => patch<WorkOrderDTO>(`/maintenance/${id}`, body), onSuccess: refresh, onError: fail });
   const addNote = useMutation({
-    mutationFn: () => post<WorkOrderDTO>(`/maintenance/${id}/notes`, { body: note }),
-    onSuccess: (d) => {
+    mutationFn: (customBody?: string) => post<WorkOrderDTO>(`/maintenance/${id}/notes`, { body: customBody ?? note }),
+    onSuccess: (d, customBody) => {
       refresh(d);
-      setNote('');
+      if (!customBody) setNote('');
     },
     onError: fail,
   });
+
+  const attachPhotos = async (files: FileList | File[]) => {
+    if (!can('media:upload')) return toast.error('You do not have permission to upload photos');
+    const up = await uploadPhoto(files);
+    if (!up.length) return;
+    const tag = up.map((u) => `[photo:${u.id}] ${u.originalName}`).join('\n');
+    addNote.mutate(tag);
+  };
   const offSale = useMutation({
     mutationFn: () => post<WorkOrderDTO>(`/maintenance/${id}/out-of-service`, { until }),
     onSuccess: (d) => {
@@ -382,7 +394,21 @@ function WorkOrderDialog({ id, list, onClose }: { id: string; list?: WorkOrderLi
       {!w ? (
         <Skeleton className="h-64" />
       ) : (
-        <div className="grid gap-5">
+        <div
+          className={cn('grid gap-5 rounded-2xl transition', drag && 'outline-2 outline-dashed outline-brand outline-offset-4')}
+          onDragOver={(e) => {
+            if (can('media:upload')) {
+              e.preventDefault();
+              setDrag(true);
+            }
+          }}
+          onDragLeave={(e) => e.currentTarget === e.target && setDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDrag(false);
+            if (e.dataTransfer.files?.length) void attachPhotos(e.dataTransfer.files);
+          }}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <Pill tone={STATUS[w.status].tone} dot>
               {STATUS[w.status].label}
@@ -553,7 +579,14 @@ function WorkOrderDialog({ id, list, onClose }: { id: string; list?: WorkOrderLi
                   <span className={cn('absolute -left-[21px] top-1.5 size-2.5 rounded-full border-2 border-surface', n.kind === 'NOTE' ? 'bg-accent' : 'bg-fg-subtle')} />
                   {n.kind === 'NOTE' ? (
                     <div className="rounded-lg bg-surface-2/70 px-3 py-2">
-                      <p className="whitespace-pre-wrap">{n.body}</p>
+                      <p className="whitespace-pre-wrap">{n.body.replace(/\[photo:[a-zA-Z0-9_-]+\]\s*/g, '📷 ')}</p>
+                      {Array.from(n.body.matchAll(/\[photo:([a-zA-Z0-9_-]+)\]/g)).length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {Array.from(n.body.matchAll(/\[photo:([a-zA-Z0-9_-]+)\]/g)).map((m) => (
+                            <img key={m[1]} src={thumb(m[1]!, 320)} alt="Work order photo" className="h-24 w-32 rounded-lg border border-line object-cover" loading="lazy" />
+                          ))}
+                        </div>
+                      )}
                       <p className="mt-0.5 text-[11px] text-fg-subtle">
                         {n.authorName} · {ago(n.createdAt)}
                       </p>
@@ -570,10 +603,16 @@ function WorkOrderDialog({ id, list, onClose }: { id: string; list?: WorkOrderLi
               className="mt-3 flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (note.trim()) addNote.mutate();
+                if (note.trim()) addNote.mutate(undefined);
               }}
             >
-              <input className="input h-9 flex-1 text-[12.5px]" placeholder="Add a note — parts ordered, guest informed…" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Add a note" />
+              <input ref={photoRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files?.length) void attachPhotos(e.target.files); e.target.value = ''; }} />
+              <input className="input h-9 flex-1 text-[12.5px]" placeholder="Add a note or drop a photo…" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Add a note" />
+              {can('media:upload') && (
+                <Button type="button" variant="secondary" icon={<ImagePlus className="size-3.5" />} loading={photoBusy > 0} onClick={() => photoRef.current?.click()} title="Attach or drop a photo">
+                  Photo
+                </Button>
+              )}
               <Button type="submit" variant="secondary" icon={<MessageSquarePlus className="size-3.5" />} loading={addNote.isPending} disabled={!note.trim()}>
                 Add
               </Button>

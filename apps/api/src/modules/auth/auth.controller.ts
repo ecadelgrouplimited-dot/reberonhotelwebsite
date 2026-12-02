@@ -28,14 +28,14 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(200)
   refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.auth.refresh(req.cookies?.[REFRESH_COOKIE], req, res);
+    return this.auth.refresh(req.cookies?.[REFRESH_COOKIE] ?? req.header('x-reberon-refresh'), req, res);
   }
 
   @Public()
   @Post('logout')
   @HttpCode(204)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.auth.logout(req.cookies?.[REFRESH_COOKIE], res);
+    await this.auth.logout(req.cookies?.[REFRESH_COOKIE] ?? req.header('x-reberon-refresh'), res);
   }
 
   @Public()
