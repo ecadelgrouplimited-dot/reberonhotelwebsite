@@ -73,6 +73,13 @@ export interface PrintSettings {
   drawerOnCash: boolean;
 }
 
+export interface PoleSettings {
+  enabled: boolean;
+  port: string;
+  baud: number;
+  kind: 'led8' | 'vfd';
+}
+
 export const native = {
   info: () => invoke<DesktopInfo>('desktop_info'),
   request: (req: { method: string; path: string; headers: [string, string][]; body: string | null }) => invoke<ApiResp>('api_request', { req }),
@@ -107,6 +114,10 @@ export const native = {
   backupNow: () => invoke<string>('backup_now'),
   backupRestore: (name: string) => invoke<void>('backup_restore', { name }),
   backupExport: (name: string) => invoke<string>('backup_export', { name }),
+  poleGet: () => invoke<{ settings: PoleSettings; ports: string[] }>('pole_get'),
+  poleSave: (settings: PoleSettings) => invoke<void>('pole_save', { settings }),
+  poleTest: (settings: PoleSettings) => invoke<void>('pole_test', { settings }),
+  poleShow: (show: { what: 'idle' | 'total' | 'collect' | 'change' | 'price'; amount: string; currency: string }) => invoke<void>('pole_show', { show }),
   drawerSale: (orderId?: string) => invoke<{ printer: string; drawer: boolean }>('drawer_sale', { orderId: orderId ?? null }),
 };
 

@@ -33,6 +33,7 @@ tray icon, kiosk terminals, auto-filed documents, deep links and auto-updates.
 | 07 | [Lessons from SBB Desktop](07_Lessons_from_SBB.md) | How SBB Desktop is built, file by file, and what we copy, adapt or skip |
 | 08 | [How offline and sync work](08_Offline_and_Sync.md) | As built: the store, the outbox, why there are no duplicates, offline unlock, tests |
 | 09 | [Receipt printers and the cash drawer](09_Receipt_Printers.md) | As built: setting up a till, what prints when, the audited drawer, offline behaviour |
+| 10 | [Installing on the hotel's computers](10_Installing_on_hotel_PCs.md) | Step by step for whoever sets up the PCs: which Windows (10/11, 64-bit), drivers, The House, printers, customer display, till mode, kitchen screens, checks |
 
 Start with 01 and 02. 07 is the study of SBB that this plan is based on.
 

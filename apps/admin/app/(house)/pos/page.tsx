@@ -78,6 +78,7 @@ import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as 
 import { useScreenActions } from '@/components/os/screen-actions';
 import { enterTill, useTillMode } from '@/lib/till-mode';
 import { TillBar } from '@/components/pos/till';
+import { playAlertChime } from '@/components/shell/live-alerts';
 import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
 import type { MenuItem } from '@/components/os/context-menu';
@@ -193,6 +194,11 @@ export default function PosPage() {
   useEffect(() => {
     if (till) setManage(false);
   }, [till]);
+  // The kitchen/bar screen: this outlet's order queue only, nothing else.
+  const kitchenScreen = till?.screen === 'kitchen';
+  useEffect(() => {
+    if (kitchenScreen) setView('KITCHEN');
+  }, [kitchenScreen]);
 
   const menuById = useMemo(
     () => new Map((outlets ?? []).flatMap((o) => o.categories.flatMap((c) => c.items.map((it) => [it.id, it] as const)))),
@@ -250,9 +256,23 @@ export default function PosPage() {
     [orders, today],
   );
   const kitchenQueue = useMemo(
-    () => (orders ?? []).filter((o) => ACTIVE_KITCHEN.includes(o.status)),
-    [orders],
+    () => (orders ?? []).filter((o) => ACTIVE_KITCHEN.includes(o.status) && (till?.screen !== 'kitchen' || !currentOutlet || o.outletId === currentOutlet.id)),
+    [orders, till, currentOutlet],
   );
+  // A new order on the kitchen screen: a chime, and the screen says so for a moment.
+  const seenOrders = useRef<Set<string> | null>(null);
+  const [freshOrder, setFreshOrder] = useState(false);
+  useEffect(() => {
+    if (till?.screen !== 'kitchen') return void (seenOrders.current = null);
+    const ids = new Set(kitchenQueue.map((o) => o.id));
+    const before = seenOrders.current;
+    seenOrders.current = ids;
+    if (!before || ![...ids].some((id) => !before.has(id))) return;
+    playAlertChime('ding');
+    setFreshOrder(true);
+    const t = setTimeout(() => setFreshOrder(false), 4000);
+    return () => clearTimeout(t);
+  }, [kitchenQueue, till]);
   const sumUgx = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'UGX').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const paidTodayUgx = sumUgx(paidToday);
@@ -616,7 +636,7 @@ export default function PosPage() {
   return (
     <div className="fade-in pb-24 lg:pb-6">
       {till ? (
-        <TillBar outletName={currentOutlet?.name ?? 'Point of Sale'} personName={me.name} />
+        <TillBar outletName={`${currentOutlet?.name ?? 'Point of Sale'}${kitchenScreen ? ' · Orders' : ''}`} personName={me.name} />
       ) : (
         <PageHeader
           title="Point of Sale"
@@ -636,13 +656,29 @@ export default function PosPage() {
               >
                 Till mode
               </Button>
+              <Button
+                variant="secondary"
+                size="md"
+                icon={<ChefHat className="size-3.5" />}
+                disabled={!currentOutlet}
+                title="For the kitchen or bar screen: this outlet's orders only, full screen, a chime for each new order"
+                onClick={() => currentOutlet && enterTill(currentOutlet.code, 'kitchen')}
+              >
+                Kitchen screen
+              </Button>
             </div>
           }
         />
       )}
 
+      {freshOrder && (
+        <div role="status" className="mb-3 animate-pulse rounded-2xl bg-[#D76E1B] px-5 py-3 text-center text-lg font-semibold text-white">
+          New order
+        </div>
+      )}
+
       {/* Mode switch + live numbers */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className={cn('mb-4 flex flex-wrap items-center justify-between gap-3', kitchenScreen && 'hidden')}>
         <div role="tablist" aria-label="POS mode" className="inline-flex rounded-xl border border-line bg-surface p-1 shadow-2xs">
           {modes.map((m) => (
             <button
@@ -710,14 +746,16 @@ export default function PosPage() {
         ordersLoading ? (
           <Skeleton className="h-80" />
         ) : (
+          <div style={kitchenScreen ? { zoom: 1.15 } : undefined}>
           <KitchenBoard
             orders={kitchenQueue}
-            outlets={outlets ?? []}
+            outlets={kitchenScreen && currentOutlet ? [currentOutlet] : outlets ?? []}
             now={now}
             targetOf={prepTarget}
             busyId={updateStatus.isPending ? (updateStatus.variables?.id ?? null) : null}
             onAdvance={(id, status) => updateStatus.mutate({ id, status })}
           />
+          </div>
         )
       ) : view === 'BILLS' ? (
         <div className="space-y-3">

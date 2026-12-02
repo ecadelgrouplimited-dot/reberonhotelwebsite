@@ -55,3 +55,17 @@ those; cash settle → receipt with logo, number and QR plus one drawer kick; a 
 settled **offline** → drawer at once, receipt after sync with no second kick; manual bill and receipt
 prints → till, no kick. Four openings → exactly four `pos.drawer_*` audit rows.
 Not yet tried on a physical printer and drawer — do that on the front-desk PC before relying on it.
+
+## The hotel's hardware (ADR-056)
+
+| Device | How The House uses it | Set up in |
+|---|---|---|
+| All-in-one POS terminal (built-in 80 mm printer, cash drawer port) | The built-in printer is an **Installed printer** (Windows spooler, RAW); the drawer plugs into it | This computer → Receipt printers |
+| Rear LED customer display ("LED8") or 2-line VFD | Total while ringing up, cash given, change, 0 when idle — over its COM port | This computer → Customer pole display (port, 2400 or 9600 baud, kind, **Test** shows 8888.88) |
+| Xprinter thermal printers (kitchen, bar) | Kitchen/bar tickets: **Network** (port 9100) or **USB/Installed printer** | Receipt printers → "Prints kitchen and bar tickets", stations Kitchen / Bar |
+| Mini PCs in the kitchen and bar | POS → **Kitchen screen**: that outlet's orders only, full screen, a chime per new order | On the mini PC itself |
+
+**Windows 7 won't run The House.** Tauri (2.12+) and Rust (1.78+) need Windows 10, and the last
+Chrome for Windows 7 (109) can't render the House's styles. Install 64-bit **Windows 10 IoT
+Enterprise LTSC 2021** (or Windows 11 IoT Enterprise LTSC 2024) first — step by step in
+[10 — Installing on the hotel's computers](10_Installing_on_hotel_PCs.md).

@@ -1,6 +1,6 @@
 [package]
 name = "reberon-house"
-version = "1.0.2"
+version = "1.0.3"
 description = "The House Desktop — Reberon Hotel. Tauri 2 shell + Rust core: session in the OS keyring, encrypted offline store, outbox sync."
 authors = ["Ecadel Group Limited"]
 edition = "2021"
@@ -44,6 +44,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Receipt printers: errors as sentences, and the logo PNG → 1-bit raster.
 thiserror = "2"
 png = "0.17"
+# The customer pole display on POS terminals (LED price display / 2-line VFD) on a COM port.
+serialport = { version = "4", default-features = false }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

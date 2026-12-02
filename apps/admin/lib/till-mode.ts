@@ -15,6 +15,8 @@ export interface TillMode {
   /** The outlet the till opened on. */
   outlet: string;
   since: string;
+  /** 'till' sells; 'kitchen' is the kitchen/bar screen (the order queue only). */
+  screen?: 'till' | 'kitchen';
 }
 
 function read(): TillMode | null {
@@ -51,8 +53,8 @@ function announce(value: TillMode | null) {
 }
 
 /** Call from a click (browsers only allow full screen from a gesture). */
-export function enterTill(outlet: string) {
-  const value: TillMode = { outlet, since: new Date().toISOString() };
+export function enterTill(outlet: string, screen: 'till' | 'kitchen' = 'till') {
+  const value: TillMode = { outlet, since: new Date().toISOString(), screen };
   try {
     localStorage.setItem(KEY, JSON.stringify(value));
   } catch {

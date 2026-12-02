@@ -13,6 +13,7 @@ import { native, type DesktopInfo } from '../native';
 import { PrintersCard } from './Printers';
 import { DisplayCard } from './DisplayCard';
 import { FilingCard } from './FilingCard';
+import { PoleCard } from './PoleCard';
 import { BackupsCard } from './BackupsCard';
 import { ConfirmProvider } from '@/components/ui/confirm';
 
@@ -142,6 +143,8 @@ function Settings() {
         <PrintersCard />
 
         <DisplayCard info={info} onChange={() => void read()} />
+
+        <PoleCard />
 
         <BackupsCard />
 

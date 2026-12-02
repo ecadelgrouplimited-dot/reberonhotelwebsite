@@ -16,6 +16,7 @@ mod display;
 mod e2e;
 mod files;
 mod net;
+mod pole;
 mod print;
 mod secrets;
 mod state;
@@ -406,6 +407,10 @@ pub fn run() {
             print::print_test,
             print::drawer_no_sale,
             print::drawer_sale,
+            pole::pole_get,
+            pole::pole_save,
+            pole::pole_test,
+            pole::pole_show,
             display::display_monitors,
             display::display_open,
             display::display_close,
