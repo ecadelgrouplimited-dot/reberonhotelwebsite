@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { AvailabilityDTO, CurrencyCode, ExtraDTO, OfferDTO, OfferPlanDTO } from '@reberon/contracts';
+import type { AvailabilityDTO, CalendarDTO, CalendarNightDTO, CurrencyCode, ExtraDTO, OfferDTO, OfferPlanDTO } from '@reberon/contracts';
 import type { Extra, RatePlan, CancellationPolicy } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
 import { lt, toMediaRef } from '../content/mappers.js';
@@ -114,6 +114,64 @@ export class PricingService {
       extras: extras.filter((e) => q.currency === 'UGX' || e.priceUsd !== null).map(toExtraDTO),
       taxNote: tax ? { en: `Prices include ${Number(tax.ratePercent)}% VAT. The price you see is the price you pay.` } : { en: 'The price you see is the price you pay.' },
     };
+  }
+
+  /**
+   * The price calendar: for each night, the cheapest public price of one room among the room
+   * types still free that night, and how many rooms are free. Read-only apart from creating the
+   * missing inventory rows, like availability().
+   */
+  async calendar(q: { from: string; days: number; currency: CurrencyCode; room?: string; adults?: number; children?: number }): Promise<CalendarDTO> {
+    const dates = Array.from({ length: q.days }, (_, i) => iso(new Date(day(q.from).getTime() + i * 86_400_000)));
+    const party = q.adults ? { adults: q.adults, total: q.adults + (q.children ?? 0) } : null;
+    const roomTypes = (
+      await this.prisma.roomType.findMany({
+        where: { status: 'PUBLISHED', deletedAt: null, ...(q.room ? { slug: q.room } : {}) },
+        select: { id: true, sleepsAdults: true, sleepsChildren: true },
+      })
+    ).filter((rt) => !party || (party.adults <= rt.sleepsAdults && party.total <= rt.sleepsAdults + rt.sleepsChildren));
+    if (!roomTypes.length) return { currency: q.currency, nights: dates.map((date) => ({ date, fromMinor: null, free: 0, closedToArrival: false, minStay: 1 })) };
+    const ids = roomTypes.map((r) => r.id);
+    const [inv, rates] = await Promise.all([
+      this.inventory.days(ids, dates),
+      this.prisma.rate.findMany({
+        where: {
+          roomTypeId: { in: ids },
+          currency: q.currency,
+          date: { gte: day(dates[0]!), lte: day(dates[dates.length - 1]!) },
+          ratePlan: { isActive: true, isPublic: true },
+        },
+        select: { roomTypeId: true, date: true, amountMinor: true },
+      }),
+    ]);
+    const price = new Map<string, bigint>(); // roomTypeId|date → cheapest plan that night
+    for (const r of rates) {
+      const k = `${r.roomTypeId}|${iso(r.date)}`;
+      const cur = price.get(k);
+      if (cur === undefined || r.amountMinor < cur) price.set(k, r.amountMinor);
+    }
+    const invBy = new Map(inv.map((r) => [`${r.roomTypeId}|${iso(r.date)}`, r]));
+    const nights: CalendarNightDTO[] = dates.map((date) => {
+      let from: bigint | null = null;
+      let free = 0;
+      let open = false;
+      let minStay = Infinity;
+      for (const rt of roomTypes) {
+        const row = invBy.get(`${rt.id}|${date}`);
+        const p = price.get(`${rt.id}|${date}`);
+        if (!row || p === undefined) continue;
+        const n = row.stopSell ? 0 : row.totalRooms - row.soldRooms - row.heldRooms - row.blockedRooms;
+        if (n <= 0) continue;
+        free += n;
+        if (from === null || p < from) from = p;
+        if (!row.closedToArrival) {
+          open = true;
+          minStay = Math.min(minStay, row.minStay ?? 1);
+        }
+      }
+      return { date, fromMinor: from?.toString() ?? null, free, closedToArrival: free > 0 && !open, minStay: Number.isFinite(minStay) ? minStay : 1 };
+    });
+    return { currency: q.currency, nights };
   }
 
   /** Refund percentage that applies if a stay is cancelled today (Kampala dates). */

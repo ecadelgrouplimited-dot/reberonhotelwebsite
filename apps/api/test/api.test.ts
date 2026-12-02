@@ -755,3 +755,29 @@ describe('barcodes: scan and sell, scan to receive and count (ADR-057)', () => {
     await owner.del(`/admin/inventory/items/${again.body.id}`);
   });
 });
+
+describe('booking price calendar (ADR-058)', () => {
+  test('one entry per night, never in the past, bounded, filterable by room and party', async () => {
+    const c = new Client();
+    const r = await c.get('/public/calendar/prices?from=2020-01-01&days=10&currency=UGX');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.nights.length, 10);
+    const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+    assert.equal(r.body.nights[0].date, today, 'a past start is moved to today (Kampala)');
+    for (const n of r.body.nights) {
+      assert.ok(n.fromMinor === null || /^\d+$/.test(n.fromMinor));
+      assert.ok(Number.isInteger(n.free) && n.free >= 0);
+      if (n.fromMinor === null) assert.equal(n.free, 0, 'free rooms always come with a price');
+    }
+    assert.equal((await c.get('/public/calendar/prices?from=2026-12-01&days=500')).status, 422);
+    // A party no room sleeps in one room: nothing to show.
+    const big = await c.get(`/public/calendar/prices?from=${today}&days=3&adults=12&children=8`);
+    assert.equal(big.status, 200);
+    assert.ok(big.body.nights.every((n: { fromMinor: string | null }) => n.fromMinor === null));
+    // One room type only.
+    const rooms = (await c.get('/public/room-types')).body as { slug: string }[];
+    const one = await c.get(`/public/calendar/prices?from=${today}&days=3&room=${rooms[0]!.slug}`);
+    assert.equal(one.status, 200);
+    assert.equal(one.body.nights.length, 3);
+  });
+});

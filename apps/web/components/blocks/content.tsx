@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ViewTransition } from 'react';
-import { ArrowUpRight, BedDouble, Images, Maximize2, Mountain, Users } from 'lucide-react';
+import { ArrowUpRight, Images } from 'lucide-react';
 import type { AmenityDTO, Cta, FacilityDTO, LRich, LText, MediaRef, RoomTypeCardDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { MediaImage } from '@/components/ui/media-image';
@@ -13,6 +13,8 @@ import { resolveCta } from '@/lib/cta';
 import { cn } from '@/lib/cn';
 import { getFacilityFeatures } from '@/lib/facility-features';
 import { Slider } from '@/components/ui/slider';
+import { RoomFacts } from '@/components/site/room-facts';
+import { RoomCorridor } from './room-corridor';
 import type { BlockProps } from './types';
 
 type H = { eyebrow?: LText; heading?: LText; intro?: LText };
@@ -91,24 +93,7 @@ export function Stats({ block }: BlockProps<{ items?: { value: string; label: LT
 }
 
 /* ───── Rooms ───── */
-export function RoomFacts({ room, className }: { room: Pick<RoomTypeCardDTO, 'sleepsAdults' | 'sleepsChildren' | 'bedConfig' | 'sizeSqm' | 'view'>; className?: string }) {
-  const facts = [
-    { icon: Users, label: `Sleeps ${room.sleepsAdults}${room.sleepsChildren ? ` + ${room.sleepsChildren} child` : ''}` },
-    { icon: BedDouble, label: t(room.bedConfig) },
-    room.sizeSqm ? { icon: Maximize2, label: `${room.sizeSqm} m²` } : null,
-    room.view ? { icon: Mountain, label: t(room.view) } : null,
-  ].filter(Boolean) as { icon: typeof Users; label: string }[];
-  return (
-    <ul className={cn('flex flex-wrap gap-x-5 gap-y-2 text-sm text-fg-muted', className)}>
-      {facts.map((f, i) => (
-        <li key={i} className="flex items-center gap-1.5">
-          <f.icon className="size-4 text-fg-subtle" strokeWidth={1.5} aria-hidden />
-          {f.label}
-        </li>
-      ))}
-    </ul>
-  );
-}
+export { RoomFacts };
 
 export function RoomCard({ room, i, showPrice = true, size = 'md' }: { room: RoomTypeCardDTO; i: number; showPrice?: boolean; size?: 'md' | 'lg' }) {
   return (
@@ -149,11 +134,7 @@ export function RoomGrid({ block }: BlockProps<H & { showFromPrice?: boolean }, 
           ))}
         </div>
       ) : (
-        <Slider label="Rooms" itemClassName="w-[82vw] sm:w-[46vw] lg:w-[36vw] xl:w-[32rem]">
-          {rooms.map((r, i) => (
-            <RoomCard key={r.id} room={r} i={i} showPrice={d.showFromPrice !== false} />
-          ))}
-        </Slider>
+        <RoomCorridor rooms={rooms} showPrice={d.showFromPrice !== false} />
       )}
     </div>
   );

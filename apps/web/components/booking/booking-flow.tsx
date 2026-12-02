@@ -1,9 +1,9 @@
 'use client';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, ArrowRight, BedDouble, Building2, Check, LoaderCircle, Minus, Plus, Rotate3d, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BedDouble, Building2, CalendarDays, Check, LoaderCircle, Minus, Plus, Rotate3d, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import type { AvailabilityDTO, BookingStartedDTO, OfferDTO, OfferPlanDTO, TourDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
 import { formatMoney, type Currency } from '@reberon/utils';
@@ -11,11 +11,15 @@ import { cn } from '@/lib/cn';
 import { useSite } from '@/components/site/site-provider';
 import { CurrencyToggle } from '@/components/site/price';
 import { TourPlayer, walkedSession } from '@/components/tours/tour-player';
+import { StayCalendar } from './stay-calendar';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const iso = (d: Date) => d.toISOString().slice(0, 10);
+/** Business dates are Kampala dates (UTC+3), whatever the visitor's clock says. */
+const kampalaToday = () => iso(new Date(Date.now() + 3 * 3_600_000));
 const addDays = (s: string, n: number) => iso(new Date(Date.parse(`${s}T00:00:00Z`) + n * 86_400_000));
 const fmt = (s: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${s}T12:00:00Z`));
+const short = (s: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${s}T12:00:00Z`));
 const money = (m: string | bigint, c: string) => formatMoney(BigInt(m), c as Currency).replace(/\.00$/, '');
 const MEAL: Record<string, string> = { RO: 'Room only', BB: 'Breakfast included', HB: 'Breakfast and dinner', FB: 'All meals' };
 
@@ -36,9 +40,13 @@ export function BookingFlow() {
   const params = useSearchParams();
   const router = useRouter();
   const { currency, site } = useSite();
-  const today = iso(new Date());
-  const [arrival, setArrival] = useState(params.get('arrival') ?? addDays(today, 14));
-  const [departure, setDeparture] = useState(params.get('departure') ?? addDays(today, 16));
+  const today = kampalaToday();
+  const fromUrl = (k: string) => {
+    const v = params.get(k);
+    return v && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= today ? v : null;
+  };
+  const [arrival, setArrival] = useState<string | null>(fromUrl('arrival'));
+  const [departure, setDeparture] = useState<string | null>(fromUrl('departure'));
   const [adults, setAdults] = useState(Number(params.get('adults')) || 2);
   const [children, setChildren] = useState(Number(params.get('children')) || 0);
   const [step, setStep] = useState<'search' | 'rooms' | 'details'>('search');
@@ -53,6 +61,13 @@ export function BookingFlow() {
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const preferRoom = params.get('room');
+  const { rooms } = useSite();
+  const preferred = rooms.find((r) => r.slug === preferRoom) ?? null;
+  // The calendar shows that room's prices, unless the guest widens it to every room.
+  const [onlyPreferred, setOnlyPreferred] = useState(!!preferred);
+  // Prices for rooms that take the whole party in one room, when any does.
+  const party = { adults, children };
+  const fitsOne = rooms.some((r) => adults <= r.sleepsAdults && adults + children <= r.sleepsAdults + r.sleepsChildren);
   // Movement III: walks for the rooms on offer (empty while tours are switched off).
   const [tours, setTours] = useState<TourDTO[]>([]);
   useEffect(() => {
@@ -60,6 +75,7 @@ export function BookingFlow() {
   }, []);
 
   async function search() {
+    if (!arrival || !departure) return setError('Choose the day you arrive and the day you leave.');
     if (arrival >= departure) return setError('Your departure must be after your arrival.');
     setLoading(true);
     setError(null);
@@ -79,13 +95,22 @@ export function BookingFlow() {
     }
   }
 
+  // Arrived with dates (from a room, a link, or back from payment): straight to the prices.
+  const auto = useRef(false);
+  useEffect(() => {
+    if (auto.current || !arrival || !departure) return;
+    auto.current = true;
+    void search();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Re-quote when the visitor switches currency on the results.
   useEffect(() => {
     if (step !== 'search' && data && data.currency !== currency) void search();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currency]);
 
-  const nights = data?.nights ?? Math.max(0, Math.round((Date.parse(departure) - Date.parse(arrival)) / 86_400_000));
+  const nights = data?.nights ?? (arrival && departure ? Math.max(0, Math.round((Date.parse(departure) - Date.parse(arrival)) / 86_400_000)) : 0);
   const extrasTotal = useMemo(() => {
     if (!data) return 0n;
     return Object.entries(extras).reduce((a, [id, n]) => {
@@ -96,6 +121,24 @@ export function BookingFlow() {
     }, 0n);
   }, [extras, data, nights]);
   const total = pick ? BigInt(pick.plan.totalMinor) + extrasTotal : 0n;
+
+  // The room they came for first, then what can be booked (cheapest first), then the full ones.
+  const sortedOffers = useMemo(() => {
+    if (!data) return [];
+    const low = (o: OfferDTO) => (o.plans.length ? o.plans.reduce((a, p) => (BigInt(p.totalMinor) < a ? BigInt(p.totalMinor) : a), BigInt(o.plans[0]!.totalMinor)) : null);
+    return [...data.offers].sort((a, b) => {
+      const pa = Number(b.roomType.slug === preferRoom && b.plans.length > 0) - Number(a.roomType.slug === preferRoom && a.plans.length > 0);
+      if (pa) return pa;
+      const la = low(a), lb = low(b);
+      if (la === null || lb === null) return Number(la === null) - Number(lb === null);
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    });
+  }, [data, preferRoom]);
+  const bestTotal = useMemo(() => {
+    const all = (data?.offers ?? []).flatMap((o) => o.plans.map((p) => BigInt(p.totalMinor)));
+    return all.length > 1 ? all.reduce((a, b) => (b < a ? b : a)).toString() : null;
+  }, [data]);
+  const nothingFree = !!data && data.offers.every((o) => !o.plans.length);
   const depositPct = pick?.plan.depositPercent ?? 30;
   const deposit = pick ? (depositPct >= 100 ? total : (((total * BigInt(depositPct)) / 100n + (data!.currency === 'UGX' ? 999n : 99n)) / (data!.currency === 'UGX' ? 1000n : 100n)) * (data!.currency === 'UGX' ? 1000n : 100n)) : 0n;
 
@@ -138,7 +181,7 @@ export function BookingFlow() {
   const Summary = () => (
     <div className="rounded-[var(--r-lg)] border border-line bg-surface p-6">
       <p className="eyebrow">Your stay</p>
-      <p className="mt-3 font-display text-step-2">{fmt(arrival)} → {fmt(departure)}</p>
+      <p className="mt-3 font-display text-step-2">{arrival && departure ? `${fmt(arrival)} → ${fmt(departure)}` : 'Choose your dates'}</p>
       <p className="mt-1 text-sm text-fg-muted">{nights} night{nights === 1 ? '' : 's'} · {adults} adult{adults > 1 ? 's' : ''}{children ? `, ${children} child${children > 1 ? 'ren' : ''}` : ''}</p>
       {pick && data && (
         <dl className="mt-5 grid gap-2 border-t border-line pt-5 text-sm">
@@ -172,21 +215,101 @@ export function BookingFlow() {
       {error && <p role="alert" className="mb-6 rounded-[var(--r-md)] border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">{error}</p>}
 
       {step === 'search' && (
-        <section className="grid gap-10 lg:grid-cols-[1.2fr_1fr]">
+        <section className="grid gap-10 max-lg:pb-20 lg:grid-cols-[1fr_22rem] lg:gap-12">
           <div>
             <h1 className="text-step-5">When are you coming?</h1>
-            <p className="mt-4 max-w-lg text-step-1 text-fg-muted">See every room and its price for your dates. Nothing is charged until the last step.</p>
-          </div>
-          <form className="grid gap-6 rounded-[var(--r-xl)] border border-line bg-surface p-6 shadow-[var(--shadow-soft)] sm:p-8" onSubmit={(e) => { e.preventDefault(); void search(); }}>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="field"><span className="text-sm font-semibold">Arriving</span><input className="input" type="date" min={today} value={arrival} onChange={(e) => { setArrival(e.target.value); if (e.target.value >= departure) setDeparture(addDays(e.target.value, 2)); }} required /></label>
-              <label className="field"><span className="text-sm font-semibold">Leaving</span><input className="input" type="date" min={addDays(arrival, 1)} value={departure} onChange={(e) => setDeparture(e.target.value)} required /></label>
+            <p className="mt-4 max-w-xl text-step-1 text-fg-muted">
+              Every night shows whether a room is free and from what price. Nothing is charged until the last step.
+            </p>
+            {preferred && (
+              <div role="group" aria-label="Prices shown" className="mt-6 inline-flex rounded-full border border-line p-0.5 text-sm font-medium">
+                {[
+                  { v: true, label: t(preferred.name) },
+                  { v: false, label: 'Every room' },
+                ].map((o) => (
+                  <button
+                    key={String(o.v)}
+                    type="button"
+                    aria-pressed={onlyPreferred === o.v}
+                    onClick={() => setOnlyPreferred(o.v)}
+                    className={cn('rounded-full px-4 py-2 transition-colors', onlyPreferred === o.v ? 'bg-fg text-bg' : 'text-fg-muted hover:text-fg')}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="mt-8 rounded-[var(--r-xl)] border border-line bg-surface p-5 shadow-[var(--shadow-soft)] sm:p-7">
+              <StayCalendar
+                value={{ arrival, departure }}
+                onChange={(v) => {
+                  setArrival(v.arrival);
+                  setDeparture(v.departure);
+                  setError(null);
+                }}
+                currency={currency}
+                room={onlyPreferred ? preferRoom : null}
+                party={!onlyPreferred && fitsOne ? party : null}
+                today={today}
+              />
             </div>
-            <Stepper label="Adults" value={adults} set={setAdults} min={1} max={12} />
-            <Stepper label="Children" value={children} set={setChildren} min={0} max={8} />
-            <div className="flex items-center justify-between"><span className="text-sm font-medium">Show prices in</span><CurrencyToggle /></div>
-            <button type="submit" className="btn btn-lg" disabled={loading}>{loading ? <LoaderCircle className="size-4 animate-spin" /> : null}<span className="btn-label">See rooms</span></button>
+          </div>
+          <form
+            className="grid content-start gap-6 rounded-[var(--r-xl)] border border-line bg-surface p-6 shadow-[var(--shadow-soft)] sm:p-7 lg:sticky lg:top-28"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void search();
+            }}
+          >
+            <div>
+              <p className="eyebrow">Your stay</p>
+              <p className="mt-3 flex items-start gap-2 font-display text-step-2">
+                <CalendarDays className="mt-1 size-5 shrink-0 text-accent" aria-hidden />
+                {arrival ? (
+                  <span>
+                    {fmt(arrival)} → {departure ? fmt(departure) : <span className="text-fg-subtle">leaving…</span>}
+                  </span>
+                ) : (
+                  <span className="text-fg-subtle">Pick your dates</span>
+                )}
+              </p>
+              {arrival && departure && (
+                <p className="mt-1 text-sm text-fg-muted">
+                  {nights} night{nights === 1 ? '' : 's'}
+                </p>
+              )}
+            </div>
+            <div className="grid gap-4 border-t border-line pt-5">
+              <p className="text-sm font-semibold">Who's coming</p>
+              <Stepper label="Adults" value={adults} set={setAdults} min={1} max={12} />
+              <Stepper label="Children" value={children} set={setChildren} min={0} max={8} />
+              {!fitsOne && <p className="text-sm text-fg-muted">No single room sleeps {adults + children} — we'll show how many rooms each type needs.</p>}
+            </div>
+            <div className="flex items-center justify-between border-t border-line pt-5">
+              <span className="text-sm font-medium">Show prices in</span>
+              <CurrencyToggle />
+            </div>
+            <button type="submit" className="btn btn-lg w-full" disabled={loading || !arrival || !departure}>
+              {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
+              <span className="btn-label">{arrival && departure ? `See rooms for ${nights} night${nights === 1 ? '' : 's'}` : 'Choose your dates'}</span>
+              {!loading && arrival && departure && <ArrowRight className="btn-arrow size-4" />}
+            </button>
           </form>
+          {/* Phones: the calendar fills the screen, so once both dates are picked the next step comes to them. */}
+          {arrival && departure && (
+            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/92 px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3 backdrop-blur-md lg:hidden">
+              <div className="mx-auto flex max-w-xl items-center justify-between gap-3 pr-20 sm:pr-0">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">{short(arrival)} → {short(departure)}</p>
+                  <p className="text-xs text-fg-muted">{nights} night{nights === 1 ? '' : 's'} · {adults} adult{adults > 1 ? 's' : ''}{children ? `, ${children} child${children > 1 ? 'ren' : ''}` : ''}</p>
+                </div>
+                <button type="button" className="btn shrink-0" disabled={loading} onClick={() => void search()}>
+                  {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                  <span className="btn-label">See rooms</span>
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -195,17 +318,27 @@ export function BookingFlow() {
           <div>
             <button type="button" onClick={() => setStep('search')} className="mb-6 inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="size-4" /> Change dates</button>
             <h1 className="text-step-4">Rooms for {fmt(data.arrival)} → {fmt(data.departure)}</h1>
+            {nothingFree && (
+              <div className="mt-6 rounded-[var(--r-lg)] border border-line bg-surface-2 p-5">
+                <p className="font-medium">Nothing is free for all of those nights.</p>
+                <p className="mt-1 text-sm text-fg-muted">The calendar shows which nights have rooms — try shifting a day or two.</p>
+                <button type="button" onClick={() => setStep('search')} className="btn btn-secondary mt-4"><CalendarDays className="size-4" /> <span className="btn-label">Back to the calendar</span></button>
+              </div>
+            )}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-3"><p className="text-fg-muted">{data.nights} night{data.nights === 1 ? '' : 's'}, prices for your whole stay.</p><CurrencyToggle /></div>
             <ul className="mt-8 grid gap-6">
-              {[...data.offers].sort((a, b) => Number(b.roomType.slug === preferRoom) - Number(a.roomType.slug === preferRoom)).map((o) => (
-                <li key={o.roomType.id} className={cn('overflow-hidden rounded-[var(--r-lg)] border bg-surface', o.plans.length ? 'border-line' : 'border-line opacity-70')}>
+              {sortedOffers.map((o) => (
+                <li key={o.roomType.id} className={cn('overflow-hidden rounded-[var(--r-lg)] border bg-surface', !o.plans.length ? 'border-line opacity-70' : o.roomType.slug === preferRoom ? 'border-accent/60 shadow-[var(--shadow-soft)]' : 'border-line')}>
                   <div className="grid sm:grid-cols-[16rem_1fr]">
                     <div className="relative aspect-[4/3] sm:aspect-auto" style={{ backgroundColor: o.roomType.hero?.dominantColor ?? undefined }}>
                       {o.roomType.hero && <Image src={o.roomType.hero.url} alt={t(o.roomType.hero.alt)} fill sizes="(min-width:640px) 16rem, 100vw" className="object-cover" placeholder={o.roomType.hero.lqip ? 'blur' : 'empty'} blurDataURL={o.roomType.hero.lqip ?? undefined} />}
                     </div>
                     <div className="p-5 sm:p-6">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h2 className="text-step-2">{t(o.roomType.name)}</h2>
+                        <h2 className="flex flex-wrap items-center gap-2 text-step-2">
+                          {t(o.roomType.name)}
+                          {o.roomType.slug === preferRoom && o.plans.length > 0 && <span className="rounded-full bg-accent/15 px-2.5 py-0.5 font-sans text-xs font-semibold text-accent">Your choice</span>}
+                        </h2>
                         <span className="flex items-center gap-4">
                           {(() => {
                             const tour = tours.find((x) => x.space === 'ROOM_TYPE' && x.roomTypeId === o.roomType.id);
@@ -222,7 +355,10 @@ export function BookingFlow() {
                             <li key={p.ratePlanId}>
                               <button type="button" onClick={() => { setPick({ offer: o, plan: p }); setStep('details'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="group flex w-full flex-wrap items-center justify-between gap-3 rounded-[var(--r-md)] border border-line px-4 py-3 text-left transition hover:border-fg">
                                 <span>
-                                  <span className="block font-medium">{t(p.name)}</span>
+                                  <span className="flex items-center gap-2 font-medium">
+                                    {t(p.name)}
+                                    {p.totalMinor === bestTotal && <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-xs font-semibold text-success"><Sparkles className="size-3" aria-hidden /> Best price</span>}
+                                  </span>
                                   <span className="text-sm text-fg-muted">{MEAL[p.mealPlan]} · {p.depositPercent >= 100 ? 'pay in full now' : `${p.depositPercent}% deposit now`}</span>
                                 </span>
                                 <span className="flex items-center gap-3">
@@ -248,7 +384,7 @@ export function BookingFlow() {
 
       {step === 'details' && data && pick && (
         <section className="grid gap-10 lg:grid-cols-[1fr_22rem]">
-          <form className="grid gap-10" onSubmit={(e) => { e.preventDefault(); void book(); }} noValidate>
+          <form id="rb-book-form" className="grid min-w-0 gap-10 max-lg:pb-24" onSubmit={(e) => { e.preventDefault(); void book(); }} noValidate>
             <div>
               <button type="button" onClick={() => setStep('rooms')} className="mb-6 inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="size-4" /> Choose another room</button>
               <h1 className="text-step-4">Almost there</h1>
@@ -322,7 +458,7 @@ export function BookingFlow() {
               <p><b>Cancellation:</b> {t(pick.plan.cancellation)}</p>
               <label className="flex cursor-pointer items-start gap-3"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-1 size-4 accent-[var(--accent)]" /><span>I accept the <Link className="underline" href="/legal/booking-terms" target="_blank">booking terms</Link> and <Link className="underline" href="/legal/privacy" target="_blank">privacy notice</Link>.</span></label>
             </div>
-            <button type="submit" className="btn btn-lg justify-self-start" disabled={submitting || !consent || !guest.name || !guest.phone || !guest.email}>
+            <button type="submit" className="btn btn-lg h-auto max-w-full justify-self-start whitespace-normal py-3 text-left" disabled={submitting || !consent || !guest.name || !guest.phone || !guest.email}>
               {submitting ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
               <span className="btn-label">
                 {submitting
@@ -340,6 +476,19 @@ export function BookingFlow() {
             </p>
           </form>
           <aside className="lg:sticky lg:top-28 lg:self-start"><Summary /></aside>
+          {/* Phones: the total and the button stay in reach while filling the form. */}
+          <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/92 px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3 backdrop-blur-md lg:hidden">
+            <div className="mx-auto flex max-w-xl items-center justify-between gap-3 pr-20 sm:pr-0">
+              <div className="min-w-0">
+                <p className="truncate text-xs text-fg-muted">{t(pick.offer.roomType.name)} · {data.nights} night{data.nights === 1 ? '' : 's'}</p>
+                <p className="text-lg font-semibold tabular">{money(total, data.currency)}</p>
+              </div>
+              <button type="submit" form="rb-book-form" className="btn shrink-0" disabled={submitting || !consent || !guest.name || !guest.phone || !guest.email}>
+                {submitting ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
+                <span className="btn-label">{payOption === 'premises' ? 'Confirm' : 'Pay & hold'}</span>
+              </button>
+            </div>
+          </div>
         </section>
       )}
     </div>

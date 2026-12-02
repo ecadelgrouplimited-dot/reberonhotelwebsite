@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { z } from 'zod';
 import {
-  zAvailabilityQuery, zBookingInput, zStayLookup, zStayVerify, zManualReservationInput, zRecordPaymentInput, zCancelInput, zReservationPatch, zRatePlanInput, zRateBulkInput,
+  zAvailabilityQuery, zCalendarQuery, zBookingInput, zStayLookup, zStayVerify, zManualReservationInput, zRecordPaymentInput, zCancelInput, zReservationPatch, zRatePlanInput, zRateBulkInput,
   zInventoryPatch, zExtraInput, zPackageInput, zAmendReservationInput, zConfirmHeldInput, zExtendHoldInput,
 } from '@reberon/contracts';
 import { normalizePhone } from '@reberon/utils';
@@ -39,6 +39,17 @@ export class PublicBookingController {
   availability(@Query(new ZodPipe(zAvailabilityQuery)) q: z.infer<typeof zAvailabilityQuery>) {
     if (q.departure > iso(new Date(Date.now() + 540 * 86_400_000))) throw badRequest('We take bookings up to 18 months ahead.');
     return this.pricing.availability(q);
+  }
+
+  /** The booking page's price calendar (public, read-only). */
+  @Get('calendar/prices')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  calendarPrices(@Query(new ZodPipe(zCalendarQuery)) q: z.infer<typeof zCalendarQuery>) {
+    const today = iso(new Date(Date.now() + 3 * 3_600_000)); // Kampala
+    const from = q.from < today ? today : q.from;
+    const last = iso(new Date(day(from).getTime() + (q.days - 1) * 86_400_000));
+    if (last > iso(new Date(Date.now() + 540 * 86_400_000))) throw badRequest('We take bookings up to 18 months ahead.');
+    return this.pricing.calendar({ ...q, from });
   }
 
   @Get('extras')

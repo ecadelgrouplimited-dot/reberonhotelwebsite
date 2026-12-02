@@ -31,6 +31,35 @@ export const zAvailabilityQuery = z
   .refine((v) => v.arrival < v.departure, { message: 'Departure must be after arrival', path: ['departure'] });
 export type AvailabilityQuery = z.infer<typeof zAvailabilityQuery>;
 
+/** The price calendar on the booking page: every night, free or not, and from what price. */
+export const zCalendarQuery = z.object({
+  from: isoDate,
+  days: z.coerce.number().int().min(1).max(120).default(62),
+  currency: z.enum(CURRENCY_CODES).default('UGX'),
+  /** Only this room type (its slug) */
+  room: z.string().trim().max(80).optional(),
+  /** Only rooms that sleep this party in one room */
+  adults: z.coerce.number().int().min(1).max(12).optional(),
+  children: z.coerce.number().int().min(0).max(12).optional(),
+});
+
+export interface CalendarNightDTO {
+  date: string;
+  /** Cheapest public price for one room this night, in minor units; null = nothing to sell */
+  fromMinor: string | null;
+  /** Rooms free this night across the room types counted */
+  free: number;
+  /** No room type that is free this night takes arrivals on it */
+  closedToArrival: boolean;
+  /** Fewest nights a stay starting this night must have */
+  minStay: number;
+}
+
+export interface CalendarDTO {
+  currency: CurrencyCode;
+  nights: CalendarNightDTO[];
+}
+
 export interface NightPrice {
   date: string;
   amountMinor: string;

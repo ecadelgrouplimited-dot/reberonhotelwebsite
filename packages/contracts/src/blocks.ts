@@ -161,11 +161,11 @@ export const BLOCKS: BlockDefinition[] = [
   {
     type: 'roomGrid',
     label: 'Rooms grid',
-    description: 'Room types as cards with from-price.',
+    description: 'Room types side by side like doors along a corridor: the one you look at opens, with its price and the way to book it.',
     icon: 'bed-double',
     resolves: true,
     variants: [
-      { value: 'slider', label: 'Slider (swipe / drag)' },
+      { value: 'corridor', label: 'Corridor (doors that open, with “Who’s coming?”)' },
       { value: 'grid', label: 'Grid' },
     ],
     fields: [eyebrow, heading(), intro, { kind: 'refs', name: 'roomTypeIds', label: 'Rooms (empty = all published)', entity: 'roomType' }, { kind: 'boolean', name: 'showFromPrice', label: 'Show from-price' }],
