@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import {
-  zAssignRoomsInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
+  zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
   zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zReportQuery, zFinanceQuery, zBriefQuery, zRoomBlockInput,
   zRoomCreateInput, zRoomUpdateInput, zDayCloseInput,
   zLostItemCreate, zLostItemDispose, zLostItemPatch, zLostItemReturn,
@@ -33,6 +33,28 @@ export class DeskController {
   @Requires('desk:operate')
   board(@Query('date') date?: string) {
     return this.desk.board(dateParam(date));
+  }
+
+  /** The room planner: plan (and with apply, assign) rooms for a day's arrivals. */
+  @Post('auto-assign')
+  @HttpCode(200)
+  @Requires('desk:operate')
+  autoAssign(@Body(new ZodPipe(zAutoAssignInput)) body: z.infer<typeof zAutoAssignInput>, @CurrentUser() user: AuthUser) {
+    return this.desk.autoAssign(body, user);
+  }
+
+  @Get('reservations/:id/registration-card')
+  @Requires('desk:operate')
+  async registrationCard(@Param('id', ParseUUIDPipe) id: string, @Query('autoprint') autoprint: string | undefined, @Res() res: Response) {
+    sendDocument(res, await this.desk.registrationCard(id, autoprint === '1'));
+  }
+
+  /** Everyone who stayed between two dates, with nationality and ID (last 4) — the guest register. */
+  @Get('register')
+  @Requires('desk:operate')
+  register(@Query('from') from?: string, @Query('to') to?: string) {
+    const today = hotelToday();
+    return this.desk.register(dateParam(from ?? today), dateParam(to ?? today));
   }
 
   @Get('reservations/:id/rooms')
@@ -104,6 +126,12 @@ export class RoomsHouseController {
   @Requires('rooms:status')
   roomTypesList() {
     return this.rack.roomTypes();
+  }
+
+  @Get('rooms/:id/profile')
+  @Requires('rooms:status')
+  roomProfile(@Param('id', ParseUUIDPipe) id: string) {
+    return this.rack.profile(id);
   }
 
   @Post('rooms')

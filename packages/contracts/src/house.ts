@@ -80,6 +80,7 @@ export const zRoomCreateInput = z.object({
   hkStatus: z.enum(['VACANT_CLEAN', 'VACANT_DIRTY', 'INSPECTED']).default('VACANT_CLEAN'),
   isActive: z.boolean().default(true),
   notes: optText(500),
+  features: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
 });
 
 export const zRoomUpdateInput = z.object({
@@ -89,6 +90,7 @@ export const zRoomUpdateInput = z.object({
   hkStatus: z.enum(['VACANT_CLEAN', 'VACANT_DIRTY', 'INSPECTED']).optional(),
   isActive: z.boolean().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
+  features: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
 });
 
 export const zRoomBlockInput = z
@@ -140,6 +142,9 @@ export interface DeskStayDTO extends ReservationSummaryDTO {
   /** Completed stays before this one. 0 = first time. */
   previousStays: number;
   isVip: boolean;
+  /** An ID document is on the guest's profile (number kept encrypted) */
+  idOnFile: boolean;
+  nationality: string | null;
   openRequests?: number;
   checkedInAt: string | null;
   checkedOutAt: string | null;
@@ -153,6 +158,7 @@ export interface RackRoomDTO {
   hkStatus: HkStatus;
   isActive: boolean;
   notes: string | null;
+  features: string[];
   occupant: { reservationId: string; code: string; guestName: string; departure: string; departsToday: boolean } | null;
   arriving: { reservationId: string; code: string; guestName: string } | null;
   block: { id: string; reason: RoomBlockReason; fromDate: string; toDate: string; note: string | null } | null;
@@ -521,3 +527,90 @@ export const zDayCloseInput = z.object({
   /** Close even though some “must” checks are still open — needs notes. */
   override: z.boolean().optional(),
 });
+
+// ───────── Room features, the room planner, room profiles, guest register (ADR-059) ─────────
+
+/** Offered as you type; any other words work too. Matched against guest tags by the planner. */
+export const ROOM_FEATURE_SUGGESTIONS = [
+  'Mountain view', 'Garden view', 'Balcony', 'Terrace', 'Bathtub', 'Accessible', 'Ground floor', 'Quiet',
+  'Connecting', 'Corner', 'Extra bed fits', 'Cot fits', 'Work desk', 'Near lift', 'Away from lift', 'Non-smoking',
+] as const;
+
+export const zAutoAssignInput = z.object({
+  date: isoDate,
+  /** false = only show the plan */
+  apply: z.boolean().default(false),
+  /** Only these bookings (default: every arrival of the day without rooms) */
+  reservationIds: z.array(z.string().uuid()).max(200).optional(),
+  /** When applying: exactly the plan the person saw (room per reservation room) */
+  plan: z.array(z.object({ reservationId: z.string().uuid(), reservationRoomId: z.string().uuid(), roomId: z.string().uuid() })).max(400).optional(),
+});
+
+export interface AutoAssignItemDTO {
+  reservationId: string;
+  code: string;
+  guestName: string;
+  isVip: boolean;
+  reservationRoomId: string;
+  roomTypeName: string;
+  roomId: string;
+  number: string;
+  floor: number;
+  hkStatus: HkStatus;
+  /** Why this room: "Inspected", "Stayed here before", "Matches: Quiet", "Same floor as the rest of the party"… */
+  reasons: string[];
+}
+
+export interface AutoAssignPlanDTO {
+  date: string;
+  items: AutoAssignItemDTO[];
+  skipped: { reservationId: string; code: string; guestName: string; roomTypeName: string; reason: string }[];
+  /** Set when applied: bookings given rooms */
+  applied?: number;
+  /** Set when applied: bookings that could not be (changed meanwhile) */
+  failed?: { code: string; reason: string }[];
+}
+
+export interface RoomProfileDTO {
+  id: string;
+  number: string;
+  floor: number;
+  roomTypeName: string;
+  hkStatus: HkStatus;
+  isActive: boolean;
+  notes: string | null;
+  features: string[];
+  stats: {
+    /** Share of the last 30 nights the room was occupied, 0–100 */
+    occupancy30: number;
+    nights90: number;
+    /** Room revenue from stays in the last 90 days, per currency (minor units) */
+    revenue90: { currency: string; minor: string }[];
+    avgStayNights: number | null;
+    lastCleanedAt: string | null;
+  };
+  stays: { reservationId: string; code: string; guestName: string; from: string; to: string; status: string }[];
+  upcoming: { reservationId: string; code: string; guestName: string; from: string; to: string }[];
+  tasks: { id: string; date: string; kind: HkTaskKind; status: HkTaskStatus; assignee: string | null }[];
+  workOrders: { id: string; number: string; title: string; status: string; priority: string; createdAt: string }[];
+  blocks: { id: string; reason: RoomBlockReason; fromDate: string; toDate: string; note: string | null }[];
+}
+
+export interface GuestRegisterRowDTO {
+  reservationId: string;
+  code: string;
+  guestName: string;
+  phone: string | null;
+  email: string | null;
+  nationality: string | null;
+  idDocType: string | null;
+  idDocLast4: string | null;
+  arrival: string;
+  departure: string;
+  checkedInAt: string | null;
+  checkedOutAt: string | null;
+  rooms: string[];
+  adults: number;
+  children: number;
+  status: string;
+}

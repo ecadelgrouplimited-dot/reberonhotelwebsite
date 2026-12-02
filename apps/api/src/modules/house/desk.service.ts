@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { z } from 'zod';
-import type { DeskBoardDTO, DeskStayDTO, zAssignRoomsInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zMoveRoomInput } from '@reberon/contracts';
-import { hotelToday } from '@reberon/utils';
+import { randomBytes } from 'node:crypto';
+import type { AutoAssignItemDTO, AutoAssignPlanDTO, DeskBoardDTO, DeskStayDTO, GuestRegisterRowDTO, HkStatus, zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zMoveRoomInput } from '@reberon/contracts';
+import { t } from '@reberon/contracts';
+import { formatMoney, hotelToday, type Currency } from '@reberon/utils';
 import type { Prisma } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -15,6 +17,8 @@ import { DocumentsService } from '../documents/documents.service.js';
 import { BookingService } from '../booking/booking.service.js';
 import { InventoryService, day, iso, nightsOf, type Tx } from '../booking/inventory.service.js';
 import { RackService } from './rack.service.js';
+import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
+import { lt } from '../content/mappers.js';
 
 const stayInclude = { contact: true, rooms: true, assignments: { where: { releasedAt: null }, include: { room: { select: { number: true } } } } } satisfies Prisma.ReservationInclude;
 type StayRow = Prisma.ReservationGetPayload<{ include: typeof stayInclude }>;
@@ -62,6 +66,8 @@ export class DeskService {
       contactId: r.contactId,
       previousStays: (priorOf.get(r.contactId) ?? 0) - (r.status === 'CHECKED_OUT' ? 1 : 0),
       isVip: r.contact.isVip,
+      idOnFile: !!r.contact.idDocLast4,
+      nationality: r.contact.nationality,
       checkedInAt: r.checkedInAt?.toISOString() ?? null,
       checkedOutAt: r.checkedOutAt?.toISOString() ?? null,
     }));
@@ -171,6 +177,293 @@ export class DeskService {
     const r = await tx.reservation.findUnique({ where: { id }, include: { rooms: true, folio: true, contact: true, assignments: { where: { releasedAt: null }, include: { room: true } } } });
     if (!r) throw notFound('Reservation');
     return r;
+  }
+
+  /* ───────── the room planner (ADR-059) ───────── */
+
+  /**
+   * Plan rooms for a day's arrivals that have none yet, and say why each room was chosen:
+   * ready rooms first (inspected, then clean), the room a returning guest had before, room
+   * features that match the guest's tags, a party's rooms on one floor and side by side, the
+   * best-prepared rooms for VIPs, and rooms that have rested lately so wear spreads evenly.
+   * Accessible rooms are kept for guests who need them. With `apply`, each booking is assigned
+   * through the normal path (locked, checked, audited) — exactly the plan that was shown.
+   */
+  async autoAssign(input: z.infer<typeof zAutoAssignInput>, actor: AuthUser): Promise<AutoAssignPlanDTO> {
+    if (input.apply && input.plan?.length) return this.applyPlan(input.date, input.plan, actor);
+    const plan = await this.planRooms(input.date, input.reservationIds);
+    if (!input.apply) return plan;
+    return this.applyPlan(input.date, plan.items.map((i) => ({ reservationId: i.reservationId, reservationRoomId: i.reservationRoomId, roomId: i.roomId })), actor, plan.skipped);
+  }
+
+  private async planRooms(date: string, only?: string[]): Promise<AutoAssignPlanDTO> {
+    const today = hotelToday();
+    const d = day(date);
+    const where: Prisma.ReservationWhereInput = only?.length
+      ? { id: { in: only }, status: { in: ['CONFIRMED', 'HELD'] } }
+      : date === today
+        ? { status: { in: ['CONFIRMED', 'HELD'] }, arrival: { lte: d }, departure: { gt: d } } // today's and late arrivals
+        : { status: { in: ['CONFIRMED', 'HELD'] }, arrival: d };
+    const reservations = await this.prisma.reservation.findMany({ where, include: { contact: true, rooms: true, assignments: { where: { releasedAt: null } } }, orderBy: [{ arrival: 'asc' }, { eta: { sort: 'asc', nulls: 'last' } }] });
+    const names = await this.booking.roomTypeNames();
+    const items: AutoAssignItemDTO[] = [];
+    const skipped: AutoAssignPlanDTO['skipped'] = [];
+    if (!reservations.length) return { date, items, skipped };
+
+    const from = (r: (typeof reservations)[number]) => (iso(r.arrival) < today ? today : iso(r.arrival));
+    const minFrom = reservations.map(from).sort()[0]!;
+    const maxTo = reservations.map((r) => iso(r.departure)).sort().at(-1)!;
+    const contactIds = [...new Set(reservations.map((r) => r.contactId))];
+    const d30 = day(iso(new Date(day(today).getTime() - 30 * 86_400_000)));
+    const [rooms, taken, blocks, history, recent] = await Promise.all([
+      this.prisma.room.findMany({ where: { isActive: true }, orderBy: [{ floor: 'asc' }, { number: 'asc' }] }),
+      this.prisma.roomAssignment.findMany({ where: { releasedAt: null, fromDate: { lt: day(maxTo) }, toDate: { gt: day(minFrom) } }, select: { roomId: true, reservationId: true, fromDate: true, toDate: true } }),
+      this.prisma.roomBlock.findMany({ where: { releasedAt: null, fromDate: { lt: day(maxTo) }, toDate: { gt: day(minFrom) } }, select: { roomId: true, fromDate: true, toDate: true } }),
+      // rooms each guest stayed in before
+      this.prisma.roomAssignment.findMany({ where: { reservation: { contactId: { in: contactIds }, status: 'CHECKED_OUT' } }, select: { roomId: true, reservation: { select: { contactId: true } } } }),
+      // how much each room was used in the last 30 days
+      this.prisma.roomAssignment.findMany({ where: { toDate: { gt: d30 }, fromDate: { lt: day(today) }, reservation: { status: { in: ['IN_HOUSE', 'CHECKED_OUT'] } } }, select: { roomId: true, fromDate: true, toDate: true } }),
+    ]);
+    const before = new Map<string, Set<string>>();
+    for (const h of history) {
+      const set = before.get(h.reservation.contactId) ?? new Set<string>();
+      set.add(h.roomId);
+      before.set(h.reservation.contactId, set);
+    }
+    const used30 = new Map<string, number>();
+    for (const a of recent) {
+      const f = Math.max(+a.fromDate, +d30);
+      const t2 = Math.min(+a.toDate, +day(today));
+      used30.set(a.roomId, (used30.get(a.roomId) ?? 0) + Math.max(0, Math.round((t2 - f) / 86_400_000)));
+    }
+    // Every range taken on every room, including what this plan hands out as it goes.
+    const busy = new Map<string, { from: string; to: string; res?: string }[]>();
+    const add = (roomId: string, from2: string, to: string, res?: string) => busy.set(roomId, [...(busy.get(roomId) ?? []), { from: from2, to, res }]);
+    for (const a of taken) add(a.roomId, iso(a.fromDate), iso(a.toDate), a.reservationId);
+    for (const b of blocks) add(b.roomId, iso(b.fromDate), iso(b.toDate));
+    // A booking's own rooms (kept, or just planned for its other rooms) are taken too.
+    const free = (roomId: string, from2: string, to: string) => !(busy.get(roomId) ?? []).some((x) => x.from < to && x.to > from2);
+    const num = (n: string) => Number(n.replace(/\D/g, '')) || 0;
+    const OUT: HkStatus[] = ['BLOCKED', 'OUT_OF_ORDER'];
+
+    // VIPs first, then returning guests, then parties (more rooms), then by arrival time.
+    const prior = await this.prisma.reservation.groupBy({ by: ['contactId'], where: { contactId: { in: contactIds }, status: 'CHECKED_OUT' }, _count: true });
+    const returning = new Map(prior.map((p) => [p.contactId, p._count]));
+    const ordered = [...reservations].sort(
+      (a, b) =>
+        Number(b.contact.isVip) - Number(a.contact.isVip) ||
+        Number((returning.get(b.contactId) ?? 0) > 0) - Number((returning.get(a.contactId) ?? 0) > 0) ||
+        b.rooms.reduce((s, r) => s + r.quantity, 0) - a.rooms.reduce((s, r) => s + r.quantity, 0) ||
+        (a.eta ?? '99').localeCompare(b.eta ?? '99'),
+    );
+
+    // Features someone in this batch asked for (by tag): kept for them, not handed out to others.
+    const wantedBy = new Map<string, Set<string>>(); // feature (lower case) → reservation ids
+    for (const r of reservations) for (const tag of r.contact.tags) wantedBy.set(tag.toLowerCase(), new Set([...(wantedBy.get(tag.toLowerCase()) ?? []), r.id]));
+    const planned = new Set<string>();
+
+    for (const r of ordered) {
+      const f = from(r);
+      const to = iso(r.departure);
+      const arrivingToday = f === today;
+      const tags = new Set(r.contact.tags.map((x) => x.toLowerCase()));
+      const stayedIn = before.get(r.contactId) ?? new Set<string>();
+      const party: { floor: number; number: string }[] = r.assignments.map((a) => rooms.find((x) => x.id === a.roomId)).filter(Boolean).map((x) => ({ floor: x!.floor, number: x!.number }));
+      for (const rr of r.rooms) {
+        const need = rr.quantity - r.assignments.filter((a) => a.reservationRoomId === rr.id).length;
+        for (let k = 0; k < need; k++) {
+          const options = rooms
+            .filter((room) => room.roomTypeId === rr.roomTypeId && !(arrivingToday && OUT.includes(room.hkStatus)) && free(room.id, f, to))
+            .map((room) => {
+              let score = 0;
+              const why: string[] = [];
+              if (arrivingToday) {
+                if (room.hkStatus === 'INSPECTED') { score += 40; why.push('Inspected'); }
+                else if (room.hkStatus === 'VACANT_CLEAN') { score += 30; why.push('Clean'); }
+                else if (room.hkStatus === 'VACANT_DIRTY') { score += 8; why.push('Needs cleaning first'); }
+                else if (room.hkStatus === 'OCCUPIED') { score += 0; why.push('Guest leaving today — clean after'); }
+              }
+              if (stayedIn.has(room.id)) { score += 25; why.push('Stayed here before'); }
+              const matches = room.features.filter((x) => tags.has(x.toLowerCase()));
+              if (matches.length) { score += 12 * matches.length; why.push(`Matches: ${matches.join(', ')}`); }
+              if (r.contact.isVip) {
+                score += room.features.length * 3 + (room.hkStatus === 'INSPECTED' ? 10 : 0);
+                if (room.features.length) why.push('One of the best-kept rooms, for a VIP');
+              }
+              if (party.length) {
+                if (party.some((p) => p.floor === room.floor)) { score += 15; why.push('Same floor as the rest of the party'); }
+                if (party.some((p) => Math.abs(num(p.number) - num(room.number)) === 1)) { score += 6; why.push('Next door'); }
+              }
+              const keptFor = room.features.filter((x) => !tags.has(x.toLowerCase()) && [...(wantedBy.get(x.toLowerCase()) ?? [])].some((id) => id !== r.id && !planned.has(id)));
+              if (keptFor.length) score -= 30; // another arriving guest asked for this
+              const accessible = room.features.some((x) => x.toLowerCase() === 'accessible');
+              if (accessible && !tags.has('accessible')) score -= 10; // keep it for someone who needs it
+              const used = used30.get(room.id) ?? 0;
+              score += Math.max(0, 10 - used / 3);
+              if (used <= 3 && !why.includes('Stayed here before')) why.push('Rested lately');
+              return { room, score, why };
+            })
+            .sort((a, b) => b.score - a.score || a.room.number.localeCompare(b.room.number, undefined, { numeric: true }));
+          const best = options[0];
+          if (!best) {
+            skipped.push({ reservationId: r.id, code: r.code, guestName: r.contact.name, roomTypeName: names.get(rr.roomTypeId) ?? 'Room', reason: `No ${names.get(rr.roomTypeId) ?? 'room'} is free for all of these nights` });
+            break;
+          }
+          add(best.room.id, f, to, r.id);
+          party.push({ floor: best.room.floor, number: best.room.number });
+          items.push({
+            reservationId: r.id,
+            code: r.code,
+            guestName: r.contact.name,
+            isVip: r.contact.isVip,
+            reservationRoomId: rr.id,
+            roomTypeName: names.get(rr.roomTypeId) ?? 'Room',
+            roomId: best.room.id,
+            number: best.room.number,
+            floor: best.room.floor,
+            hkStatus: best.room.hkStatus,
+            reasons: best.why.slice(0, 4),
+          });
+        }
+      }
+      planned.add(r.id);
+    }
+    return { date, items, skipped };
+  }
+
+  private async applyPlan(date: string, plan: { reservationId: string; reservationRoomId: string; roomId: string }[], actor: AuthUser, skipped: AutoAssignPlanDTO['skipped'] = []): Promise<AutoAssignPlanDTO> {
+    const byRes = new Map<string, typeof plan>();
+    for (const p of plan) byRes.set(p.reservationId, [...(byRes.get(p.reservationId) ?? []), p]);
+    let applied = 0;
+    const failed: { code: string; reason: string }[] = [];
+    const done: string[] = [];
+    for (const [id, list] of byRes) {
+      const r = await this.prisma.reservation.findUnique({ where: { id }, include: { assignments: { where: { releasedAt: null } } } });
+      if (!r) continue;
+      // Keep the rooms the booking already has; add the planned ones.
+      const keep = r.assignments.map((a) => ({ reservationRoomId: a.reservationRoomId, roomId: a.roomId }));
+      try {
+        await this.assign(id, { assignments: [...keep, ...list.map(({ reservationRoomId, roomId }) => ({ reservationRoomId, roomId }))], allowDirty: true }, actor);
+        applied++;
+        done.push(r.code);
+      } catch (e) {
+        const detail = (e as { getResponse?: () => unknown }).getResponse?.() as { detail?: string } | undefined;
+        failed.push({ code: r.code, reason: detail?.detail ?? (e as Error).message });
+      }
+    }
+    if (applied) {
+      await this.audit.record({ actor, action: 'desk.auto_assign', entityType: 'Reservation', entityId: [...byRes.keys()][0], summary: `Room planner for ${date}: rooms given to ${applied} booking${applied === 1 ? '' : 's'} (${done.join(', ')})${failed.length ? `; ${failed.length} could not be` : ''}` });
+    }
+    return { date, items: [], skipped, applied, failed };
+  }
+
+  /* ───────── registration card & guest register ───────── */
+
+  async registrationCard(id: string, autoprint: boolean) {
+    const r = await this.prisma.reservation.findUnique({ where: { id }, include: { ...stayInclude, assignments: { where: { releasedAt: null }, include: { room: { select: { number: true, floor: true } } } } } });
+    if (!r) throw notFound('Reservation');
+    const [hotel, names, plan, times] = await Promise.all([
+      loadHotel(this.prisma),
+      this.booking.roomTypeNames(),
+      this.prisma.ratePlan.findUnique({ where: { id: r.ratePlanId }, select: { name: true } }),
+      this.prisma.setting.findMany({ where: { key: { in: ['hotel.checkInTime', 'hotel.checkOutTime'] } } }),
+    ]);
+    const sum = this.booking.summary(r as StayRow, names);
+    const time = (k: string, d: string) => (times.find((x) => x.key === k)?.value as string | undefined) ?? d;
+    const nice = (s: string) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${s}T12:00:00Z`));
+    const usd = (m: string) => formatMoney(BigInt(m), r.currency as Currency).replace(/\.00$/, '');
+    const rooms = r.assignments.map((a) => a.room.number).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const field = (label: string, value: string | null | undefined, wide = false) => `<div class="f${wide ? ' w' : ''}"><span>${esc(label)}</span><b>${value ? esc(value) : '&nbsp;'}</b></div>`;
+    const body = `
+      ${letterhead(hotel, { title: 'Guest Registration Card', number: r.code, date: nice(iso(r.arrival)), badge: r.contact.isVip ? 'VIP' : undefined, narrow: false })}
+      <h3>The guest</h3>
+      <section class="grid">
+        ${field('Full name', r.contact.name, true)}
+        ${field('Phone', r.contact.phone)}
+        ${field('Email', r.contact.email)}
+        ${field('Nationality', r.contact.nationality)}
+        ${field('Country of residence', r.contact.country)}
+        ${field('ID document', r.contact.idDocType)}
+        ${field('Document number', r.contact.idDocLast4 ? `•••• ${r.contact.idDocLast4}` : null)}
+        ${field('Coming from', null)}
+        ${field('Going to', null)}
+      </section>
+      <h3>The stay</h3>
+      <section class="grid">
+        ${field('Arrival', `${nice(iso(r.arrival))} · from ${time('hotel.checkInTime', '14:00')}`)}
+        ${field('Departure', `${nice(iso(r.departure))} · by ${time('hotel.checkOutTime', '10:30')}`)}
+        ${field('Nights', String(sum.nights))}
+        ${field('Guests', `${r.adults} adult${r.adults === 1 ? '' : 's'}${r.children ? `, ${r.children} child${r.children === 1 ? '' : 'ren'}` : ''}`)}
+        ${field('Room', rooms.length ? rooms.join(', ') : sum.roomSummary)}
+        ${field('Room type', sum.roomSummary)}
+        ${field('Rate', plan ? t(lt(plan.name)) : null)}
+        ${field('Arriving around', r.eta)}
+      </section>
+      <section class="money">
+        <div><span>Stay total</span><b>${usd(sum.totalMinor)}</b></div>
+        <div><span>Paid</span><b>${usd(sum.paidMinor)}</b></div>
+        <div class="due"><span>Balance</span><b>${usd(sum.balanceMinor)}</b></div>
+      </section>
+      ${r.guestNotes ? `<p class="note"><span>Guest's requests</span>${esc(r.guestNotes)}</p>` : ''}
+      <ul class="rules">
+        <li>Check-out is by ${esc(time('hotel.checkOutTime', '10:30'))}; later on request, when the room is free.</li>
+        <li>Valuables belong in the room safe or with the front desk; the hotel is not liable for items left elsewhere.</li>
+        <li>The guest is responsible for the room and its contents during the stay, and for any charges signed to it.</li>
+        <li>These details are kept as the law requires and used only for this stay and the hotel's guest register.</li>
+      </ul>
+      <section class="sign">
+        <div><span>Guest's signature</span></div>
+        <div><span>Date</span></div>
+        <div><span>Checked in by</span></div>
+      </section>
+      ${docFooter(hotel, [])}`;
+    const css = `
+      h3 { margin: 6mm 0 2mm; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: ${BRAND.copper}; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 5mm; }
+      .f { display: flex; flex-direction: column; gap: .8mm; padding: 2.2mm 0 1.6mm; border-bottom: 1px solid ${BRAND.line}; min-height: 10mm; }
+      .f.w { grid-column: span 3; }
+      .f span { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: ${BRAND.muted}; font-weight: 700; }
+      .f b { font-size: 13px; font-weight: 600; }
+      .money { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; margin-top: 6mm; }
+      .money div { padding: 3mm 4mm; background: ${BRAND.mist}; border-radius: 6px; }
+      .money span { display: block; font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: ${BRAND.muted}; font-weight: 700; }
+      .money b { font-size: 15px; font-variant-numeric: tabular-nums; } .money .due { background: #FFF4E8; } .money .due b { color: ${BRAND.copper}; }
+      .note { margin: 4mm 0 0; padding: 3mm 4mm; border-left: 3px solid ${BRAND.copper}; background: #FFF8F1; font-size: 12px; }
+      .note span { display: block; font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; font-weight: 800; color: ${BRAND.copper}; }
+      .rules { margin: 6mm 0 0; padding-left: 4mm; font-size: 10.5px; color: ${BRAND.muted}; line-height: 1.55; }
+      .sign { display: grid; grid-template-columns: 2fr 1fr 1.4fr; gap: 6mm; margin-top: 14mm; }
+      .sign div { border-top: 1px solid ${BRAND.navy}; padding-top: 1.5mm; } .sign span { font-size: 10px; color: ${BRAND.muted}; }`;
+    const nonce = randomBytes(16).toString('base64');
+    return { html: docShell({ title: `${r.code} · Registration card`, nonce, narrow: false, body, css, autoprint }), nonce };
+  }
+
+  /** The guest register: everyone who stayed in a period, with the details the law asks for. */
+  async register(from: string, to: string): Promise<GuestRegisterRowDTO[]> {
+    if (from > to) throw badRequest('"From" must be on or before "to"');
+    const rows = await this.prisma.reservation.findMany({
+      where: { status: { in: ['IN_HOUSE', 'CHECKED_OUT'] }, arrival: { lte: day(to) }, departure: { gt: day(from) } },
+      include: { contact: true, assignments: { include: { room: { select: { number: true } } } } },
+      orderBy: [{ arrival: 'asc' }, { checkedInAt: 'asc' }],
+      take: 5000,
+    });
+    return rows.map((r) => ({
+      reservationId: r.id,
+      code: r.code,
+      guestName: r.contact.name,
+      phone: r.contact.phone,
+      email: r.contact.email,
+      nationality: r.contact.nationality,
+      idDocType: r.contact.idDocType,
+      idDocLast4: r.contact.idDocLast4,
+      arrival: iso(r.arrival),
+      departure: iso(r.departure),
+      checkedInAt: r.checkedInAt?.toISOString() ?? null,
+      checkedOutAt: r.checkedOutAt?.toISOString() ?? null,
+      rooms: [...new Set(r.assignments.map((a) => a.room.number))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+      adults: r.adults,
+      children: r.children,
+      status: r.status,
+    }));
   }
 
   /** Pre-assign rooms before the guest arrives. */

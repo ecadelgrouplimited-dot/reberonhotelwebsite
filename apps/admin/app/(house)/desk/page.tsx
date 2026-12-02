@@ -70,6 +70,46 @@ const REQ_LABELS: Record<string, string> = {
   EXTRA: 'Room Service / Extra',
 };
 
+import { GuestRegisterDialog, RoomPlannerDialog } from '@/components/house/room-planner';
+import { printDoc } from '@/lib/documents';
+import type { RackRoomDTO } from '@reberon/contracts';
+
+/** What still stands between this arrival and a key: room, cleaning, ID, money. */
+function Readiness({ s, rooms, canMoney }: { s: DeskStayDTO; rooms: RackRoomDTO[]; canMoney: boolean }) {
+  const need = s.rooms.reduce((a, r) => a + r.quantity, 0);
+  const assigned = s.rooms.flatMap((r) => r.assigned);
+  const states = assigned.map((a) => rooms.find((x) => x.id === a.roomId)?.hkStatus);
+  const ready = assigned.length === need && states.every((h) => h === 'INSPECTED' || h === 'VACANT_CLEAN');
+  const items = [
+    assigned.length < need
+      ? { ok: false, label: need > 1 ? `${need - assigned.length} of ${need} rooms to give` : 'No room yet' }
+      : { ok: ready, label: ready ? 'Room ready' : states.some((h) => h === 'OCCUPIED') ? 'Room still occupied' : 'Room being cleaned' },
+    { ok: s.idOnFile, label: s.idOnFile ? 'ID on file' : 'ID at check-in' },
+    ...(canMoney ? [BigInt(s.balanceMinor) > 0n ? { ok: false, label: s.status === 'HELD' ? 'Deposit due' : 'Balance due' } : { ok: true, label: 'Paid' }] : []),
+  ];
+  const allOk = items.every((x) => x.ok);
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1" aria-label={allOk ? 'Ready to check in' : 'Not ready yet'}>
+      {allOk ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[10.5px] font-semibold text-success">
+          <Check className="size-2.5" /> Ready to check in
+        </span>
+      ) : (
+        items.map((x) => (
+          <span
+            key={x.label}
+            className={cn('inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium', x.ok ? 'bg-success/10 text-success' : 'bg-warning/12 text-warning')}
+          >
+            <span className={cn('size-1.5 rounded-full', x.ok ? 'bg-success' : 'bg-warning')} />
+            {x.label}
+          </span>
+        ))
+      )}
+      {s.eta && <span className="text-[10.5px] text-fg-muted">· arriving ~{s.eta}</span>}
+    </div>
+  );
+}
+
 export default function DeskPage() {
   const qc = useQueryClient();
   const router = useRouter();
@@ -85,6 +125,8 @@ export default function DeskPage() {
     if (t === 'arrivals' || t === 'inHouse' || t === 'departures' || t === 'late') setTab(t);
   }, []);
   const [q, setQ] = useState('');
+  const [planner, setPlanner] = useState(false);
+  const [register, setRegister] = useState(false);
   const [balFilter, setBalFilter] = useState<BalanceFilter>('all');
   const screenNav = useNavRouter();
   useScreenActions('Front Desk', [
@@ -100,6 +142,9 @@ export default function DeskPage() {
     { label: 'Back to today', icon: SI.CalendarCheck, key: 't', onSelect: () => setDate(today) },
     { label: 'Balance due only', icon: SI.Wallet, onSelect: () => setBalFilter('due' as BalanceFilter) },
     { label: 'Room rack', icon: SI.LayoutGrid, onSelect: () => screenNav.push('/rack') },
+    { kind: 'separator' },
+    { label: 'Plan rooms for arrivals', icon: SI.Sparkles, key: 'p', onSelect: () => setPlanner(true) },
+    { label: 'Guest register', icon: SI.BookUser, key: 'g', onSelect: () => setRegister(true) },
   ]);
   const [dialog, setDialog] = useState<{
     kind: 'in' | 'out' | 'assign' | 'move' | 'charge';
@@ -169,6 +214,10 @@ export default function DeskPage() {
   const readyRooms = (data?.rooms ?? []).filter((r) => r.hkStatus === 'VACANT_CLEAN' || r.hkStatus === 'INSPECTED').length;
   const dirtyRooms = (data?.rooms ?? []).filter((r) => r.hkStatus === 'VACANT_DIRTY').length;
   const canMoney = can('payments:record');
+  // Arrivals (and, today, late arrivals) still waiting for a room.
+  const unassigned = [...(data?.arrivals ?? []), ...(date === today ? (data?.lateArrivals ?? []) : [])]
+    .filter((s) => (s.status === 'CONFIRMED' || s.status === 'HELD') && s.departure > date) // a stay already over needs a no-show, not a room
+    .reduce((a, s) => a + s.rooms.reduce((b, r) => b + Math.max(0, r.quantity - r.assigned.length), 0), 0);
   const guestRequests = data?.guestRequests ?? [];
 
   const tabs: { v: Tab; label: string; value: string; note: string; warn?: boolean }[] = [
@@ -243,6 +292,14 @@ export default function DeskPage() {
                     m(s.balanceMinor, s.currency),
                   ]) })
               } disabled={!shown.length} />
+            <Button size="sm" icon={<SI.BookUser className="size-3.5" />} onClick={() => setRegister(true)} title="Everyone who stayed, with nationality and ID — for the authorities">
+              Register
+            </Button>
+            {unassigned > 0 && (
+              <Button size="sm" variant="dark" icon={<SI.Sparkles className="size-3.5" />} onClick={() => setPlanner(true)} title="Give every arrival without a room the best free one, with the reasons">
+                Plan {unassigned} room{unassigned === 1 ? '' : 's'}
+              </Button>
+            )}
             {can('bookings:write') && (
               <>
                 <Button size="sm" href="/reservations/new" icon={<Plus className="size-3.5" />}>
@@ -444,6 +501,7 @@ export default function DeskPage() {
                               ...(tab === 'late' && s.status === 'CONFIRMED'
                                 ? ([{ label: 'Mark no-show…', icon: UserX, danger: true, onSelect: async () => (await confirm({ title: `Mark ${s.guest.name} as no-show?`, body: 'Assigned rooms return to inventory.', confirm: 'Mark no-show', danger: true })) && noShow.mutate(s) }] as MenuItem[])
                                 : []),
+                              { label: 'Registration card', icon: SI.IdCard, onSelect: () => void printDoc(`/v1/admin/desk/reservations/${s.id}/registration-card?autoprint=1`) },
                               { kind: 'separator' },
                               ...bookingItems(s, router.push),
                               { kind: 'separator' },
@@ -466,6 +524,7 @@ export default function DeskPage() {
                             {s.previousStays > 0 && <Pill tone="blue">{ordinal(s.previousStays + 1)}</Pill>}
                             {(done || tab === 'late') && <Status value={s.status} />}
                           </div>
+                          {(tab === 'arrivals' || tab === 'late') && (s.status === 'CONFIRMED' || s.status === 'HELD') && <Readiness s={s} rooms={data?.rooms ?? []} canMoney={canMoney} />}
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-fg-muted">
                             {s.guest.phone && (
                               <a
@@ -670,6 +729,8 @@ export default function DeskPage() {
         </aside>
       </div>
 
+      <RoomPlannerDialog open={planner} date={date} onClose={() => setPlanner(false)} onDone={refresh} />
+      <GuestRegisterDialog open={register} date={date} onClose={() => setRegister(false)} />
       <CheckInDialog
         stay={dialog?.kind === 'in' ? dialog.stay : null}
         open={dialog?.kind === 'in'}

@@ -7,6 +7,7 @@ import type {
   HkTaskDTO,
   HkTaskStatus,
   RackRoomDTO,
+  RoomProfileDTO,
   zHkTaskCreateInput,
   zHkTaskPatch,
   zRoomBlockInput,
@@ -25,6 +26,20 @@ import { InventoryService, day, iso, nightsOf, type Tx } from '../booking/invent
 
 const OUT_OF_SERVICE: HkStatus[] = ['BLOCKED', 'OUT_OF_ORDER'];
 const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? null;
+
+/** Features as typed, tidied: trimmed, first letter capital, no repeats (any case). */
+export function cleanFeatures(list: string[] | undefined) {
+  if (!list) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const f = raw.trim().replace(/\s+/g, ' ');
+    if (!f || seen.has(f.toLowerCase())) continue;
+    seen.add(f.toLowerCase());
+    out.push(f[0]!.toUpperCase() + f.slice(1));
+  }
+  return out;
+}
 
 /**
  * The room rack: every numbered room, what state it is in, who is in it,
@@ -132,6 +147,7 @@ export class RackService {
         hkStatus: room.hkStatus,
         isActive: room.isActive,
         notes: room.notes,
+        features: room.features,
         occupant: o ? { reservationId: o.reservationId, code: o.reservation.code, guestName: o.reservation.contact.name, departure: iso(o.reservation.departure), departsToday: iso(o.toDate) <= date } : null,
         arriving: a ? { reservationId: a.reservationId, code: a.reservation.code, guestName: a.reservation.contact.name } : null,
         block: b ? { id: b.id, reason: b.reason, fromDate: iso(b.fromDate), toDate: iso(b.toDate), note: b.note } : null,
@@ -205,6 +221,7 @@ export class RackService {
           hkStatus: input.hkStatus,
           isActive: input.isActive,
           notes: input.notes ?? null,
+          features: cleanFeatures(input.features) ?? [],
         },
       });
       await this.syncRoomTypeInventory(tx, input.roomTypeId);
@@ -253,6 +270,7 @@ export class RackService {
           ...(input.hkStatus !== undefined && existing.hkStatus !== 'OCCUPIED' ? { hkStatus: input.hkStatus } : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          ...(input.features !== undefined ? { features: cleanFeatures(input.features) } : {}),
         },
       });
       await this.syncRoomTypeInventory(tx, existing.roomTypeId);
@@ -268,7 +286,7 @@ export class RackService {
       entityType: 'Room',
       entityId: id,
       summary: `Updated Room ${updated.number} (Floor ${updated.floor}, active=${updated.isActive})`,
-      before: { number: existing.number, floor: existing.floor, roomTypeId: existing.roomTypeId, isActive: existing.isActive, notes: existing.notes },
+      before: { number: existing.number, floor: existing.floor, roomTypeId: existing.roomTypeId, isActive: existing.isActive, notes: existing.notes, features: existing.features },
       after: input,
     });
     return updated;
@@ -306,6 +324,79 @@ export class RackService {
       before: { number: existing.number, floor: existing.floor, roomTypeId: existing.roomTypeId },
     });
     return { ok: true, deleted: true, number: existing.number };
+  }
+
+  /** One room's story: who stayed, how busy and how much it earned, its cleaning, repairs and blocks. */
+  async profile(id: string): Promise<RoomProfileDTO> {
+    const room = await this.prisma.room.findUnique({ where: { id } });
+    if (!room) throw notFound('Room');
+    const today = hotelToday();
+    const d30 = iso(new Date(day(today).getTime() - 30 * 86_400_000));
+    const d90 = iso(new Date(day(today).getTime() - 90 * 86_400_000));
+    const [names, assignments, tasks, workOrders, blocks] = await Promise.all([
+      this.booking.roomTypeNames(),
+      this.prisma.roomAssignment.findMany({
+        where: { roomId: id, OR: [{ toDate: { gt: day(d90) } }, { fromDate: { gte: day(today) } }] },
+        include: { reservation: { select: { id: true, code: true, status: true, currency: true, contact: { select: { name: true } }, rooms: { select: { id: true, nightly: true } } } } },
+        orderBy: { fromDate: 'desc' },
+        take: 200,
+      }),
+      this.prisma.housekeepingTask.findMany({ where: { roomId: id }, orderBy: [{ date: 'desc' }, { updatedAt: 'desc' }], take: 12 }),
+      this.prisma.workOrder.findMany({ where: { roomId: id }, orderBy: { createdAt: 'desc' }, take: 10 }),
+      this.prisma.roomBlock.findMany({ where: { roomId: id, releasedAt: null, toDate: { gt: day(today) } }, orderBy: { fromDate: 'asc' } }),
+    ]);
+    const assigneeIds = [...new Set(tasks.map((t) => t.assigneeId).filter((x): x is string => !!x))];
+    const people = assigneeIds.length ? await this.prisma.user.findMany({ where: { id: { in: assigneeIds } }, select: { id: true, name: true } }) : [];
+    const who = new Map(people.map((p) => [p.id, p.name]));
+
+    // Only stays that really happened (or are happening) count as use and revenue.
+    const lived = assignments.filter((a) => ['IN_HOUSE', 'CHECKED_OUT'].includes(a.reservation.status));
+    const nightsIn = (a: (typeof lived)[number], from: string, to: string) =>
+      nightsOf(iso(a.fromDate), iso(a.toDate)).filter((n) => n >= from && n < to);
+    const occupied30 = new Set(lived.flatMap((a) => nightsIn(a, d30, today))).size;
+    const nights90 = lived.reduce((s, a) => s + nightsIn(a, d90, today).length, 0);
+    const revenue = new Map<string, bigint>();
+    for (const a of lived) {
+      const rr = a.reservation.rooms.find((x) => x.id === a.reservationRoomId);
+      const price = new Map(((rr?.nightly ?? []) as { date: string; amountMinor: string }[]).map((n) => [n.date, BigInt(n.amountMinor)]));
+      for (const n of nightsIn(a, d90, today)) revenue.set(a.reservation.currency, (revenue.get(a.reservation.currency) ?? 0n) + (price.get(n) ?? 0n));
+    }
+    const lengths = lived.map((a) => nightsOf(iso(a.fromDate), iso(a.toDate)).length).filter((n) => n > 0);
+    const lastClean = tasks.find((t) => t.completedAt && ['DEPARTURE', 'STAYOVER', 'DEEP_CLEAN'].includes(t.kind));
+    const stayRow = (a: (typeof assignments)[number]) => ({
+      reservationId: a.reservation.id,
+      code: a.reservation.code,
+      guestName: a.reservation.contact.name,
+      from: iso(a.fromDate),
+      to: iso(a.toDate),
+      status: a.reservation.status,
+    });
+    return {
+      id: room.id,
+      number: room.number,
+      floor: room.floor,
+      roomTypeName: names.get(room.roomTypeId) ?? 'Room',
+      hkStatus: room.hkStatus,
+      isActive: room.isActive,
+      notes: room.notes,
+      features: room.features,
+      stats: {
+        occupancy30: Math.round((occupied30 / 30) * 100),
+        nights90,
+        revenue90: [...revenue].map(([currency, minor]) => ({ currency, minor: minor.toString() })),
+        avgStayNights: lengths.length ? Math.round((lengths.reduce((s, n) => s + n, 0) / lengths.length) * 10) / 10 : null,
+        lastCleanedAt: lastClean?.completedAt?.toISOString() ?? null,
+      },
+      stays: lived.filter((a) => iso(a.fromDate) <= today).slice(0, 12).map(stayRow),
+      upcoming: assignments
+        .filter((a) => iso(a.fromDate) >= today && ['CONFIRMED', 'HELD'].includes(a.reservation.status) && !a.releasedAt)
+        .sort((x, y) => +x.fromDate - +y.fromDate)
+        .slice(0, 8)
+        .map(stayRow),
+      tasks: tasks.map((t) => ({ id: t.id, date: iso(t.date), kind: t.kind, status: t.status, assignee: t.assigneeId ? (who.get(t.assigneeId) ?? null) : null })),
+      workOrders: workOrders.map((w) => ({ id: w.id, number: w.number, title: w.title, status: w.status, priority: w.priority, createdAt: w.createdAt.toISOString() })),
+      blocks: blocks.map((b) => ({ id: b.id, reason: b.reason, fromDate: iso(b.fromDate), toDate: iso(b.toDate), note: b.note })),
+    };
   }
 
   /* ───────── housekeeping ───────── */

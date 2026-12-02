@@ -40,6 +40,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextInput } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm';
 import { undoToast } from '@/lib/undo';
+import { FeaturesField, RoomProfilePanel } from '@/components/house/room-profile';
 
 const HK_WORD: Record<string, string> = { VACANT_CLEAN: 'clean', INSPECTED: 'inspected and ready', VACANT_DIRTY: 'dirty', OCCUPIED: 'occupied', BLOCKED: 'blocked', OUT_OF_ORDER: 'out of order' };
 import { useRouter as useNavRouter } from 'next/navigation';
@@ -865,7 +866,7 @@ function RoomDrawer({
   const can = useCan();
   const me = useMe();
   const confirm = useConfirm();
-  const [drawerTab, setDrawerTab] = useState<'ops' | 'edit'>('ops');
+  const [drawerTab, setDrawerTab] = useState<'ops' | 'history' | 'edit'>('ops');
 
   const setStatus = useMutation({
     mutationFn: (status: HkStatus) => patch(`/rack/${room!.id}/status`, { status }),
@@ -889,6 +890,7 @@ function RoomDrawer({
     roomTypeId: '',
     isActive: true,
     notes: '',
+    features: [] as string[],
   });
 
   useEffect(() => {
@@ -906,6 +908,7 @@ function RoomDrawer({
         roomTypeId: room.roomType.id,
         isActive: room.isActive,
         notes: room.notes ?? '',
+        features: room.features ?? [],
       });
     }
   }, [room?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -944,6 +947,7 @@ function RoomDrawer({
         roomTypeId: editForm.roomTypeId,
         isActive: editForm.isActive,
         notes: editForm.notes.trim() || null,
+        features: editForm.features,
       }),
     onSuccess: () => {
       toast.success(`Room ${editForm.number.trim().toUpperCase()} settings saved`);
@@ -1005,32 +1009,37 @@ function RoomDrawer({
     >
       {room && (
         <div className="grid gap-5">
-          {can('rooms:manage') && (
-            <div className="flex rounded-lg border border-line bg-surface-2/50 p-0.5 text-xs">
+          <div className="flex rounded-lg border border-line bg-surface-2/50 p-0.5 text-xs" role="tablist">
+            {([
+              ['ops', 'Now'],
+              ['history', 'History & performance'],
+              ...(can('rooms:manage') ? [['edit', 'Details & features']] : []),
+            ] as [typeof drawerTab, string][]).map(([v, label]) => (
               <button
+                key={v}
                 type="button"
-                onClick={() => setDrawerTab('ops')}
-                className={cn(
-                  'flex-1 rounded-md py-1.5 font-semibold transition',
-                  drawerTab === 'ops' ? 'bg-surface text-fg shadow-2xs' : 'text-fg-muted hover:text-fg',
-                )}
+                role="tab"
+                aria-selected={drawerTab === v}
+                onClick={() => setDrawerTab(v)}
+                className={cn('flex-1 rounded-md py-1.5 font-semibold transition', drawerTab === v ? 'bg-surface text-fg shadow-2xs' : 'text-fg-muted hover:text-fg')}
               >
-                Operations & Housekeeping
+                {label}
               </button>
-              <button
-                type="button"
-                onClick={() => setDrawerTab('edit')}
-                className={cn(
-                  'flex-1 rounded-md py-1.5 font-semibold transition',
-                  drawerTab === 'edit' ? 'bg-surface text-fg shadow-2xs' : 'text-fg-muted hover:text-fg',
-                )}
-              >
-                Edit Room Number & Details
-              </button>
+            ))}
+          </div>
+          {room.features?.length > 0 && drawerTab === 'ops' && (
+            <div className="-mt-2 flex flex-wrap gap-1">
+              {room.features.map((f) => (
+                <span key={f} className="rounded-full border border-line-strong bg-surface-2 px-2 py-0.5 text-[11px] font-medium">
+                  {f}
+                </span>
+              ))}
             </div>
           )}
 
-          {drawerTab === 'ops' ? (
+          {drawerTab === 'history' ? (
+            <RoomProfilePanel roomId={room.id} />
+          ) : drawerTab === 'ops' ? (
             <>
               <div className={`rounded-xl border p-3.5 ${HK[room.hkStatus].tile}`}>
                 <div className="flex items-center justify-between">
@@ -1273,8 +1282,9 @@ function RoomDrawer({
                 label="Permanent Room Notes"
                 value={editForm.notes}
                 onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-                placeholder="e.g. Ground floor accessible, sunrise ridge view..."
+                placeholder="e.g. Shower pressure low, window sticks — for staff"
               />
+              <FeaturesField value={editForm.features} onChange={(features) => setEditForm({ ...editForm, features })} />
               <Switch
                 label="Room active & open for sale"
                 hint="Uncheck to decommission this room from bookable inventory without deleting its history."

@@ -518,6 +518,9 @@ model Room {
   hkStatus   HkStatus @default(VACANT_CLEAN)
   isActive   Boolean  @default(true)
   notes      String?
+  /// What sets this room apart from others of its type ("Mountain view", "Accessible", "Quiet"…);
+  /// the desk's room planner matches them against guest tags (ADR-059)
+  features   String[] @default([])
   isSeed     Boolean  @default(false)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
