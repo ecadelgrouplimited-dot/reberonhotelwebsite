@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: desktop-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -79,22 +79,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@reberon/desktop^...
 
-      # Straight to the tauri CLI: through `pnpm run`, `--bundles` is eaten by pnpm.
-      # When TAURI_SIGNING_PRIVATE_KEY is configured in repo secrets, Tauri signs updater artifacts in CI;
-      # otherwise we still build native installers and sign them with ~/.tauri/reberon-house-updater.key during VPS publish.
+      - name: Ensure Strawberry Perl & NASM lead PATH on Windows (for vendored OpenSSL)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\Strawberry\perl\bin") { "C:\Strawberry\perl\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          if (Test-Path "C:\Program Files\NASM")  { "C:\Program Files\NASM"  | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+
+      # Straight to the tauri CLI (default OS shell — pwsh on Windows so Strawberry Perl is used, not MSYS2 perl).
       - name: Build native installers
         working-directory: apps/desktop
-        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            npx tauri build ${{ matrix.args }}
-          else
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY not set in GitHub secrets — building installers without CI .sig (sign before publishing update.json)"
-            npx tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          fi
+        run: npx tauri build ${{ matrix.args }}
 
       - name: Name the installers plainly
         shell: bash
