@@ -76,6 +76,9 @@ import { CategoryDialog, MenuItemDialog, type PosStockItem } from '@/components/
 import { ShiftDialog } from '@/components/pos/shift-dialog';
 import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as _Wallet } from 'lucide-react';
 import { useScreenActions } from '@/components/os/screen-actions';
+import { enterTill, useTillMode } from '@/lib/till-mode';
+import { TillBar } from '@/components/pos/till';
+import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
 import type { MenuItem } from '@/components/os/context-menu';
 import { FloorView, TableChips } from '@/components/pos/floor';
@@ -112,6 +115,7 @@ export default function PosPage() {
 
   const [view, setView] = useState<View>(me.role === 'KITCHEN' ? 'KITCHEN' : 'SELL');
   const [outletCode, setOutletCode] = useState<string | null>(null);
+  const till = useTillMode();
   const [selectedCat, setSelectedCat] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('UGX');
@@ -182,11 +186,34 @@ export default function PosPage() {
     [outlets, outletCode],
   );
   const categories = currentOutlet?.categories ?? [];
+  // Till mode keeps the till on the outlet it was opened for.
+  useEffect(() => {
+    if (till && outlets?.some((o) => o.code === till.outlet) && outletCode !== till.outlet) setOutletCode(till.outlet);
+  }, [till, outlets, outletCode]);
+  useEffect(() => {
+    if (till) setManage(false);
+  }, [till]);
 
   const menuById = useMemo(
     () => new Map((outlets ?? []).flatMap((o) => o.categories.flatMap((c) => c.items.map((it) => [it.id, it] as const)))),
     [outlets],
   );
+
+  // Best sellers here, from the bills on hand: one tap to add.
+  const popular = useMemo(() => {
+    if (!currentOutlet) return [];
+    const here = new Map(currentOutlet.categories.flatMap((c, ci) => c.items.map((it) => [it.id, { ...it, dot: CATEGORY_DOTS[ci % CATEGORY_DOTS.length]! }] as const)));
+    const counts = new Map<string, number>();
+    for (const o of orders ?? []) {
+      if (o.outletId !== currentOutlet.id || o.status === 'CANCELLED') continue;
+      for (const l of o.items) if (here.has(l.itemId)) counts.set(l.itemId, (counts.get(l.itemId) ?? 0) + l.quantity);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => here.get(id)!)
+      .filter((it) => it.isAvailable && unitPrice(it, currency) !== null)
+      .slice(0, 6);
+  }, [orders, currentOutlet, currency]);
 
   const visibleItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -288,7 +315,7 @@ export default function PosPage() {
     { label: 'Kitchen & bar tickets', icon: _ChefHat, key: 'k', onSelect: () => setView('KITCHEN') },
     { label: 'Paid today', icon: _Wallet, onSelect: () => { setView('BILLS'); setBillFilter('PAID'); } },
     { kind: 'separator' },
-    ...((outlets ?? []).slice(0, 4).map((o, i) => ({ label: `Outlet: ${o.name}`, icon: _Store, key: String(i + 1), onSelect: () => { setOutletCode(o.code); setView('SELL'); } })) as MenuItem[]),
+    ...((till ? [] : outlets ?? []).slice(0, 4).map((o, i) => ({ label: `Outlet: ${o.name}`, icon: _Store, key: String(i + 1), onSelect: () => { setOutletCode(o.code); setView('SELL'); } })) as MenuItem[]),
     { kind: 'separator' },
     { label: manage ? 'Done editing the menu' : 'Manage the menu', icon: Settings2, key: 'm', onSelect: () => { setView('SELL'); setManage((v) => !v); } },
     { label: 'Shift report & handover', icon: BarChart3, key: 'h', onSelect: () => setShiftOpen(true) },
@@ -588,15 +615,31 @@ export default function PosPage() {
 
   return (
     <div className="fade-in pb-24 lg:pb-6">
-      <PageHeader
-        title="Point of Sale"
-        description="Take orders, run the kitchen and close bills — all from one screen."
-        actions={
-          <Button variant="secondary" size="md" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
-            Shift report
-          </Button>
-        }
-      />
+      {till ? (
+        <TillBar outletName={currentOutlet?.name ?? 'Point of Sale'} personName={me.name} />
+      ) : (
+        <PageHeader
+          title="Point of Sale"
+          description="Take orders, run the kitchen and close bills — all from one screen."
+          actions={
+            <div className="flex gap-2">
+              <Button variant="secondary" size="md" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
+                Shift report
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                icon={<_Monitor className="size-3.5" />}
+                disabled={!currentOutlet}
+                title="This screen becomes a till: the POS only, full screen, locked until someone enters their PIN or password"
+                onClick={() => currentOutlet && enterTill(currentOutlet.code)}
+              >
+                Till mode
+              </Button>
+            </div>
+          }
+        />
+      )}
 
       {/* Mode switch + live numbers */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -830,7 +873,7 @@ export default function PosPage() {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_25rem]">
           {/* ── Menu ── */}
           <div className="min-w-0 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className={cn('flex items-center justify-between gap-2', till && 'hidden')}>
               <div className="-mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1 pb-0.5">
                 {(outlets ?? []).map((o) => {
                   const Icon = OUTLET_ICON[o.type] ?? Coffee;
@@ -857,7 +900,7 @@ export default function PosPage() {
                   );
                 })}
               </div>
-              <button
+              {!till && <button
                 type="button"
                 onClick={() => setManage((v) => !v)}
                 aria-pressed={manage}
@@ -869,7 +912,7 @@ export default function PosPage() {
                 <Settings2 className="size-3.5" />
                 <span className="hidden sm:inline">{manage ? 'Done editing' : 'Manage menu'}</span>
                 <span className="sm:hidden">{manage ? 'Done' : 'Menu'}</span>
-              </button>
+              </button>}
             </div>
 
             {manage && (
@@ -940,6 +983,29 @@ export default function PosPage() {
               </div>
             </div>
 
+            {popular.length > 0 && !search && selectedCat === 'ALL' && !manage && (
+              <div className="mb-2.5 flex items-center gap-2 overflow-x-auto pb-1">
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <_Flame className="size-3.5 text-[#D76E1B]" /> Popular
+                </span>
+                {popular.map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => addToCart(it)}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface px-3 font-semibold shadow-2xs transition hover:border-accent active:scale-95',
+                      till ? 'h-11 text-[14px]' : 'h-9 text-[12.5px]',
+                    )}
+                  >
+                    <span className={cn('size-2 rounded-full', it.dot)} />
+                    {it.name}
+                    <span className="font-mono text-[11.5px] text-fg-muted">{money(unitPrice(it, currency)!, currency)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {visibleItems.length === 0 ? (
               <div className="card">
                 <Empty
@@ -969,6 +1035,7 @@ export default function PosPage() {
                         onClick={() => (manage ? setItemDialog({ item: it }) : addToCart(it))}
                         className={cn(
                           'group relative flex h-full min-h-[108px] w-full flex-col justify-between overflow-hidden rounded-xl border bg-surface p-3 pl-4 text-left shadow-2xs transition active:scale-[0.97]',
+                          till && 'min-h-[132px] p-4 pl-5',
                           'hover:border-line-strong hover:shadow-md disabled:cursor-not-allowed',
                           qty > 0 ? 'border-accent ring-1 ring-accent' : 'border-line',
                           blocked && 'opacity-55',
@@ -977,13 +1044,13 @@ export default function PosPage() {
                       >
                         <span className={cn('absolute inset-y-0 left-0 w-1', it.dot)} />
                         <span>
-                          <span className="line-clamp-2 text-[13px] font-semibold leading-snug">{it.name}</span>
+                          <span className={cn('line-clamp-2 font-semibold leading-snug', till ? 'text-[16px]' : 'text-[13px]')}>{it.name}</span>
                           {it.description && (
                             <span className="mt-0.5 line-clamp-1 text-[11px] text-fg-muted">{it.description}</span>
                           )}
                         </span>
                         <span className="mt-2 flex flex-wrap items-end justify-between gap-x-2 gap-y-0.5">
-                          <span className="font-mono text-[13px] font-bold tabular">
+                          <span className={cn('font-mono font-bold tabular', till ? 'text-[16px]' : 'text-[13px]')}>
                             {price === null ? <span className="text-[11px] font-semibold text-fg-subtle">No {currency} price</span> : money(price, currency)}
                           </span>
                           <span className="flex items-center gap-1.5 whitespace-nowrap text-[10.5px] text-fg-subtle">

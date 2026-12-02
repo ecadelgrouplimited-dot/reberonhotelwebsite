@@ -231,6 +231,40 @@ export class AuthService {
    * Come back in on a device that remembers you: PIN, or password if you have no PIN
    * (or it is blocked). A PIN only works here, so a guessed PIN is useless anywhere else.
    */
+/**
+   * The signed-in person proves it's them (PIN or password) before something sensitive on a
+   * shared screen — leaving till mode. No new session; same limits as unlocking. A wrong answer
+   * is a 400, never a 401 (which would sign the screen out).
+   */
+  async verifyMe(userId: string, secret: string, purpose: string, req: Request) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || !user.passwordHash || user.deletedAt) throw badRequest('Sign in again first.');
+    const isPin = /^\d{4}$/.test(secret);
+    if (isPin) {
+      if (!user.pinDigest) throw badRequest('You have no PIN yet — use your password.', [{ path: 'secret', message: 'No PIN' }]);
+      if (user.failedPins >= MAX_FAILED_PINS) throw badRequest('Too many wrong PINs — use your password this time.', [{ path: 'secret', message: 'Use your password' }]);
+      if (!sameDigest(user.pinDigest, pinDigest(secret))) {
+        const failed = user.failedPins + 1;
+        await this.prisma.user.update({ where: { id: user.id }, data: { failedPins: failed } });
+        await this.audit.record({ actor: this.asActor(user), action: 'auth.pin_failed', entityType: 'User', entityId: user.id, summary: `Wrong PIN (${failed}) — ${purpose}`, req });
+        const left = MAX_FAILED_PINS - failed;
+        throw badRequest(left > 0 ? `That PIN is not right. ${left} ${left === 1 ? 'try' : 'tries'} left before it needs your password.` : 'Too many wrong PINs — use your password this time.', [{ path: 'secret', message: 'Incorrect' }]);
+      }
+      await this.prisma.user.update({ where: { id: user.id }, data: { failedPins: 0 } });
+    } else {
+      if (user.lockedUntil && user.lockedUntil > new Date()) throw new AppError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'Too many attempts. Try again in 15 minutes.');
+      if (!(await argon2.verify(user.passwordHash, secret))) {
+        const failed = user.failedLogins + 1;
+        await this.prisma.user.update({ where: { id: user.id }, data: { failedLogins: failed, lockedUntil: failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MS) : null } });
+        await this.audit.record({ actor: this.asActor(user), action: 'auth.login_failed', entityType: 'User', entityId: user.id, summary: `Wrong password (${failed}) — ${purpose}`, req });
+        throw badRequest('That password is not right.', [{ path: 'secret', message: 'Incorrect' }]);
+      }
+      await this.prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+    }
+    await this.audit.record({ actor: this.asActor(user), action: 'auth.verified', entityType: 'User', entityId: user.id, summary: `${purpose} (confirmed with ${isPin ? 'PIN' : 'password'})`, req });
+    return { ok: true, with: isPin ? 'PIN' : 'PASSWORD' };
+  }
+
   async unlock(body: { userId: string; pin?: string; password?: string }, req: Request, res: Response): Promise<MeDTO> {
     const t = await this.terminal(req);
     const notHere = () => unauthorized('This device does not remember you. Sign in with your email and password.');

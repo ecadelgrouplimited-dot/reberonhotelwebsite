@@ -237,3 +237,11 @@ main table:not([data-plain]) tfoot td {
 main .overflow-x-auto:has(> table) {
   scrollbar-width: thin;
 }
+
+/* Till mode (lib/till-mode): the POS alone — no sidebar, header or dock. */
+[data-till] {
+  grid-template-columns: 1fr !important;
+}
+[data-till] [data-shell-chrome] {
+  display: none !important;
+}

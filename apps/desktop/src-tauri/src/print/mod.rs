@@ -221,13 +221,21 @@ pub fn render(slip: &Slip, p: &Printer, kick: bool) -> Vec<u8> {
     w.finish()
 }
 
+/// A printer's station matches the outlet's when either name contains the other, ignoring case —
+/// so "Kitchen" still matches a till set up as "KDS-KITCHEN-01 · 80mm Ticket Printer" (and back).
+fn same_station(configured: &str, station: &str) -> bool {
+    let a = configured.trim().to_lowercase();
+    let b = station.trim().to_lowercase();
+    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
+}
+
 fn pick<'a>(s: &'a PrintSettings, slip: &Slip) -> Option<&'a Printer> {
     if slip.kind == "KOT" {
         let station = slip.station.as_deref().unwrap_or("").trim().to_lowercase();
         let tickets: Vec<&Printer> = s.printers.iter().filter(|p| p.tickets).collect();
         return tickets
             .iter()
-            .find(|p| !station.is_empty() && p.stations.iter().any(|x| x.trim().to_lowercase() == station))
+            .find(|p| !station.is_empty() && p.stations.iter().any(|x| same_station(x, &station)))
             .or_else(|| tickets.iter().find(|p| p.stations.is_empty()))
             .copied();
     }
@@ -488,6 +496,10 @@ mod tests {
         assert_eq!(pick(&s, &kot("bar")).unwrap().id, "b");
         assert_eq!(pick(&s, &kot("Kitchen")).unwrap().id, "k");
         assert!(pick(&s, &kot("Pool")).is_none(), "no printer serves that station");
+        // Renamed stations still route: a printer set up for the old long name, and back.
+        assert!(same_station("KDS-KITCHEN-01 · 80mm Ticket Printer", "kitchen"));
+        assert!(same_station("Kitchen", "kds-kitchen-01 · 80mm ticket printer"));
+        assert!(!same_station("Kitchen", "bar"));
         assert_eq!(pick(&s, &slip(r#"{"kind":"BILL","title":"T","station":"Bar","lines":[]}"#)).unwrap().id, "p");
     }
 

@@ -260,6 +260,16 @@ async fn set_device(st: St<'_>, app: AppHandle, name: Option<String>, kiosk: Opt
     Ok(())
 }
 
+/// Till mode on this computer: the window goes full screen and can't be closed until the
+/// person leaves till mode (PIN or password, checked in the House).
+#[tauri::command]
+async fn set_till(st: St<'_>, app: AppHandle, on: bool) -> Result<(), String> {
+    st.update_config(|c| c.till = on);
+    let kiosk = st.config().kiosk;
+    apply_kiosk(&app, on || kiosk);
+    Ok(())
+}
+
 fn apply_kiosk(app: &AppHandle, on: bool) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_fullscreen(on);
@@ -327,7 +337,7 @@ pub fn run() {
                     }
                 });
             }
-            if st.config().kiosk {
+            if st.config().kiosk || st.config().till {
                 apply_kiosk(app.handle(), true);
             }
             // A kiosk can't be closed from the window (Alt+F4 / X): turn kiosk off in This computer first.
@@ -379,6 +389,7 @@ pub fn run() {
             cache_clear,
             set_server,
             set_device,
+            set_till,
             files::save_file,
             files::open_saved,
             files::documents_folder,

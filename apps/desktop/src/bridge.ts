@@ -380,6 +380,16 @@ export async function installBridge(): Promise<DesktopInfo> {
     installCounter();
     installDisplayRelay();
     installUpdater();
+    // Till mode (the House's POS, full screen and locked): Rust makes the window full screen and
+    // refuses to close it until the person leaves till mode.
+    window.addEventListener('rb:till', (e) => void invoke('set_till', { on: !!(e as CustomEvent<unknown>).detail }).catch(() => undefined));
+  }
+  if (window.self === window.top) {
+    // Full screen (kiosk or till mode): no title bar.
+    const win = getCurrentWindow();
+    const sync = () => void win.isFullscreen().then((f) => document.documentElement.classList.toggle('rb-fullscreen', f)).catch(() => undefined);
+    sync();
+    void win.onResized(sync);
   }
 
   // From Rust: the tray, the global shortcut, reberon:// links.

@@ -44,6 +44,15 @@ import { ContextMenuProvider } from '@/components/os/context-menu';
 import { DesktopHandlers } from '@/components/os/desktop';
 import { Navigator } from '@/components/os/navigator';
 import { LockScreen, lockShortcut } from '@/components/os/lock-screen';
+import { reannounceTill, useTillMode } from '@/lib/till-mode';
+
+const readTillFlag = () => {
+  try {
+    return !!localStorage.getItem('rb-till');
+  } catch {
+    return false;
+  }
+};
 import { shellAction } from '@/components/os/actions';
 import { Dock, useDockVisible } from '@/components/os/dock';
 import { computeBadges, useAdminPulse, type BadgeInfo } from './badges';
@@ -536,6 +545,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const [paletteQuery, setPaletteQuery] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const router = useRouter();
+  const pathname = usePathname();
+  // Till mode: this screen is a dedicated till — the POS only, no way elsewhere (lib/till-mode).
+  const till = useTillMode();
+  useEffect(() => {
+    if (till && pathname !== '/pos') router.replace('/pos');
+  }, [till, pathname, router]);
+  useEffect(() => reannounceTill(), []);
 
   // Load persisted collapse state from localStorage
   useEffect(() => {
@@ -563,11 +579,12 @@ export function Shell({ children }: { children: ReactNode }) {
   };
 
   const dockVis = useDockVisible();
-  const dockRoom = !!me && dockVis.show && !dockVis.autohide;
+  const dockRoom = !!me && dockVis.show && !dockVis.autohide && !till;
 
   // Menus, shortcuts and the dock ask the shell to open search or toggle the sidebar.
   useEffect(() => {
     const palette = (e: Event) => {
+      if (readTillFlag()) return;
       setPaletteQuery((e as CustomEvent<{ q?: string } | undefined>).detail?.q ?? '');
       setPaletteOpen(true);
     };
@@ -592,7 +609,7 @@ export function Shell({ children }: { children: ReactNode }) {
       if (lockState.locked) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setPaletteOpen((v) => !v);
+        if (!readTillFlag()) setPaletteOpen((v) => !v);
       }
       // Ctrl/Cmd+P prints a clean branded document: the open dialog if there is one, else the screen.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'p') {
@@ -618,6 +635,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <ContextMenuProvider>
     <PwaProvider me={me}>
     <div
+      data-till={till ? '' : undefined}
       className={cn(
         'min-h-dvh transition-[grid-template-columns] duration-200 ease-in-out',
         sidebarCollapsed ? 'lg:grid lg:grid-cols-[0px_1fr]' : 'lg:grid lg:grid-cols-[15.25rem_1fr]',
@@ -682,13 +700,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <AccountMenu />
           </div>
         </header>
-        <OfflineBanner />
-        {me && (
+        {!till && <OfflineBanner />}
+        {me && !till && (
           <MeProvider me={me}>
             <WebsiteHealth />
           </MeProvider>
         )}
-        <main className={cn('w-full max-w-none flex-1 px-4 py-4 sm:px-6 lg:px-7 lg:py-5', dockRoom && 'pb-28 lg:pb-28')}>
+        <main className={cn('w-full max-w-none flex-1 px-4 py-4 sm:px-6 lg:px-7 lg:py-5', dockRoom && 'pb-28 lg:pb-28', till && '!p-3 sm:!p-4')}>
           {me ? (
             <MeProvider me={me}>
               <ConfirmProvider>{children}</ConfirmProvider>
@@ -709,7 +727,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </main>
       </div>
-      <CommandPalette open={paletteOpen} initialQuery={paletteQuery} onClose={() => { setPaletteOpen(false); setPaletteQuery(''); }} />
+      <CommandPalette open={paletteOpen && !till} initialQuery={paletteQuery} onClose={() => { setPaletteOpen(false); setPaletteQuery(''); }} />
       <ConfirmProvider>
         <SyncCenter />
       </ConfirmProvider>
@@ -718,8 +736,8 @@ export function Shell({ children }: { children: ReactNode }) {
       {me && (
         <Suspense>
           <DesktopHandlers />
-          <Dock />
-          <Navigator />
+          {!till && <Dock />}
+          {!till && <Navigator />}
           <MeProvider me={me}>
             <LockScreen />
           </MeProvider>

@@ -42,6 +42,8 @@ pub struct Config {
     pub locked: bool,
     /// The guest-facing customer display: open it when The House starts, on this screen.
     pub display_auto: bool,
+    /// Till mode (the POS, full screen and locked): the window can't be closed while it's on.
+    pub till: bool,
     pub display_monitor: Option<String>,
 }
 
@@ -59,6 +61,7 @@ impl Default for Config {
             current_user: None,
             locked: false,
             display_auto: false,
+            till: false,
             display_monitor: None,
         }
     }

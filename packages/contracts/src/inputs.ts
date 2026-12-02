@@ -103,6 +103,8 @@ export const zSetPinInput = z.object({ password: z.string().min(1).max(200), pin
 export const zPinCheckInput = z.object({ pin: zPinDigits, token: z.string().min(20).max(200).optional() });
 export const zPinResetInput = z.object({ token: z.string().min(20).max(200), pin: zPin });
 export const zPinForgotInput = z.object({ userId: z.string().uuid() });
+/** "Is it really you?" before something sensitive on a shared screen (e.g. leaving till mode). A 4-digit answer is the PIN, anything else the password. */
+export const zVerifyMeInput = z.object({ secret: z.string().min(1).max(200), purpose: z.string().trim().min(3).max(120) });
 export const zUnlockInput = z.union([
   z.object({ userId: z.string().uuid(), pin: zPinDigits }),
   z.object({ userId: z.string().uuid(), password: z.string().min(1).max(200) }),

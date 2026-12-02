@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { zLoginInput, zForgotInput, zResetInput, zAcceptInviteInput, zChangePasswordInput, zHousePrefs, zSetPinInput, zUnlockInput, zForgetTerminalInput, zPinCheckInput, zPinResetInput, zPinForgotInput } from '@reberon/contracts';
+import { zLoginInput, zForgotInput, zResetInput, zAcceptInviteInput, zChangePasswordInput, zHousePrefs, zSetPinInput, zUnlockInput, zForgetTerminalInput, zPinCheckInput, zPinResetInput, zPinForgotInput, zVerifyMeInput } from '@reberon/contracts';
 import type { z } from 'zod';
 import { PrismaService } from '../../common/prisma.service.js';
 import { CurrentUser, Public, REFRESH_COOKIE, type AuthUser } from '../../common/auth.js';
@@ -97,6 +97,14 @@ export class AuthController {
   async setPin(@Body(new ZodPipe(zSetPinInput)) body: z.infer<typeof zSetPinInput>, @CurrentUser() user: AuthUser, @Req() req: Request) {
     await this.auth.setPin(user.id, body.password, body.pin, req);
     return { ok: true };
+  }
+
+  /** "Is it really you?" — PIN or password before something sensitive on a shared screen. */
+  @Post('me/verify')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 12, ttl: 15 * 60_000 } })
+  verifyMe(@Body(new ZodPipe(zVerifyMeInput)) body: z.infer<typeof zVerifyMeInput>, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.auth.verifyMe(user.id, body.secret, body.purpose, req);
   }
 
   /** Live check while choosing a PIN (signed in). */

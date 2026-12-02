@@ -116,10 +116,10 @@ export async function seedOperations(users: {
     where: { code: 'KITCHEN' },
     create: {
       code: 'KITCHEN',
-      name: 'Highland Kitchen & Dining',
+      name: 'Kitchen & Dining',
       type: 'KITCHEN',
       description: 'Scheduled set menus — Breakfast, Highland Lunch, Mountain Dinner & Pastries (no custom on-demand prep).',
-      deviceStation: 'KDS-KITCHEN-01 · 80mm Ticket Printer',
+      deviceStation: 'Kitchen',
       isSeed: true,
     },
     update: {},
@@ -129,10 +129,10 @@ export async function seedOperations(users: {
     where: { code: 'MAIN_BAR' },
     create: {
       code: 'MAIN_BAR',
-      name: 'The Ridge Bar & Coffee Lounge',
+      name: 'Bar & Coffee Lounge',
       type: 'BAR',
       description: 'Elgon single-origin coffees, hot & cold beverages, signature cocktails, beers, wines and premium spirits.',
-      deviceStation: 'BAR-POS-01 · 80mm Thermal Printer',
+      deviceStation: 'Bar',
       isSeed: true,
     },
     update: {},
@@ -142,10 +142,10 @@ export async function seedOperations(users: {
     where: { code: 'HEALTH_CLUB' },
     create: {
       code: 'HEALTH_CLUB',
-      name: 'Elgon Health Club & Spa',
+      name: 'Health Club & Spa',
       type: 'HEALTH_CLUB',
       description: 'Gym, Steam Room & Finnish Sauna — pay for individual access or Daily, Monthly and Annual packages.',
-      deviceStation: 'GYM-TAB-01 · Health Club Desk',
+      deviceStation: 'Health Club',
       isSeed: true,
     },
     update: {},
@@ -155,10 +155,10 @@ export async function seedOperations(users: {
     where: { code: 'CONFERENCE_HALL' },
     create: {
       code: 'CONFERENCE_HALL',
-      name: 'Sipi Grand Conference & Events',
+      name: 'Conference & Events',
       type: 'CONFERENCE',
       description: 'Activity-based packages for corporate meetings, workshops, retreats and wedding banquets.',
-      deviceStation: 'FD-MAIN-01 · Front Desk A4 & 80mm',
+      deviceStation: 'Front Desk',
       isSeed: true,
     },
     update: {},
@@ -193,55 +193,55 @@ export async function seedOperations(users: {
   };
 
   // Kitchen Menu (Scheduled Set Menus)
-  await addMenu(kitchenOutlet.id, 'Scheduled Set Meals', 1, [
-    { sku: 'KIT-BRK-01', name: 'Highland Full Morning Table (Set Breakfast)', description: 'Farm eggs, Elgon roast coffee, seasonal fruit, warm katogo or sourdough toast & wild honey.', ugx: 35_000n, usd: 1000n, prep: 15 },
-    { sku: 'KIT-LUN-01', name: 'Sipi Grilled Tilapia Set Lunch', description: 'Pan-seared Lake Victoria tilapia, steamed matooke, highland greens & passion fruit tart.', ugx: 55_000n, usd: 1500n, prep: 25, invSku: 'FD-FS-01' },
-    { sku: 'KIT-LUN-02', name: 'Kapchorwa Smoked Beef Stew Set Lunch', description: 'Slow-braised highland beef with coconut rice, roasted pumpkin & garden salad.', ugx: 50_000n, usd: 1400n, prep: 20, invSku: 'FD-BF-01' },
-    { sku: 'KIT-DIN-01', name: 'Three-Course Mountain Table Dinner', description: 'Butternut soup starter, aged highland beef tenderloin or mushroom risotto, coffee mousse dessert.', ugx: 75_000n, usd: 2100n, prep: 30, invSku: 'FD-BF-01' },
+  await addMenu(kitchenOutlet.id, 'Set Meals', 1, [
+    { sku: 'KIT-BRK-01', name: 'Full Breakfast', description: 'Farm eggs, Elgon roast coffee, seasonal fruit, warm katogo or sourdough toast & wild honey.', ugx: 35_000n, usd: 1000n, prep: 15 },
+    { sku: 'KIT-LUN-01', name: 'Grilled Tilapia Lunch', description: 'Pan-seared Lake Victoria tilapia, steamed matooke, highland greens & passion fruit tart.', ugx: 55_000n, usd: 1500n, prep: 25, invSku: 'FD-FS-01' },
+    { sku: 'KIT-LUN-02', name: 'Beef Stew Lunch', description: 'Slow-braised highland beef with coconut rice, roasted pumpkin & garden salad.', ugx: 50_000n, usd: 1400n, prep: 20, invSku: 'FD-BF-01' },
+    { sku: 'KIT-DIN-01', name: 'Three-Course Dinner', description: 'Butternut soup starter, aged highland beef tenderloin or mushroom risotto, coffee mousse dessert.', ugx: 75_000n, usd: 2100n, prep: 30, invSku: 'FD-BF-01' },
   ]);
-  await addMenu(kitchenOutlet.id, 'Afternoon Tea & Set Bites', 2, [
-    { sku: 'KIT-TEA-01', name: 'Highland Afternoon Tea Tray (For One)', description: 'Freshly baked cinnamon scones, mandazi, beef samosas, Elgon honey & pot of tea or coffee.', ugx: 28_000n, usd: 800n, prep: 10 },
-    { sku: 'KIT-SNK-01', name: 'Spiced Chicken Wings & Plantain Crisps', description: 'Glazed in wild Elgon honey and ginger.', ugx: 32_000n, usd: 900n, prep: 15 },
+  await addMenu(kitchenOutlet.id, 'Tea & Bites', 2, [
+    { sku: 'KIT-TEA-01', name: 'Afternoon Tea (for one)', description: 'Freshly baked cinnamon scones, mandazi, beef samosas, Elgon honey & pot of tea or coffee.', ugx: 28_000n, usd: 800n, prep: 10 },
+    { sku: 'KIT-SNK-01', name: 'Chicken Wings & Plantain Crisps', description: 'Glazed in wild Elgon honey and ginger.', ugx: 32_000n, usd: 900n, prep: 15 },
   ]);
 
   // Bar Menu (Hot & Cold, Alcoholic & Non-Alcoholic)
-  await addMenu(barOutlet.id, 'Hot Beverages (Elgon Coffee & Teas)', 1, [
-    { sku: 'BAR-HOT-01', name: 'Single-Estate Elgon Double Espresso', description: '100% SL14/SL28 washed Arabica grown at 1,950m.', ugx: 10_000n, usd: 300n, prep: 4, invSku: 'BEV-COF-AA' },
-    { sku: 'BAR-HOT-02', name: 'Highland Cappuccino / Caffè Latte', description: 'Velvety steamed farm milk over double Elgon espresso.', ugx: 14_000n, usd: 400n, prep: 5, invSku: 'BEV-COF-AA' },
-    { sku: 'BAR-HOT-03', name: 'V60 Hand-Poured Filter Coffee Carafe', description: 'Bright citrus and dark chocolate notes, brewed table-side.', ugx: 16_000n, usd: 500n, prep: 6, invSku: 'BEV-COF-AA' },
-    { sku: 'BAR-HOT-04', name: 'Spiced African Masala Tea Pot', description: 'Whole cardamom, fresh ginger, cinnamon and highland milk.', ugx: 12_000n, usd: 350n, prep: 5 },
+  await addMenu(barOutlet.id, 'Hot Drinks', 1, [
+    { sku: 'BAR-HOT-01', name: 'Double Espresso', description: '100% SL14/SL28 washed Arabica grown at 1,950m.', ugx: 10_000n, usd: 300n, prep: 4, invSku: 'BEV-COF-AA' },
+    { sku: 'BAR-HOT-02', name: 'Cappuccino / Latte', description: 'Velvety steamed farm milk over double Elgon espresso.', ugx: 14_000n, usd: 400n, prep: 5, invSku: 'BEV-COF-AA' },
+    { sku: 'BAR-HOT-03', name: 'Filter Coffee (Carafe)', description: 'Bright citrus and dark chocolate notes, brewed table-side.', ugx: 16_000n, usd: 500n, prep: 6, invSku: 'BEV-COF-AA' },
+    { sku: 'BAR-HOT-04', name: 'Masala Tea (Pot)', description: 'Whole cardamom, fresh ginger, cinnamon and highland milk.', ugx: 12_000n, usd: 350n, prep: 5 },
   ]);
-  await addMenu(barOutlet.id, 'Cold Beverages & Mocktails (Non-Alcoholic)', 2, [
-    { sku: 'BAR-CLD-01', name: 'Freshly Pressed Passion & Mint Cooler', description: 'Kapchorwa purple passion fruit, crushed ice and garden mint.', ugx: 12_000n, usd: 350n, prep: 4 },
-    { sku: 'BAR-CLD-02', name: 'Sipi Virgin Mojito Mocktail', description: 'Fresh lime, mint leaves, cane sugar and sparkling spring water.', ugx: 18_000n, usd: 500n, prep: 5 },
-    { sku: 'BAR-CLD-03', name: 'Sipi Highland Spring Water (750ml)', description: 'Chilled or room temperature.', ugx: 6_000n, usd: 200n, prep: 1, invSku: 'BEV-WT-01' },
+  await addMenu(barOutlet.id, 'Cold Drinks & Mocktails', 2, [
+    { sku: 'BAR-CLD-01', name: 'Passion & Mint Cooler', description: 'Kapchorwa purple passion fruit, crushed ice and garden mint.', ugx: 12_000n, usd: 350n, prep: 4 },
+    { sku: 'BAR-CLD-02', name: 'Virgin Mojito', description: 'Fresh lime, mint leaves, cane sugar and sparkling spring water.', ugx: 18_000n, usd: 500n, prep: 5 },
+    { sku: 'BAR-CLD-03', name: 'Water (750ml)', description: 'Chilled or room temperature.', ugx: 6_000n, usd: 200n, prep: 1, invSku: 'BEV-WT-01' },
   ]);
-  await addMenu(barOutlet.id, 'Signature Cocktails, Beers & Spirits (Alcoholic)', 3, [
-    { sku: 'BAR-ALC-01', name: 'Elgon Sunset Signature Cocktail', description: 'Uganda Waragi Premium, fresh passion fruit, hibiscus syrup & prosecco float.', ugx: 28_000n, usd: 800n, prep: 5 },
-    { sku: 'BAR-ALC-02', name: 'Coffee Negroni on the Ridge', description: 'Gin, Campari, sweet vermouth infused with roasted Elgon coffee beans.', ugx: 32_000n, usd: 900n, prep: 5 },
-    { sku: 'BAR-ALC-03', name: 'Nile Special Lager (500ml Chilled)', description: 'Crisp Ugandan gold-medal lager.', ugx: 10_000n, usd: 300n, prep: 1, invSku: 'BEV-BR-01' },
-    { sku: 'BAR-ALC-04', name: 'Bell Lager (500ml Chilled)', description: 'Smooth classic lager.', ugx: 9_000n, usd: 280n, prep: 1, invSku: 'BEV-BR-02' },
-    { sku: 'BAR-ALC-05', name: 'Jameson Irish Whiskey (Double Tot)', description: 'Served neat, on the rocks, or with ginger ale.', ugx: 24_000n, usd: 700n, prep: 2, invSku: 'BEV-SP-01' },
-    { sku: 'BAR-ALC-06', name: 'Nederburg Cabernet Sauvignon (Bottle)', description: 'Full-bodied South African red wine.', ugx: 125_000n, usd: 3500n, prep: 2, invSku: 'BEV-WN-01' },
+  await addMenu(barOutlet.id, 'Cocktails, Beer & Spirits', 3, [
+    { sku: 'BAR-ALC-01', name: 'Sunset Cocktail', description: 'Uganda Waragi Premium, fresh passion fruit, hibiscus syrup & prosecco float.', ugx: 28_000n, usd: 800n, prep: 5 },
+    { sku: 'BAR-ALC-02', name: 'Coffee Negroni', description: 'Gin, Campari, sweet vermouth infused with roasted Elgon coffee beans.', ugx: 32_000n, usd: 900n, prep: 5 },
+    { sku: 'BAR-ALC-03', name: 'Nile Special (500ml)', description: 'Crisp Ugandan gold-medal lager.', ugx: 10_000n, usd: 300n, prep: 1, invSku: 'BEV-BR-01' },
+    { sku: 'BAR-ALC-04', name: 'Bell Lager (500ml)', description: 'Smooth classic lager.', ugx: 9_000n, usd: 280n, prep: 1, invSku: 'BEV-BR-02' },
+    { sku: 'BAR-ALC-05', name: 'Jameson (Double)', description: 'Served neat, on the rocks, or with ginger ale.', ugx: 24_000n, usd: 700n, prep: 2, invSku: 'BEV-SP-01' },
+    { sku: 'BAR-ALC-06', name: 'Cabernet Sauvignon (Bottle)', description: 'Full-bodied South African red wine.', ugx: 125_000n, usd: 3500n, prep: 2, invSku: 'BEV-WN-01' },
   ]);
 
   // Health Club POS Items (Single Unified System: Pay for what you want + Packages)
-  await addMenu(hcOutlet.id, 'Single-Access Daily Passes', 1, [
-    { sku: 'HC-DAY-GYM', name: 'Gym Only — Daily Pass', description: 'Full strength & cardio floor access, locker & 1 gym towel.', ugx: 20_000n, usd: 600n },
-    { sku: 'HC-DAY-STM', name: 'Steam & Sauna Only — Daily Pass', description: 'Eucalyptus steam room & Finnish dry sauna, towel, sandals & shower cap.', ugx: 30_000n, usd: 850n },
-    { sku: 'HC-DAY-CMB', name: 'Full Health Club Combo — Daily Pass', description: 'Unlimited Gym + Steam + Sauna + herbal tea, 2 gym towels, sandals & shower cap.', ugx: 45_000n, usd: 1300n },
+  await addMenu(hcOutlet.id, 'Day Passes', 1, [
+    { sku: 'HC-DAY-GYM', name: 'Gym — Day Pass', description: 'Full strength & cardio floor access, locker & 1 gym towel.', ugx: 20_000n, usd: 600n },
+    { sku: 'HC-DAY-STM', name: 'Steam & Sauna — Day Pass', description: 'Eucalyptus steam room & Finnish dry sauna, towel, sandals & shower cap.', ugx: 30_000n, usd: 850n },
+    { sku: 'HC-DAY-CMB', name: 'Full Club — Day Pass', description: 'Unlimited Gym + Steam + Sauna + herbal tea, 2 gym towels, sandals & shower cap.', ugx: 45_000n, usd: 1300n },
   ]);
-  await addMenu(hcOutlet.id, 'Monthly & Annual Membership Packages', 2, [
-    { sku: 'HC-MTH-GYM', name: 'Gym Only — Monthly Membership', description: '30 days unlimited gym access & personal trainer orientation.', ugx: 220_000n, usd: 6000n },
-    { sku: 'HC-MTH-CMB', name: 'Full Health Club (Gym + Steam + Sauna) — Monthly', description: '30 days full access to gym, steam room and sauna with towel service.', ugx: 380_000n, usd: 10500n },
-    { sku: 'HC-ANN-CMB', name: 'Full Health Club Executive — Annual Package', description: '365 days unlimited access, priority locker, guest passes & spa discounts.', ugx: 3_500_000n, usd: 95000n },
+  await addMenu(hcOutlet.id, 'Memberships', 2, [
+    { sku: 'HC-MTH-GYM', name: 'Gym — Monthly', description: '30 days unlimited gym access & personal trainer orientation.', ugx: 220_000n, usd: 6000n },
+    { sku: 'HC-MTH-CMB', name: 'Full Club — Monthly', description: '30 days full access to gym, steam room and sauna with towel service.', ugx: 380_000n, usd: 10500n },
+    { sku: 'HC-ANN-CMB', name: 'Full Club — Annual', description: '365 days unlimited access, priority locker, guest passes & spa discounts.', ugx: 3_500_000n, usd: 95000n },
   ]);
 
   // Conference Hall Packages
-  await addMenu(confOutlet.id, 'Conference & Event Packages', 1, [
-    { sku: 'CNF-PKG-FD', name: 'Full-Day Corporate Conference Package (Per Person)', description: 'Hall setup, 4K laser projector, PA system, morning break, buffet lunch, afternoon tea & stationery.', ugx: 85_000n, usd: 2400n },
-    { sku: 'CNF-PKG-HD', name: 'Half-Day Workshop Package (Per Person)', description: 'Hall setup, projector, Wi-Fi, 1 tea/coffee break with pastries & mineral water.', ugx: 55_000n, usd: 1600n },
-    { sku: 'CNF-PKG-WED', name: 'Highland Wedding & Banquet Venue Hire (Full Day)', description: 'Exclusive hall & manicured gardens, banquet seating for up to 200 guests, stage & sound.', ugx: 4_500_000n, usd: 125000n },
+  await addMenu(confOutlet.id, 'Packages', 1, [
+    { sku: 'CNF-PKG-FD', name: 'Full-Day Conference (per person)', description: 'Hall setup, 4K laser projector, PA system, morning break, buffet lunch, afternoon tea & stationery.', ugx: 85_000n, usd: 2400n },
+    { sku: 'CNF-PKG-HD', name: 'Half-Day Workshop (per person)', description: 'Hall setup, projector, Wi-Fi, 1 tea/coffee break with pastries & mineral water.', ugx: 55_000n, usd: 1600n },
+    { sku: 'CNF-PKG-WED', name: 'Wedding & Banquet Hire (Full Day)', description: 'Exclusive hall & manicured gardens, banquet seating for up to 200 guests, stage & sound.', ugx: 4_500_000n, usd: 125000n },
   ]);
 
   // 3. Sample POS Orders
@@ -570,10 +570,10 @@ export async function seedOperations(users: {
 
   // 8. Hardware & Terminal Devices
   const devices = [
-    { code: 'FD-MAIN-01', name: 'Front Desk Master Workstation & Dual Printer', department: 'FRONT_DESK' as const, kind: 'WORKSTATION', paperSize: 'A4 & 80MM', ipOrPort: '192.168.10.10 (USB/LAN)', status: 'ONLINE' },
-    { code: 'BAR-POS-01', name: 'Ridge Bar Touch Terminal & Cash Drawer', department: 'BAR' as const, kind: 'POS_TERMINAL', paperSize: '80MM', ipOrPort: '192.168.10.21:9100', status: 'ONLINE' },
-    { code: 'KDS-KITCHEN-01', name: 'Highland Kitchen Display & Order Slip Printer', department: 'KITCHEN' as const, kind: 'KDS_DISPLAY', paperSize: '80MM', ipOrPort: '192.168.10.31:9100', status: 'ONLINE' },
-    { code: 'GYM-TAB-01', name: 'Health Club & Spa Attendant Tablet', department: 'HEALTH_CLUB' as const, kind: 'TABLET', paperSize: '80MM', ipOrPort: '192.168.10.41 (Wi-Fi)', status: 'ONLINE' },
+    { code: 'FD-MAIN-01', name: 'Front Desk Workstation & Printer', department: 'FRONT_DESK' as const, kind: 'WORKSTATION', paperSize: 'A4 & 80MM', ipOrPort: '192.168.10.10 (USB/LAN)', status: 'ONLINE' },
+    { code: 'BAR-POS-01', name: 'Bar Terminal & Cash Drawer', department: 'BAR' as const, kind: 'POS_TERMINAL', paperSize: '80MM', ipOrPort: '192.168.10.21:9100', status: 'ONLINE' },
+    { code: 'KDS-KITCHEN-01', name: 'Kitchen Display & Ticket Printer', department: 'KITCHEN' as const, kind: 'KDS_DISPLAY', paperSize: '80MM', ipOrPort: '192.168.10.31:9100', status: 'ONLINE' },
+    { code: 'GYM-TAB-01', name: 'Health Club Tablet', department: 'HEALTH_CLUB' as const, kind: 'TABLET', paperSize: '80MM', ipOrPort: '192.168.10.41 (Wi-Fi)', status: 'ONLINE' },
   ];
   for (const dev of devices) {
     await prisma.terminalDevice.upsert({

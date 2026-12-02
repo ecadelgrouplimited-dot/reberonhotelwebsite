@@ -427,7 +427,23 @@ fn auth(st: &AppState, method: &str, path: &str, headers: &[(String, String)], b
                 }
                 return Ok(get_through(st, &user, path, headers, Some(&user)));
             }
-            let raw = authed(st, &user, method, path, headers, body).map_err(|e| e.0)?;
+            let raw = match authed(st, &user, method, path, headers, body) {
+                Ok(raw) => raw,
+                // "Is it really you?" (e.g. leaving till mode) works offline too, against the
+                // PIN/password verifiers kept on this computer.
+                Err(_) if method == "POST" && sub == "me/verify" => {
+                    let secret = s("secret").unwrap_or_default();
+                    let kind = if secret.len() == 4 && secret.chars().all(|c| c.is_ascii_digit()) { "pin" } else { "password" };
+                    let what = if kind == "pin" { "PIN" } else { "password" };
+                    return Ok(match store::verifier_check(&st.db(), &user, kind, &secret) {
+                        store::Verdict::Ok => json_resp(200, json!({ "ok": true, "with": what.to_uppercase(), "offline": true }), &[]),
+                        store::Verdict::Wrong { .. } => problem(400, "VALIDATION_FAILED", &format!("That {what} is not right.")),
+                        store::Verdict::Blocked => problem(429, "RATE_LIMITED", "Too many wrong tries on this computer. Wait 15 minutes."),
+                        store::Verdict::Unknown => problem(400, "VALIDATION_FAILED", &format!("You’re offline, and your {what} hasn’t been used on this computer yet.")),
+                    });
+                }
+                Err(e) => return Err(e.0),
+            };
             if raw.ok() {
                 let db = st.db();
                 match (method, sub.as_str()) {
