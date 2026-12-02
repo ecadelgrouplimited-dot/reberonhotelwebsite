@@ -185,3 +185,55 @@ dialog.drawer { margin: 0 0 0 auto; height: 100dvh; max-height: none; }
 @keyframes rb-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 .rb-shake { animation: rb-shake 0.42s ease; }
 @media (prefers-reduced-motion: reduce) { .rb-shake { animation: none; } }
+
+/*
+ * Tables, everywhere in the House: one calm, readable look on every screen (and at 100–125%
+ * Windows scaling). Unlayered so it evens out the many hand-set sizes; a table can still opt out
+ * with data-plain.
+ */
+main table:not([data-plain]) {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+main table:not([data-plain]) :is(td, th) {
+  vertical-align: middle;
+}
+main table:not([data-plain]) td {
+  font-size: max(13px, 1em);
+  line-height: 1.45;
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
+}
+main table:not([data-plain]) thead th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  background: color-mix(in oklab, var(--surface-2) 55%, var(--surface));
+  border-bottom: 1px solid var(--line);
+}
+main table:not([data-plain]) tbody tr:nth-child(even) > td {
+  background: color-mix(in oklab, var(--surface-2) 28%, transparent);
+}
+main table:not([data-plain]) tbody tr:hover > td {
+  background: color-mix(in oklab, var(--accent) 7%, var(--surface));
+}
+main table:not([data-plain]) tbody td {
+  border-bottom: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+}
+main table:not([data-plain]) tbody tr:last-child > td {
+  border-bottom: 0;
+}
+main table:not([data-plain]) tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--line-strong);
+}
+/* A wide table scrolls sideways inside its card, with a hint that there's more. */
+main .overflow-x-auto:has(> table) {
+  scrollbar-width: thin;
+}

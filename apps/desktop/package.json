@@ -1,6 +1,6 @@
 {
   "name": "@reberon/desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "The House Desktop \u2014 Reberon Hotel's staff app for Windows, macOS and Linux (Tauri 2). Runs the House's own screens (apps/admin) with an encrypted offline store and sync. See docs/desktop/.",

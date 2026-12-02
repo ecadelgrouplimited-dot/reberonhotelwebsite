@@ -29,8 +29,15 @@ pub struct Config {
     pub device_name: String,
     /// Shared front-desk / bar terminal: full screen, starts with the computer, can't be closed while locked.
     pub kiosk: bool,
-    /// Save printed and downloaded documents into Documents/Reberon/… automatically.
+    /// Save downloads and exports straight into the filing folder (off: ask where, each time).
     pub filing: bool,
+    /// Where files go; empty = Documents/Reberon.
+    pub filing_folder: Option<String>,
+    /// Sub-folders per month (Receipts/2026-12/…).
+    pub filing_by_month: bool,
+    /// Printed documents that also get a PDF copy in the filing folder: receipts, invoices,
+    /// quotations, folios, pos, reports, other (empty = none).
+    pub filing_kinds: Vec<String>,
     pub current_user: Option<String>,
     pub locked: bool,
     /// The guest-facing customer display: open it when The House starts, on this screen.
@@ -46,6 +53,9 @@ impl Default for Config {
             device_name: default_device_name(),
             kiosk: false,
             filing: true,
+            filing_folder: None,
+            filing_by_month: true,
+            filing_kinds: ["receipts", "invoices", "quotations", "folios", "pos", "reports", "other"].iter().map(|s| s.to_string()).collect(),
             current_user: None,
             locked: false,
             display_auto: false,

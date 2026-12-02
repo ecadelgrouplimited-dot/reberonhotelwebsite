@@ -20,6 +20,9 @@ import { isPermissionGranted, requestPermission, sendNotification } from '@tauri
 import { toast } from 'sonner';
 import { b64ToBytes, bytesToB64, native, type DesktopInfo } from './native';
 import { navigate } from './shims/navigation';
+import { autoSavePrinted, printableHtml, screenName, titleOf } from './filing';
+
+export { printableHtml, titleOf } from './filing';
 import { installCounter, onApiDone, onApiQueued, thankOnDisplay } from './counter';
 import { installDisplayRelay } from './display/relay';
 import { installUpdater } from './updater';
@@ -114,7 +117,8 @@ const FOLDERS: [RegExp, string][] = [
   [/lost-found/, 'Lost & found'],
   [/events|registrations/, 'Events'],
 ];
-export const folderFor = (hint: string) => FOLDERS.find(([re]) => re.test(hint.toLowerCase()))?.[1] ?? 'Downloads';
+/** Where a download goes: a known document kind by its API path, else the screen it came from. */
+export const folderFor = (hint: string) => FOLDERS.find(([re]) => re.test(hint.toLowerCase()))?.[1] ?? screenName();
 
 export async function saveBlob(blob: Blob, name: string, folder = folderFor(name), openNow = false) {
   const id = toast.loading(openNow ? `Opening ${name}…` : `Saving ${name}…`);
@@ -146,20 +150,6 @@ export async function saveBlob(blob: Blob, name: string, folder = folderFor(name
     toast.error(`Couldn’t save ${name}: ${String(e)}`, { id });
     return null;
   }
-}
-
-/** Printable HTML from the API, ready for srcdoc / a print window: absolute assets, no scripts. */
-export function printableHtml(html: string) {
-  const base = `<base href="${globalThis.__RB_SERVER__}/">`;
-  const clean = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-  return /<head[^>]*>/i.test(clean) ? clean.replace(/<head([^>]*)>/i, `<head$1>${base}`) : base + clean;
-}
-
-/** A document's <title>, entities decoded ("Lost &amp; found" → "Lost & found"). */
-export function titleOf(html: string, fallback = 'Document') {
-  const raw = /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim();
-  if (!raw) return fallback;
-  return new DOMParser().parseFromString(`<p>${raw}</p>`, 'text/html').body.textContent || fallback;
 }
 
 const fileNameOf = (res: Response, path: string) => {
@@ -196,7 +186,9 @@ async function printFrame(frame: HTMLIFrameElement) {
   const doc = frame.contentDocument;
   if (!doc) return;
   const html = '<!doctype html>' + doc.documentElement.outerHTML;
-  await native.openPrint(printableHtml(html), doc.title || document.title, true).catch((e) => toast.error(String(e)));
+  const title = doc.title || document.title;
+  await native.openPrint(printableHtml(html), title, true).catch((e) => toast.error(String(e)));
+  void autoSavePrinted(html, title);
   frame.contentWindow?.dispatchEvent(new Event('afterprint'));
 }
 
@@ -247,7 +239,7 @@ function handleAnchor(a: HTMLAnchorElement, e?: Event): boolean {
     const openNow = a.dataset.openNow === '1';
     void fetch(a.href)
       .then((r) => r.blob())
-      .then((b) => saveBlob(b, name, folderFor(name), openNow));
+      .then((b) => saveBlob(b, name, screenName(), openNow));
     return true;
   }
   if (apiPath(a.href)) {

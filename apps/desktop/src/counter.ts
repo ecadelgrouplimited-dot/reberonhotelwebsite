@@ -15,6 +15,7 @@
 import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
 import { native, type PrintSettings } from './native';
+import { autoSavePrinted, titleOf } from './filing';
 import { showThanks, showThanksFromLast } from './display/relay';
 
 let cached: PrintSettings | null = null;
@@ -45,6 +46,7 @@ export async function printPosSlip(orderId: string, kind: 'KOT' | 'BILL', o: { l
     const slip = await slipOf(`/v1/admin/pos/orders/${orderId}/slip?kind=${kind}${o.last ? `&last=${o.last}` : ''}`);
     const r = await native.printSlip(slip, !!o.kick, orderId);
     toast.success(kind === 'KOT' ? `Ticket sent to ${r.printer}` : `Receipt printed on ${r.printer}${r.drawer ? ' · drawer opened' : ''}`, { id: `rb-slip-${orderId}-${kind}`, duration: 2500 });
+    if (kind === 'BILL') void copyAsPdf(`/v1/admin/pos/orders/${orderId}/print?kind=BILL`);
     return 'printed';
   } catch (e) {
     if (err(e) === 'NO_PRINTER') return 'no-printer';
@@ -60,11 +62,24 @@ export async function printDocumentSlip(documentId: string, fallback?: () => voi
   try {
     const r = await native.printSlip(await slipOf(`/v1/admin/documents/${documentId}/slip`));
     toast.success(`Printed on ${r.printer}`, { duration: 2500 });
+    void copyAsPdf(`/v1/admin/documents/${documentId}/print?purpose=pdf`);
     return 'printed';
   } catch (e) {
     if (err(e) === 'NO_PRINTER') return 'no-printer';
     toast.error(`Couldn’t print: ${err(e)}`, { duration: 12_000, action: fallback ? { label: 'Print here instead', onClick: fallback } : undefined });
     return 'failed';
+  }
+}
+
+/** A thermal print also gets its PDF copy in the filing folder (when that kind is on). */
+async function copyAsPdf(url: string) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const html = await res.text();
+    await autoSavePrinted(html, titleOf(html), url);
+  } catch {
+    /* the print itself already worked */
   }
 }
 

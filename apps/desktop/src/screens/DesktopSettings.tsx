@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { native, type DesktopInfo } from '../native';
 import { PrintersCard } from './Printers';
 import { DisplayCard } from './DisplayCard';
+import { FilingCard } from './FilingCard';
 import { BackupsCard } from './BackupsCard';
 import { ConfirmProvider } from '@/components/ui/confirm';
 
@@ -144,12 +145,7 @@ function Settings() {
 
         <BackupsCard />
 
-        <Card icon={<FolderOpen className="size-4" />} title="Documents">
-          <Toggle on={info.filing} label="File documents automatically" hint="PDFs and exports are saved in Documents › Reberon, sorted into Receipts, Invoices, Folios & statements, End of day…" onChange={(v) => void run('filing', () => native.setDevice({ filing: v }))} />
-          <Button size="sm" icon={<FolderOpen className="size-3.5" />} onClick={() => void native.openSaved('').catch((e) => toast.error(String(e)))}>
-            Open the documents folder
-          </Button>
-        </Card>
+        <FilingCard />
 
         <Card icon={<HardDrive className="size-4" />} title="Offline copy">
           <p className="text-sm">

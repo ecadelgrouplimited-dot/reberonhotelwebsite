@@ -26,6 +26,48 @@ export function useDockVisible() {
   return { show: ready && dock, autohide: AUTOHIDE.some((r) => r.test(pathname)) };
 }
 
+/**
+ * Scroll-sensitive: true while the person scrolls down a page (or any scrolling panel), false
+ * again on scrolling up or reaching the end. Small movements are ignored.
+ */
+function useHideOnScroll(pathname: string) {
+  const [hide, setHide] = useState(false);
+  // A new screen starts with the dock in view.
+  useEffect(() => setHide(false), [pathname]);
+  useEffect(() => {
+    const last = new WeakMap<Element, number>();
+    const onScroll = (e: Event) => {
+      const el = e.target === document ? document.scrollingElement : (e.target as Element);
+      if (!(el instanceof Element) || el.closest('[data-dock]')) return;
+      const y = el.scrollTop;
+      const prev = last.get(el) ?? y;
+      last.set(el, y);
+      const d = y - prev;
+      if (Math.abs(d) < 8) return;
+      const atEnd = el.scrollHeight - el.clientHeight - y < 32;
+      setHide(d > 0 && y > 120 && !atEnd);
+    };
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
+  }, []);
+  return hide;
+}
+
+/** The mouse wheel scrolls the pinned apps sideways when they don't all fit. */
+function wheelSideways(el: HTMLDivElement | null) {
+  if (!el || (el as HTMLDivElement & { __rbWheel?: boolean }).__rbWheel) return;
+  (el as HTMLDivElement & { __rbWheel?: boolean }).__rbWheel = true;
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    },
+    { passive: false },
+  );
+}
+
 export function Dock() {
   const pathname = usePathname();
   const search = useSearchParams();
@@ -37,6 +79,7 @@ export function Dock() {
   const badges = useMemo(() => computeBadges(pulse), [pulse]);
   const { show, autohide } = useDockVisible();
   const [peek, setPeek] = useState(false);
+  const scrollHidden = useHideOnScroll(pathname);
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [back, setBack] = useState<TrailStep | null>(null);
@@ -52,7 +95,9 @@ export function Dock() {
 
   const current = pathname + (search.get('tab') ? `?tab=${search.get('tab')}` : search.get('view') ? `?view=${search.get('view')}` : '');
   const activeHref = prefs.pinned.find((a) => a.href === current)?.href ?? prefs.pinned.find((a) => !a.href.includes('?') && a.href !== '/' && (pathname === a.href || pathname.startsWith(`${a.href}/`)))?.href;
-  const hidden = autohide && !peek;
+  // Out of the way while reading down a page; back on scrolling up, at the end, or at the edge.
+  const tucked = autohide || scrollHidden;
+  const hidden = tucked && !peek;
 
   const drop = (e: React.DragEvent, beforeHref: string | null) => {
     e.preventDefault();
@@ -70,7 +115,7 @@ export function Dock() {
   return (
     <>
       <DockSpace px={autohide ? 0 : 104} />
-      {autohide && (
+      {tucked && (
         <>
           <div aria-hidden className="fixed inset-x-0 bottom-0 z-40 h-3" onMouseEnter={() => setPeek(true)} />
           {!peek && (
@@ -88,9 +133,9 @@ export function Dock() {
       <nav
         data-dock
         aria-label="Dock"
-        onMouseLeave={() => autohide && setPeek(false)}
-        onFocus={() => autohide && setPeek(true)}
-        onBlur={(e) => autohide && !e.currentTarget.contains(e.relatedTarget as Node) && setPeek(false)}
+        onMouseLeave={() => tucked && setPeek(false)}
+        onFocus={() => tucked && setPeek(true)}
+        onBlur={(e) => tucked && !e.currentTarget.contains(e.relatedTarget as Node) && setPeek(false)}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('text/rb-app')) {
             e.preventDefault();
@@ -123,7 +168,7 @@ export function Dock() {
           </span>
         </DockButton>
         <span aria-hidden className="mx-0.5 mb-2 h-8 w-px self-center bg-line" />
-        <div className="scrollbar-none flex items-end gap-1 overflow-x-auto">
+        <div ref={wheelSideways} className="scrollbar-none flex items-end gap-1 overflow-x-auto overscroll-x-contain">
           {prefs.pinned.map((app, i) => (
             <div
               key={app.href}
