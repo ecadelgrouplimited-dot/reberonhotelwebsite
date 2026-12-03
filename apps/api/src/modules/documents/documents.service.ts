@@ -310,8 +310,24 @@ export class DocumentsService {
       await this.prisma.issuedDocument.update({ where: { id }, data: { printCount: { increment: 1 }, lastPrintedAt: new Date() } });
       if (o.actor) await this.audit.record({ actor: o.actor, action: 'document.print', entityType: 'IssuedDocument', entityId: id, summary: `Printed ${doc.number}${copy ? ` (copy ${copy + 1})` : ''}` });
     }
+    const [live] = await Promise.all([this.hotel()]);
+    const rawData = doc.data as unknown as DocumentData;
+    const data: DocumentData = {
+      ...rawData,
+      hotel: {
+        ...rawData.hotel,
+        name: live.hotel.name || rawData.hotel.name,
+        legalName: live.hotel.legalName ?? rawData.hotel.legalName,
+        address: live.hotel.address ?? rawData.hotel.address,
+        phone: live.hotel.phone ?? rawData.hotel.phone,
+        email: live.hotel.email ?? rawData.hotel.email,
+        whatsapp: live.hotel.whatsapp ?? rawData.hotel.whatsapp,
+        tin: rawData.hotel.tin ?? live.hotel.tin,
+      },
+      footer: live.footer ?? rawData.footer,
+    };
     const nonce = randomBytes(12).toString('base64');
-    const other = o.paper === '80MM' ? 'A4' : '80MM';
+    const other = o.paper === '80MM' ? 'A4' : 'A4' === o.paper ? '80MM' : 'A4';
     const check = this.checkCode(doc.number);
     const altPaperUrl = o.publicToken
       ? `?code=${encodeURIComponent(o.publicToken.code)}&t=${encodeURIComponent(o.publicToken.t)}&paper=${other}`
@@ -320,7 +336,7 @@ export class DocumentsService {
       nonce,
       html: renderDocument({
         kind: doc.kind, number: doc.number, issuedAt: doc.issuedAt.toISOString(), currency: doc.currency, amountMinor: doc.amountMinor.toString(),
-        issuedTo: doc.issuedTo as IssuedDocumentDTO['issuedTo'], data: doc.data as unknown as DocumentData, checkCode: check,
+        issuedTo: doc.issuedTo as IssuedDocumentDTO['issuedTo'], data, checkCode: check,
         voided: doc.voidedAt ? { at: doc.voidedAt.toISOString(), reason: doc.voidReason ?? '' } : null,
         copy: o.countPrint ? copy : 0, paper: o.paper, autoprint: o.autoprint, nonce, verifyUrl: `${env.WEB_URL.replace(/^https?:\/\//, '')}/verify`, altPaperUrl,
       }),
@@ -336,14 +352,30 @@ export class DocumentsService {
       await this.prisma.issuedDocument.update({ where: { id }, data: { printCount: { increment: 1 }, lastPrintedAt: new Date() } });
       if (o.actor) await this.audit.record({ actor: o.actor, action: 'document.print', entityType: 'IssuedDocument', entityId: id, summary: `Printed ${doc.number} on a receipt printer${copy ? ` (copy ${copy + 1})` : ''}` });
     }
+    const live = await this.hotel();
+    const rawData = doc.data as unknown as DocumentData;
+    const data: DocumentData = {
+      ...rawData,
+      hotel: {
+        ...rawData.hotel,
+        name: live.hotel.name || rawData.hotel.name,
+        legalName: live.hotel.legalName ?? rawData.hotel.legalName,
+        address: live.hotel.address ?? rawData.hotel.address,
+        phone: live.hotel.phone ?? rawData.hotel.phone,
+        email: live.hotel.email ?? rawData.hotel.email,
+        whatsapp: live.hotel.whatsapp ?? rawData.hotel.whatsapp,
+        tin: rawData.hotel.tin ?? live.hotel.tin,
+      },
+      footer: live.footer ?? rawData.footer,
+    };
     const check = this.checkCode(doc.number);
     return documentSlip(
       {
         kind: doc.kind, number: doc.number, issuedAt: doc.issuedAt, currency: doc.currency, amountMinor: doc.amountMinor,
-        issuedTo: doc.issuedTo as { name: string; phone?: string | null } | null, data: doc.data as unknown as DocumentData,
+        issuedTo: doc.issuedTo as { name: string; phone?: string | null } | null, data,
         voided: doc.voidedAt ? { at: doc.voidedAt, reason: doc.voidReason ?? '' } : null,
         copy: o.countPrint ? copy : 0,
-        verifyUrl: `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(check)}`,
+        verifyUrl: `${env.WEB_URL}/verify?n=${encodeURIComponent(doc.number)}&c=${encodeURIComponent(check)}`,
       },
       env.WEB_URL.replace(/^https?:\/\//, '').replace(/\/$/, ''),
     );
