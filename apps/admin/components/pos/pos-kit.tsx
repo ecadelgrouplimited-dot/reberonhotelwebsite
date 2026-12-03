@@ -266,7 +266,10 @@ export function StaffPicker({
   only,
   className,
   ariaLabel,
+  accountsOnly,
 }: {
+  /** Only people with a House account (they can sign in and sell); no typed names (ADR-062) */
+  accountsOnly?: boolean;
   staff: PosStaffDTO[];
   value: string;
   onChange: (name: string, person: PosStaffDTO | null) => void;
@@ -278,7 +281,7 @@ export function StaffPicker({
   className?: string;
   ariaLabel?: string;
 }) {
-  const list = only ? staff.filter((p) => only.includes(p.name)) : staff;
+  const list = (only ? staff.filter((p) => only.includes(p.name)) : staff).filter((p) => !accountsOnly || !!p.userId);
   // Names on bills that are not in the directory (typed earlier) stay selectable.
   const extra = (only ?? []).filter((n) => !staff.some((p) => p.name === n));
   const known = !value || list.some((p) => p.name === value) || extra.includes(value);
@@ -352,7 +355,7 @@ export function StaffPicker({
           ))}
         </optgroup>
       )}
-      {!only && <option value={OTHER}>Someone else…</option>}
+      {!only && !accountsOnly && <option value={OTHER}>Someone else…</option>}
     </select>
   );
 }

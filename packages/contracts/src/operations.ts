@@ -198,6 +198,7 @@ export const zCreatePosOrderInput = z.object({
   tableId: z.string().uuid().optional().nullable(),
   customerName: z.string().trim().max(120).optional(),
   customerPhone: z.string().trim().max(40).optional(),
+  /** Ignored: a bill is served by whoever is signed in (ADR-062). Older screens still send it. */
   servedByName: z.string().trim().max(120).optional(),
   paymentMethod: z.enum(POS_PAYMENT_METHODS).default('CASH'),
   currency: z.enum(['UGX', 'USD']).default('UGX'),
@@ -232,7 +233,9 @@ export const zUpdatePosOrderInput = z.object({
   customerPhone: z.string().trim().max(40).optional().nullable(),
   discountMinor: z.string().regex(/^\d+$/).optional(),
   notes: z.string().trim().max(500).optional().nullable(),
+  /** Ignored: editing a bill never changes who served it — that is a handover (ADR-062) */
   servedById: z.string().uuid().optional().nullable(),
+  /** Ignored, as servedById */
   servedByName: z.string().trim().max(120).optional(),
   items: z
     .array(
@@ -256,11 +259,20 @@ export const zSettlePosOrderInput = z.object({
   amountTenderedMinor: z.string().regex(/^\d+$/).optional(),
 });
 
+/**
+ * Hand open bills to the next shift (ADR-062). Your own open bills, to a colleague who can use the
+ * POS (their House account: toStaffId is a user id). A manager (pos:manage) may move anyone's.
+ * The receiving name comes from their account, never from the screen.
+ */
 export const zHandoverPosShiftInput = z.object({
+  /** Manager only: whose bills; default the person handing over */
+  fromStaffId: z.string().uuid().optional(),
+  toStaffId: z.string().uuid({ message: 'Choose who takes over' }),
+  /** Ignored (older screens send it); the name is the receiving account's */
+  toStaffName: z.string().trim().max(120).optional(),
+  /** Ignored (older screens send it) */
   fromServedByName: z.string().trim().max(120).optional(),
-  toStaffId: z.string().uuid().optional().nullable(),
-  toStaffName: z.string().trim().min(2).max(120),
-  orderIds: z.array(z.string().uuid()).optional(),
+  orderIds: z.array(z.string().uuid()).max(500).optional(),
   notes: z.string().trim().max(300).optional(),
 });
 

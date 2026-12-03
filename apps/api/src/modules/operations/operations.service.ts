@@ -61,6 +61,7 @@ import {
 import { PrismaService } from '../../common/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
 import { has, type AuthUser } from '../../common/auth.js';
+import { permissionsOf } from '../../common/access.js';
 import { badRequest, forbidden, notFound } from '../../common/errors.js';
 import { env } from '../../config.js';
 import { DocumentsService } from '../documents/documents.service.js';
@@ -558,8 +559,9 @@ export class OperationsService {
         discountMinor: discount,
         totalMinor: total,
         notes: input.notes ?? null,
+        // Whoever is signed in serves the bill — never a name picked on the screen (ADR-062).
         servedById: actor.id,
-        servedByName: input.servedByName?.trim() || actor.name,
+        servedByName: actor.name,
         items: {
           create: orderLines.map((l) => ({
             itemId: l.itemId,
@@ -935,8 +937,6 @@ export class OperationsService {
           ...(input.customerName !== undefined ? { customerName: input.customerName || 'Walk-in Guest' } : {}),
           ...(input.customerPhone !== undefined ? { customerPhone: input.customerPhone } : {}),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          ...(input.servedById !== undefined ? { servedById: input.servedById } : {}),
-          ...(input.servedByName !== undefined ? { servedByName: input.servedByName } : {}),
           subtotalMinor: nextSubtotal,
           discountMinor: nextDiscount,
           totalMinor: nextTotal,
@@ -964,51 +964,53 @@ export class OperationsService {
       action: 'pos.order.update',
       entityType: 'PosOrder',
       entityId: orderId,
-      summary: `Updated open POS bill ${existing.orderNumber} (${updated.tableOrRoom || 'Counter'} · Waiter: ${updated.servedByName || actor.name})`,
+      summary: `Updated open POS bill ${existing.orderNumber} (${updated.tableOrRoom || 'Counter'} · served by ${updated.servedByName || '—'}; edited by ${actor.name})`,
     });
 
     return this.mapOrder(updated);
   }
 
+  /**
+   * Change of shift (ADR-062): your own open bills go to a colleague who can use the POS. Only a
+   * manager (pos:manage) can move someone else's bills. The receiving name is their account's.
+   */
   async handoverShift(
     input: z.infer<typeof zHandoverPosShiftInput>,
     actor: AuthUser,
   ): Promise<{ transferredCount: number; toStaffName: string }> {
-    const whereClause: any = {
-      status: { not: 'CANCELLED' },
-      documentId: null,
-      folioLineId: null,
-      settledAt: null,
-    };
-    if (input.orderIds && input.orderIds.length > 0) {
-      whereClause.id = { in: input.orderIds };
-    } else if (input.fromServedByName?.trim()) {
-      whereClause.servedByName = input.fromServedByName.trim();
-    }
+    const manager = has(actor, 'pos:manage');
+    const to = await this.prisma.user.findUnique({ where: { id: input.toStaffId }, select: { id: true, name: true, status: true, role: true, grants: true, revokes: true } });
+    if (!to || to.status !== 'ACTIVE') throw badRequest('Choose a colleague with a House account to take over');
+    if (!permissionsOf(to).includes('pos:operate')) throw badRequest(`${to.name} can’t use the POS, so can’t take over bills`);
+    const fromId = manager && input.fromStaffId ? input.fromStaffId : actor.id;
+    if (fromId === to.id) throw badRequest('Choose someone else to take over');
 
-    const openBills = await this.prisma.posOrder.findMany({
-      where: whereClause,
-      select: { id: true, orderNumber: true, tableOrRoom: true, totalMinor: true },
+    const open = { status: { not: 'CANCELLED' as const }, documentId: null, folioLineId: null, settledAt: null };
+    const candidates = await this.prisma.posOrder.findMany({
+      where: { ...open, ...(input.orderIds?.length ? { id: { in: input.orderIds } } : { servedById: fromId }) },
+      select: { id: true, orderNumber: true, tableOrRoom: true, servedById: true, servedByName: true },
     });
+    // Without pos:manage, only your own bills move — someone else's are refused, not skipped.
+    const notMine = candidates.filter((b) => b.servedById !== actor.id);
+    if (!manager && notMine.length) {
+      throw forbidden(`Only a manager can hand over someone else’s bills (${notMine.map((b) => b.orderNumber).join(', ')})`);
+    }
+    const openBills = candidates.filter((b) => b.servedById !== to.id);
 
     if (openBills.length > 0) {
       await this.prisma.posOrder.updateMany({
         where: { id: { in: openBills.map((b) => b.id) } },
-        data: {
-          servedById: input.toStaffId ?? null,
-          servedByName: input.toStaffName.trim(),
-        },
+        data: { servedById: to.id, servedByName: to.name },
       });
     }
 
-    const billList = openBills
-      .map((b) => `${b.orderNumber} (${b.tableOrRoom || 'Tab'})`)
-      .join(', ');
+    const fromNames = [...new Set(openBills.map((b) => b.servedByName || 'Staff'))].join(', ') || actor.name;
+    const billList = openBills.map((b) => `${b.orderNumber} (${b.tableOrRoom || 'Tab'})`).join(', ');
 
     await this.prisma.staffAnnouncement.create({
       data: {
-        title: `POS Shift Handover → ${input.toStaffName.trim()} (${openBills.length} Open Bills)`,
-        body: `${input.fromServedByName || actor.name} handed over ${openBills.length} waiting/unpaid POS bill(s) to ${input.toStaffName.trim()}${billList ? `: ${billList}` : ''}.${input.notes ? ` Note: ${input.notes}` : ''}`,
+        title: `POS Shift Handover → ${to.name} (${openBills.length} Open Bills)`,
+        body: `${fromNames} → ${to.name}: ${openBills.length} waiting/unpaid POS bill(s)${billList ? `: ${billList}` : ''}. Handed over by ${actor.name}.${input.notes ? ` Note: ${input.notes}` : ''}`,
         department: 'KITCHEN',
         isPinned: false,
         authorId: actor.id,
@@ -1020,11 +1022,12 @@ export class OperationsService {
       actor,
       action: 'pos.shift.handover',
       entityType: 'PosOrder',
-      entityId: actor.id,
-      summary: `Handed over ${openBills.length} open POS bill(s) from ${input.fromServedByName || actor.name} to ${input.toStaffName}`,
+      entityId: openBills[0]?.id ?? actor.id,
+      summary: `Handed over ${openBills.length} open POS bill(s) from ${fromNames} to ${to.name}${billList ? ` (${billList})` : ''}`,
+      after: { from: openBills.map((b) => ({ order: b.orderNumber, servedBy: b.servedByName })), to: to.name, by: actor.name },
     });
 
-    return { transferredCount: openBills.length, toStaffName: input.toStaffName.trim() };
+    return { transferredCount: openBills.length, toStaffName: to.name };
   }
 
   async updateOrderStatus(id: string, status: PosOrderDTO['status'], actor: AuthUser): Promise<PosOrderDTO> {

@@ -31,7 +31,13 @@ export function ShiftDialog({
   openTabs,
   staff,
   defaultFrom,
+  me,
+  manager,
 }: {
+  /** Who is signed in: their own open bills are what they can hand over */
+  me: { id: string; name: string };
+  /** pos:manage — may hand over anyone's open bills */
+  manager: boolean;
   open: boolean;
   onClose: () => void;
   paidToday: PosOrderDTO[];
@@ -93,16 +99,17 @@ export function ShiftDialog({
     return { paidTotal, usdPaidMinor, waitingTotal, byMethod, byWaiter, topItems };
   }, [paidToday, openTabs]);
 
-  const moving = openTabs.filter((o) => !from || (o.servedByName || 'Staff') === from);
-  const samePerson = !!from && from === to.name;
+  // Without pos:manage you hand over your own open bills only (ADR-062); the server checks too.
+  const moving = openTabs.filter((o) =>
+    manager ? !from || (o.servedByName || 'Staff') === from : o.servedById === me.id,
+  );
+  const samePerson = !!to.person && to.person.userId === (manager && from ? openTabs.find((o) => (o.servedByName || 'Staff') === from)?.servedById : me.id);
 
   const handover = useMutation({
     mutationFn: () =>
       post<{ transferredCount: number; toStaffName: string }>('/pos/orders/handover-shift', {
-        fromServedByName: from || undefined,
         orderIds: moving.map((o) => o.id),
-        toStaffId: to.person?.userId ?? null,
-        toStaffName: to.name.trim(),
+        toStaffId: to.person!.userId!,
         notes: notes.trim() || undefined,
       }),
     onSuccess: (res) => {
@@ -259,21 +266,28 @@ export function ShiftDialog({
               <div className="grid items-end gap-2.5 sm:grid-cols-[1fr_auto_1fr]">
                 <label className="grid gap-1.5 text-[12px] font-medium">
                   Outgoing
-                  <StaffPicker
-                    ariaLabel="Outgoing waiter"
-                    staff={staff}
-                    only={holders}
-                    allowAll={`Everyone (${openTabs.length} open bills)`}
-                    value={from}
-                    onChange={(n) => setFrom(n)}
-                  />
+                  {manager ? (
+                    <StaffPicker
+                      ariaLabel="Outgoing waiter"
+                      staff={staff}
+                      only={holders}
+                      allowAll={`Everyone (${openTabs.length} open bills)`}
+                      value={from}
+                      onChange={(n) => setFrom(n)}
+                    />
+                  ) : (
+                    <span className="input flex !min-h-8 items-center !py-1 text-xs font-semibold" aria-label="Outgoing waiter">
+                      You · {me.name}
+                    </span>
+                  )}
                 </label>
                 <ArrowRight className="mb-2 hidden size-4 text-fg-subtle sm:block" />
                 <label className="grid gap-1.5 text-[12px] font-medium">
                   Incoming
                   <StaffPicker
                     ariaLabel="Incoming waiter"
-                    staff={staff}
+                    staff={staff.filter((p) => p.userId !== me.id)}
+                    accountsOnly
                     placeholder="Choose who takes over"
                     value={to.name}
                     onChange={(name, person) => setTo({ name, person })}
@@ -303,7 +317,7 @@ export function ShiftDialog({
                   size="sm"
                   icon={<ArrowRightLeft className="size-3.5" />}
                   loading={handover.isPending}
-                  disabled={to.name.trim().length < 2 || moving.length === 0 || samePerson}
+                  disabled={!to.person?.userId || moving.length === 0 || samePerson}
                 >
                   Hand over {moving.length || ''}
                 </Button>

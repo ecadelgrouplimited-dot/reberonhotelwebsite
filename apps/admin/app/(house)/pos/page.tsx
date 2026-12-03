@@ -27,6 +27,7 @@ import {
   Settings2,
   ShoppingBag,
   Trash2,
+  UserRound,
   Wine,
   X,
   type LucideIcon,
@@ -61,7 +62,6 @@ import {
   PAYMENT_LABELS,
   PayMethodPicker,
   QUICK_MODIFIERS,
-  StaffPicker,
   businessDay,
   parseMajor,
   printPosSlip,
@@ -129,7 +129,6 @@ export default function PosPage() {
   const [noteLineId, setNoteLineId] = useState<string | null>(null);
   const [targetOpenOrder, setTargetOpenOrder] = useState<PosOrderDTO | null>(null);
   const [editingOpenOrder, setEditingOpenOrder] = useState<PosOrderDTO | null>(null);
-  const [servedByName, setServedByName] = useState<string>(me.name || 'Staff');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [tableOrRoom, setTableOrRoom] = useState('');
@@ -304,6 +303,8 @@ export default function PosPage() {
     ? openTabs.find((o) => o.id === pickedTable.openBills[0]!.id) ?? null
     : null;
   const ticketLocked = !!(editingOpenOrder || targetOpenOrder);
+  // A new bill is yours; a bill you add to or edit keeps whoever opened it.
+  const servedBy = (editingOpenOrder ?? targetOpenOrder)?.servedByName || me.name || 'Staff';
 
   // ── What the guest sees on a customer display (The House Desktop) ──
   useEffect(() => {
@@ -536,7 +537,6 @@ export default function PosPage() {
     setTableId(o.tableId);
     setCustomerName(o.customerName ?? '');
     setCustomerPhone(o.customerPhone ?? '');
-    setServedByName(o.servedByName || me.name || 'Staff');
     setOrderNotes(o.notes ?? '');
     setCustomDiscount(o.discountMinor !== '0' ? toMajorStr(o.discountMinor, o.currency) : '');
     focusOutletOf(o);
@@ -553,7 +553,6 @@ export default function PosPage() {
           tableId,
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
-          servedByName: servedByName.trim() || me.name,
           discountMinor: discountMinor.toString(),
           notes: orderNotes.trim() || null,
           items: cart.map((l) => ({ itemId: l.item.id, quantity: l.quantity, notes: l.notes.trim() || null })),
@@ -573,7 +572,6 @@ export default function PosPage() {
         customerPhone: customerPhone.trim() || undefined,
         tableOrRoom: tableOrRoom.trim() || undefined,
         tableId: tableId ?? undefined,
-        servedByName: servedByName.trim() || me.name,
         paymentMethod: settleNow ? paymentMethod : 'CASH',
         currency,
         discountMinor: discountMinor.toString(),
@@ -611,7 +609,7 @@ export default function PosPage() {
           ref: `OFF-${e.item.id.slice(0, 6).toUpperCase()}`,
           outlet: currentOutlet?.name ?? 'POS',
           where,
-          servedBy: servedByName.trim() || me.name,
+          servedBy: servedBy,
           currency,
           lines: cart.map((l) => ({ name: l.item.name, qty: l.quantity, unit: (unitPrice(l.item, currency) ?? 0n).toString(), notes: l.notes })),
           discount: (discountMinor ?? 0n).toString(),
@@ -1337,16 +1335,19 @@ export default function PosPage() {
                       />
                       <input className="input !min-h-8 !py-1 text-xs" aria-label="Guest name" placeholder="Guest name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
                     </div>
-                    <label className="flex items-center gap-2 text-[11px] text-fg-muted">
+                    {/* Who serves is who is signed in — not a choice (ADR-062). To sell as someone
+                        else, they sign in: Switch person (till mode) or the lock screen. */}
+                    <p
+                      className="flex items-center gap-2 text-[11px] text-fg-muted"
+                      title={editingOpenOrder || targetOpenOrder ? 'This bill stays with whoever opened it; moving it is a shift handover.' : 'You are serving: bills are in the name of whoever is signed in. Someone else signs in to sell as themselves.'}
+                    >
                       <span className="shrink-0">Served by</span>
-                      <StaffPicker
-                        ariaLabel="Served by"
-                        staff={staff ?? []}
-                        value={servedByName}
-                        onChange={(n) => setServedByName(n)}
-                        className="min-w-0 flex-1"
-                      />
-                    </label>
+                      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface-2/60 px-2 py-1 font-semibold text-fg">
+                        <UserRound className="size-3 shrink-0 text-fg-subtle" />
+                        <span className="truncate">{servedBy}</span>
+                        {!editingOpenOrder && !targetOpenOrder && <span className="font-normal text-fg-subtle">(you)</span>}
+                      </span>
+                    </p>
                   </div>
                 )}
 
@@ -1592,6 +1593,8 @@ export default function PosPage() {
         openTabs={openTabs}
         staff={staff ?? []}
         defaultFrom={me.name || ''}
+        me={{ id: me.id, name: me.name }}
+        manager={canManageTables}
       />
 
       {deletingMenuItem && (

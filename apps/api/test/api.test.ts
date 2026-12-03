@@ -781,3 +781,50 @@ describe('booking price calendar (ADR-058)', () => {
     assert.equal(one.body.nights.length, 3);
   });
 });
+
+describe('POS: a bill is served by whoever is signed in (ADR-062)', () => {
+  test('no selling in someone else’s name; handover only of your own bills, to a real colleague', async () => {
+    const bar = await as('bar@reberonhotel.com');
+    const owner = await as('owner@reberonhotel.com');
+    const kitchen = await as('kitchen@reberonhotel.com');
+    const meBar = (await bar.get('/admin/auth/me')).body;
+    const meKitchen = (await kitchen.get('/admin/auth/me')).body;
+    const outlets = (await bar.get('/admin/pos/outlets')).body as { id: string; categories: { items: { id: string; isAvailable: boolean }[] }[] }[];
+    const outlet = outlets.find((o) => o.categories.some((c) => c.items.some((i) => i.isAvailable)))!;
+    const item = outlet.categories.flatMap((c) => c.items).find((i) => i.isAvailable)!;
+    const made: string[] = [];
+    const open = async (c: Client, extra: Record<string, unknown> = {}) => {
+      const r = await c.post('/admin/pos/orders', { outletId: outlet.id, tableOrRoom: 'TEST served-by', paymentMethod: 'CASH', currency: 'UGX', items: [{ itemId: item.id, quantity: 1 }], ...extra });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      made.push(r.body.id);
+      return r.body;
+    };
+    try {
+      // Claiming to be the chef changes nothing: the bill is the bar attendant's.
+      const mine = await open(bar, { servedByName: 'Chef Isaac Mangusho' });
+      assert.equal(mine.servedByName, meBar.name);
+      assert.equal(mine.servedById, meBar.id);
+      // Editing can't move it either.
+      const edited = await bar.patch(`/admin/pos/orders/${mine.id}`, { servedByName: 'Someone Else', servedById: meKitchen.id, items: [{ itemId: item.id, quantity: 2 }] });
+      assert.equal(edited.status, 200, JSON.stringify(edited.body));
+      assert.equal(edited.body.servedByName, meBar.name);
+      // Someone else's bill: the bar attendant can't hand it over.
+      const ownersBill = await open(owner);
+      assert.equal((await bar.post('/admin/pos/orders/handover-shift', { orderIds: [ownersBill.id], toStaffId: meKitchen.id })).status, 403);
+      // Not to someone who can't use the POS, and never to a typed name.
+      const hk = (await (await as('housekeeping@reberonhotel.com')).get('/admin/auth/me')).body;
+      assert.equal((await bar.post('/admin/pos/orders/handover-shift', { orderIds: [mine.id], toStaffId: hk.id })).status, 400);
+      assert.equal((await bar.post('/admin/pos/orders/handover-shift', { orderIds: [mine.id], toStaffName: 'Made Up Person' })).status, 422);
+      // Their own bill, to the kitchen account: the name is the account's.
+      const h = await bar.post('/admin/pos/orders/handover-shift', { orderIds: [mine.id], toStaffId: meKitchen.id, toStaffName: 'ignored' });
+      assert.equal(h.status, 200, JSON.stringify(h.body));
+      assert.deepEqual(h.body, { transferredCount: 1, toStaffName: meKitchen.name });
+      const moved = ((await owner.get('/admin/pos/orders')).body as { id: string; servedByName: string; servedById: string }[]).find((o) => o.id === mine.id)!;
+      assert.equal(moved.servedById, meKitchen.id);
+      // A manager may move anyone's.
+      assert.equal((await owner.post('/admin/pos/orders/handover-shift', { orderIds: [mine.id], toStaffId: meBar.id })).status, 200);
+    } finally {
+      for (const id of made) await owner.patch(`/admin/pos/orders/${id}/status`, { status: 'CANCELLED' });
+    }
+  });
+});
