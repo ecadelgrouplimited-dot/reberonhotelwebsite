@@ -80,6 +80,7 @@ import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as 
 import { useScreenActions } from '@/components/os/screen-actions';
 import { enterTill, useTillMode } from '@/lib/till-mode';
 import { TillBar } from '@/components/pos/till';
+import { SLIP_WIDTHS, getSlipWidth, setSlipWidth, type SlipWidth } from '@/lib/slip-width';
 import { playAlertChime } from '@/components/shell/live-alerts';
 import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
@@ -151,6 +152,8 @@ export default function PosPage() {
   const [itemDialog, setItemDialog] = useState<{ item: PosItemDTO | null; barcode?: string } | null>(null);
   const [catOpen, setCatOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
+  const [slipWidth, setSlipWidthState] = useState<SlipWidth>('fit');
+  useEffect(() => setSlipWidthState(getSlipWidth()), []);
   const [deletingMenuItem, setDeletingMenuItem] = useState<PosItemDTO | null>(null);
   const [deletingCat, setDeletingCat] = useState<{ id: string; name: string } | null>(null);
 
@@ -717,6 +720,26 @@ export default function PosPage() {
           description="Take orders, run the kitchen and close bills — all from one screen."
           actions={
             <div className="flex gap-2">
+              <label className="flex items-center gap-1.5 text-[12px] text-fg-muted" title="How wide this till's thermal printer prints. Most fit by themselves; if the right side of slips is cut off, pick a narrower print width.">
+                <Printer className="size-3.5" />
+                <select
+                  aria-label="Slip paper width on this till"
+                  className="input !min-h-9 !py-1 text-xs"
+                  value={slipWidth}
+                  onChange={(e) => {
+                    const v = e.target.value as SlipWidth;
+                    setSlipWidth(v);
+                    setSlipWidthState(v);
+                    toast.success(v === 'fit' ? 'Slips fit the printer' : `Slips print ${v} mm wide on this till`);
+                  }}
+                >
+                  {SLIP_WIDTHS.map((w) => (
+                    <option key={w.value} value={w.value}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <Button variant="secondary" size="md" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
                 Shift report
               </Button>

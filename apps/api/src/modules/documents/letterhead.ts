@@ -90,27 +90,48 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
  * off the paper whatever the driver does. Applied last, over a document's own styles.
  */
 export const THERMAL_CSS = `
-  @page { size: 72mm auto; margin: 0; }
-  body { font: 12px/1.38 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
-  .sheet { width: 72mm !important; padding: 3mm 2mm !important; }
-  .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: anywhere; }
+  /* Fluid: the slip takes whatever width the printer's driver gives (58 mm, 72 mm, 80 mm…),
+     so nothing is laid out wider than the paper. A till can pin a width (POS → paper width),
+     which the House adds at print time. */
+  @page { size: auto; margin: 0; }
+  body { font: 10.5px/1.3 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
+  .sheet { width: 72mm !important; padding: 2.5mm 2mm !important; }
+  .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: anywhere; box-shadow: none !important; }
   .sheet svg { max-width: 100%; height: auto; }
-  .sheet table { width: 100%; }
-  .sheet small, .sheet .sub, .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot { font-size: 11px !important; }
+  .sheet table { width: 100%; table-layout: auto; }
+  .sheet .lh { gap: .8mm !important; padding-bottom: 1.5mm !important; }
+  .sheet .lh-name b { font-size: 13px !important; }
+  .sheet .lh-name svg { width: 22px !important; height: 21px !important; }
+  .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot, .sheet small, .sheet .sub { font-size: 9.5px !important; line-height: 1.25 !important; }
+  .sheet .lh-t { font-size: 10px !important; letter-spacing: .04em !important; }
+  .sheet .lh-no { font-size: 12px !important; }
+  .sheet .lh-badge { font-size: 9px !important; padding: 0 5px !important; }
+  .sheet .lh-foot { margin-top: 2.5mm !important; padding-top: 1.5mm !important; }
+  .sheet .qr svg { width: 26mm !important; height: 26mm !important; }
+  .sheet .qr span { font-size: 8.5px !important; }
   .sheet .void span { opacity: .18; }
   /* Money and labels never break inside a word: "UGX 3,400,000" stays whole, "Purpose" too. */
-  .sheet .amount b, .sheet .total b, .sheet .n, .sheet .tot div > :last-child, .sheet .lines .n { white-space: nowrap; overflow-wrap: normal; }
+  .sheet .amount b, .sheet .total b, .sheet .n, .sheet .tot div > :last-child, .sheet .lines .n, .sheet .am b { white-space: nowrap; overflow-wrap: normal; }
   .sheet dt, .sheet th, .sheet .meta span, .sheet .amount span { overflow-wrap: normal; word-break: keep-all; hyphens: none; }
-  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 3mm; }
-  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: 1mm; }
-  .sheet .amount b { font-size: 20px !important; }
-  .sheet .lines .d { width: auto !important; white-space: normal !important; font-size: 11px; }
+  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 2mm; }
+  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: .5mm; padding: 2mm !important; }
+  .sheet .amount b { font-size: 15px !important; }
+  .sheet .total, .sheet .total b { font-size: 12.5px !important; }
+  .sheet .doc .t { font-size: 11px !important; letter-spacing: .06em !important; }
+  .sheet .doc .no { font-size: 12.5px !important; }
+  .sheet .brand b { font-size: 13px !important; }
+  .sheet .lines th { font-size: 9px !important; letter-spacing: 0 !important; }
+  /* The receipt's date is at the top: on a slip the per-line date column only steals width. */
+  .sheet .lines .d, .sheet .lines th:first-child:not(:only-child) { display: none !important; }
+  .sheet .lines td, .sheet .lines th { padding-left: 0 !important; }
+  .sheet .lines .n { padding-left: 2mm !important; }
+  .sheet .qr-box svg { width: 26mm !important; height: 26mm !important; }
   /* Logos drawn in brand copper print black (a colour can only dither on thermal paper). */
   .sheet svg [fill]:not([fill="none"]):not([fill="#fff"]):not([fill="#ffffff"]):not([fill="#FFF"]):not([fill="#FFFFFF"]):not([fill="white"]) { fill: #000 !important; }
   .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
   @media print {
-    html, body { width: 100% !important; margin: 0 !important; background: #fff !important; }
-    .sheet { width: 100% !important; margin: 0 !important; padding: 1mm 2mm 5mm !important; box-shadow: none !important; }
+    html, body { width: auto !important; margin: 0 !important; background: #fff !important; }
+    .sheet { width: auto !important; max-width: none !important; margin: 0 !important; padding: 1mm 1.5mm 6mm !important; }
   }
 `;
 

@@ -1296,9 +1296,13 @@ export class OperationsService {
       qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 84)}<span>${isPaid ? 'Scan to verify the receipt' : 'Bill reference · show at the cashier'}</span></div>`;
     }
     const hotel = await loadHotel(this.prisma);
+    // Amounts on the lines without the currency (it's on the total): shorter, so they always fit.
+    const num = (minor: bigint) => Number(minor).toLocaleString('en-UG');
     const rowsHtml = order.items
-      .map(
-        (it) => `<tr><td class="q">${it.quantity}×</td><td class="it"><b>${esc(it.itemName)}</b>${it.notes ? `<div class="nt">▸ ${esc(it.notes)}</div>` : ''}</td>${!isKot ? `<td class="n">${fmtMoney(it.totalMinor, order.currency)}</td>` : ''}</tr>`,
+      .map((it) =>
+        isKot
+          ? `<li class="li"><div class="kq"><b>${it.quantity}×</b><b>${esc(it.itemName)}</b></div>${it.notes ? `<div class="nt">▸ ${esc(it.notes)}</div>` : ''}</li>`
+          : `<li class="li"><div class="nm">${esc(it.itemName)}</div>${it.notes ? `<div class="nt">▸ ${esc(it.notes)}</div>` : ''}<div class="am"><span>${it.quantity} × ${num(it.unitPriceMinor)}</span><b>${num(it.totalMinor)}</b></div></li>`,
       )
       .join('');
     const meta = [
@@ -1315,7 +1319,7 @@ export class OperationsService {
       }
       <div class="where">${esc(order.tableOrRoom || 'Counter / walk-in')}</div>
       <section class="meta">${meta.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</section>
-      <table class="items"><tbody>${rowsHtml}</tbody></table>
+      <ul class="items">${rowsHtml}</ul>
       ${order.notes ? `<p class="onote">Note: ${esc(order.notes)}</p>` : ''}
       ${
         isKot
@@ -1331,14 +1335,19 @@ export class OperationsService {
             ${docFooter(hotel, [`Thank you for dining with us at ${esc(order.outlet.name)}.`])}`
       }`;
     const css = `
-      .kot-h { text-align: center; border-bottom: 2px dashed #000; padding-bottom: 2mm; } .kot-t { font-size: 13px; font-weight: 900; letter-spacing: .08em; } .kot-o { font-size: 11px; }
-      .where { margin: 2.5mm 0 1.5mm; padding: 1.2mm 2mm; border: 1.5px solid #000; text-align: center; font-size: ${isKot ? '17px' : '14px'}; font-weight: 900; }
-      .meta { display: grid; gap: .8mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; }
-      .meta div { display: grid; grid-template-columns: auto 1fr; gap: 3mm; align-items: baseline; } .meta span { font-weight: 400; white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
-      table.items { width: 100%; border-collapse: collapse; margin: 1.5mm 0; } .items td { padding: 1.4mm 0; border-bottom: 1px dashed #000; vertical-align: top; }
-      .items .q { width: 8mm; padding-right: 1.5mm; font-weight: 700; font-size: ${isKot ? '16px' : '12px'}; white-space: nowrap; } .items .it b { font-size: ${isKot ? '15px' : '12px'}; font-weight: 700; } .items .nt { font-size: 11.5px; font-weight: 700; margin-top: .5mm; } .items .n { text-align: right; white-space: nowrap; font-weight: 700; padding-left: 2mm; }
-      .onote { margin: 2mm 0; padding: 1.5mm 2mm; border: 1.5px solid #000; font-weight: 700; } .onote.c { text-align: center; font-size: 10.5px; }
-      .tot { border-top: 1.5px dashed #000; padding-top: 1.5mm; display: grid; gap: .8mm; } .tot div { display: flex; justify-content: space-between; gap: 3mm; } .tot div > :last-child { white-space: nowrap; text-align: right; } .tot .g { margin-top: 1mm; padding-top: 1mm; border-top: 1.5px solid #000; font-size: 15px; font-weight: 700; }`;
+      .kot-h { text-align: center; border-bottom: 1.5px dashed #000; padding-bottom: 1.5mm; } .kot-t { font-size: 13px; font-weight: 700; } .kot-o { font-size: 10px; }
+      .where { margin: 2mm 0 1.5mm; padding: 1mm 1.5mm; border: 1.5px solid #000; text-align: center; font-size: ${isKot ? '15px' : '12px'}; font-weight: 700; }
+      .meta { display: grid; gap: .3mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; font-size: 10px; }
+      .meta div { display: flex; justify-content: space-between; gap: 2mm; } .meta span { white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
+      ul.items { list-style: none; margin: 1mm 0; padding: 0; }
+      .li { padding: 1.2mm 0; border-bottom: 1px dashed #000; }
+      .nm { font-weight: 700; font-size: 11px; }
+      .am { display: flex; justify-content: space-between; gap: 2mm; font-size: 10.5px; } .am b { font-weight: 700; }
+      .kq { display: grid; grid-template-columns: auto 1fr; gap: 2mm; font-size: 14px; }
+      .nt { font-size: 10.5px; font-weight: 700; margin-top: .3mm; }
+      .onote { margin: 1.5mm 0; padding: 1mm 1.5mm; border: 1px solid #000; font-weight: 700; font-size: 10.5px; } .onote.c { text-align: center; font-size: 9.5px; font-weight: 400; }
+      .tot { padding-top: 1mm; display: grid; gap: .3mm; font-size: 10.5px; } .tot div { display: flex; justify-content: space-between; gap: 2mm; } .tot div > :last-child { white-space: nowrap; text-align: right; }
+      .tot .g { margin-top: .8mm; padding-top: .8mm; border-top: 1.5px solid #000; font-size: 13px; font-weight: 700; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }

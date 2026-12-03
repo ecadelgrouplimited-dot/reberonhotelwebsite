@@ -6,6 +6,7 @@
  * - PDF is made from the same page and saved into Documents/Reberon/<area>/ (Open / Show in folder);
  * - Share has no desktop equivalent, so it saves the PDF instead.
  */
+import { slipWidthCss } from '@/lib/slip-width';
 import { toast } from 'sonner';
 import { saveBlob } from '../bridge';
 import { autoSavePrinted, folderOf, kindOf, pdfFromHtml, pdfName, printableHtml, titleOf } from '../filing';
@@ -60,7 +61,10 @@ async function printInWindow(url: string) {
   const id = toast.loading('Preparing to print…');
   try {
     const { html, title } = await fetchDoc(url);
-    await native.openPrint(printableHtml(html), title, true);
+    // A narrow slip on a till whose paper width is pinned (POS → paper width).
+    const pinned = slipWidthCss();
+    const ready = pinned && /\.sheet\b[^{]*\{[^}]*width:\s*72mm/.test(html) ? html.replace(/<\/head>/i, `<style>${pinned}</style></head>`) : html;
+    await native.openPrint(printableHtml(ready), title, true);
     toast.dismiss(id);
     // A PDF copy in the filing folder, when this kind is switched on.
     void autoSavePrinted(html, title, url);

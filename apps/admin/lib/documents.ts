@@ -1,5 +1,6 @@
 'use client';
 import { toast } from 'sonner';
+import { applySlipWidth } from './slip-width';
 
 /**
  * Hotel documents (receipts, invoices, quotations, POS bills, kitchen tickets,
@@ -50,6 +51,7 @@ export async function printDoc(url: string) {
   const id = toast.loading('Preparing to print…');
   try {
     const frame = await loadFrame(url);
+    applySlipWidth(frame.contentDocument!);
     toast.dismiss(id);
     const win = frame.contentWindow!;
     const done = () => setTimeout(() => frame.remove(), 500);
