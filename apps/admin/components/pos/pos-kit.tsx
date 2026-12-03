@@ -388,9 +388,9 @@ export function printOfflineSlip(s: OfflineSlip) {
     .join('');
   const when = new Date(s.at).toLocaleString('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(s.ref)}</title><style>
-  @page{size:80mm auto;margin:4mm}body{font:12px/1.35 ui-monospace,Menlo,monospace;width:72mm;margin:0 auto;color:#000}
-  h1{font-size:14px;text-align:center;margin:0}p{margin:2px 0;text-align:center}table{width:100%;border-collapse:collapse;margin:6px 0}
-  td{padding:2px 0;vertical-align:top}.r{text-align:right;white-space:nowrap}.n{font-size:10px;color:#444}.t td{border-top:1px dashed #000;font-weight:bold;padding-top:4px}
+  @page{size:72mm auto;margin:0}*{box-sizing:border-box;overflow-wrap:anywhere}body{font:12px/1.38 Arial,Helvetica,"Liberation Sans",sans-serif;width:100%;max-width:72mm;margin:0;padding:1mm 2mm 5mm;color:#000}
+  h1{font-size:15px;text-align:center;margin:0}p{margin:2px 0;text-align:center}table{width:100%;border-collapse:collapse;margin:6px 0}
+  td{padding:2px 0;vertical-align:top}.r{text-align:right;white-space:nowrap;padding-left:2mm;font-weight:bold}.n{font-size:11px;font-weight:bold}.t td{border-top:1px dashed #000;font-weight:bold;padding-top:4px;font-size:14px}
   .box{border:1px dashed #000;padding:4px;margin-top:6px;text-align:center;font-size:11px}</style></head><body>
   <h1>${esc(brandNow().name)}</h1>${brandNow().address ? `<p>${esc(brandNow().address!)}</p>` : ''}${brandNow().phone ? `<p>${esc(brandNow().phone!)}</p>` : ''}<p>${esc(s.outlet)} · ${esc(s.where)}</p><p>${when} · ${esc(s.servedBy)}</p><p><b>${esc(s.ref)}</b></p>
   <table>${rows}${BigInt(s.discount) > 0n ? `<tr><td>Discount</td><td class="r">−${fmt(s.discount)}</td></tr>` : ''}<tr class="t"><td>Total</td><td class="r">${fmt(s.total)}</td></tr></table>

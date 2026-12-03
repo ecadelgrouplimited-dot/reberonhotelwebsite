@@ -16,6 +16,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// On Windows every helper we start (PowerShell for the spooler and the printer list) runs with
+/// no console window — without this a black window flashes up each time (ADR-064).
+#[cfg(windows)]
+fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Target {
@@ -223,8 +232,8 @@ try {
   [void][ReberonRawPrint]::ClosePrinter($h)
 }
 "#;
-    let mut child = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+    let mut child = quiet(&mut Command::new("powershell"))
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", SCRIPT])
         .env("REBERON_PRINTER_QUEUE", queue.trim())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -258,10 +267,20 @@ pub fn list_cups_queues() -> Vec<String> {
 
 #[cfg(windows)]
 pub fn list_cups_queues() -> Vec<String> {
-    let Ok(out) = std::process::Command::new("powershell")
+    // Asking Windows takes a PowerShell start (~1 s): once a minute is plenty for a list of printers.
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, list)) = cache.as_ref() {
+        if at.elapsed() < Duration::from_secs(60) {
+            return list.clone();
+        }
+    }
+    let Ok(out) = quiet(&mut std::process::Command::new("powershell"))
         .args([
             "-NoProfile",
             "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
             "-Command",
             "Get-CimInstance -ClassName Win32_Printer | ForEach-Object { $_.Name }",
         ])
@@ -269,12 +288,14 @@ pub fn list_cups_queues() -> Vec<String> {
     else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.stdout)
+    let list: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::trim)
         .filter(|q| is_windows_printer_name(q))
         .map(String::from)
-        .collect()
+        .collect();
+    *cache = Some((std::time::Instant::now(), list.clone()));
+    list
 }
 
 #[cfg(all(not(unix), not(windows)))]

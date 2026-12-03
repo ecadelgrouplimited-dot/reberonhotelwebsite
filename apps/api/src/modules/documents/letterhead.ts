@@ -82,6 +82,38 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
  * A complete page. The House prints it in place (hidden frame) or saves it as a
  * PDF from the \`.sheet\`; opened directly, a small toolbar offers Print.
  */
+/**
+ * Every 80 mm document — POS bills, kitchen tickets, receipts, tags — as a thermal printer can
+ * print it (ADR-064). Laid out at 72 mm, the printable width of an 80 mm head (576 dots), with no
+ * page margin so the printer's own origin lines up; a narrow sans-serif instead of a wide
+ * monospace; black only (grey dithers into faint dots); everything may wrap, so nothing runs
+ * off the paper whatever the driver does. Applied last, over a document's own styles.
+ */
+export const THERMAL_CSS = `
+  @page { size: 72mm auto; margin: 0; }
+  body { font: 12px/1.38 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
+  .sheet { width: 72mm !important; padding: 3mm 2mm !important; }
+  .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: anywhere; }
+  .sheet svg { max-width: 100%; height: auto; }
+  .sheet table { width: 100%; }
+  .sheet small, .sheet .sub, .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot { font-size: 11px !important; }
+  .sheet .void span { opacity: .18; }
+  /* Money and labels never break inside a word: "UGX 3,400,000" stays whole, "Purpose" too. */
+  .sheet .amount b, .sheet .total b, .sheet .n, .sheet .tot div > :last-child, .sheet .lines .n { white-space: nowrap; overflow-wrap: normal; }
+  .sheet dt, .sheet th, .sheet .meta span, .sheet .amount span { overflow-wrap: normal; word-break: keep-all; hyphens: none; }
+  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 3mm; }
+  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: 1mm; }
+  .sheet .amount b { font-size: 20px !important; }
+  .sheet .lines .d { width: auto !important; white-space: normal !important; font-size: 11px; }
+  /* Logos drawn in brand copper print black (a colour can only dither on thermal paper). */
+  .sheet svg [fill]:not([fill="none"]):not([fill="#fff"]):not([fill="#ffffff"]):not([fill="#FFF"]):not([fill="#FFFFFF"]):not([fill="white"]) { fill: #000 !important; }
+  .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
+  @media print {
+    html, body { width: 100% !important; margin: 0 !important; background: #fff !important; }
+    .sheet { width: 100% !important; margin: 0 !important; padding: 1mm 2mm 5mm !important; box-shadow: none !important; }
+  }
+`;
+
 export function docShell(o: { title: string; nonce: string; narrow: boolean; thermal?: boolean; body: string; css?: string; autoprint?: boolean }) {
   const n = o.narrow;
   const ink = o.thermal ? '#000' : BRAND.navy;
@@ -119,6 +151,7 @@ export function docShell(o: { title: string; nonce: string; narrow: boolean; the
     .toolbar { display: none !important; }
   }
   ${o.css ?? ''}
+  ${n ? THERMAL_CSS : ''}
 </style></head>
 <body>
   <script nonce="${o.nonce}">if (window.self !== window.top) document.documentElement.classList.add('embedded');</script>

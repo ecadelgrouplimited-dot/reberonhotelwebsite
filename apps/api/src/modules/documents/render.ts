@@ -1,3 +1,4 @@
+import { THERMAL_CSS } from './letterhead.js';
 import type { DocumentData } from '@reberon/contracts';
 import { formatMoney, type Currency } from '@reberon/utils';
 import { renderQrSvg } from './qr.js';
@@ -175,6 +176,7 @@ export function renderDocument(d: RenderInput): string {
     .sheet { margin: 0 !important; box-shadow: none !important; width: 100% !important; min-height: 0 !important; padding: ${narrow ? '0' : '2mm 0'} !important; }
     .toolbar { display: none !important; }
   }
+  ${narrow ? THERMAL_CSS : ''}
 </style></head>
 <body>
   <script nonce="${d.nonce}">if (window.self !== window.top) document.documentElement.classList.add('embedded');</script>

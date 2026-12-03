@@ -110,15 +110,22 @@ impl Writer {
     /// `left ......... right` on one line. The right side (an amount) always
     /// survives whole, and the left is cut to make room. SBB's first till cut the name
     /// first and then appended the amount, which wrapped long names.
+    /// Left text and a right-aligned amount. A long left side wraps onto the lines below (never
+    /// cut off), the amount staying whole on the first line (ADR-064).
     pub fn row(&mut self, left: &str, right: &str) -> &mut Self {
         let cols = self.columns();
         let right = truncate(&fold(right), cols);
-        let room = cols.saturating_sub(right.len() + 1);
-        let left = truncate(&fold(left), room);
-        let pad = cols.saturating_sub(left.len() + right.len()).max(1);
-        let text = format!("{left}{}{right}", " ".repeat(pad));
+        let room = cols.saturating_sub(right.len() + 1).max(1);
+        let lines = wrap(&fold(left), room);
+        let first = lines.first().cloned().unwrap_or_default();
+        let pad = cols.saturating_sub(first.len() + right.len()).max(1);
+        let text = format!("{first}{}{right}", " ".repeat(pad));
         self.buf.extend_from_slice(text.as_bytes());
         self.buf.push(LF);
+        for more in lines.iter().skip(1) {
+            self.buf.extend_from_slice(more.as_bytes());
+            self.buf.push(LF);
+        }
         self
     }
 
@@ -286,9 +293,24 @@ mod tests {
         let mut w = Writer::new(Paper::Mm58);
         w.row("2x Bell Lager 500ml with a very long description", "9,000");
         let bytes = w.finish();
-        let line = &bytes[2..bytes.len() - 1]; // after ESC @, before LF
-        assert_eq!(line.len(), 32);
-        assert!(line.ends_with(b" 9,000"));
+        // The first line (after ESC @): exactly the width, ending with the whole amount; the rest
+        // of the description follows on the next line instead of being cut.
+        let first = bytes[2..].split(|b| *b == LF).next().unwrap();
+        assert_eq!(first.len(), 32);
+        assert!(first.ends_with(b" 9,000"));
+        assert!(String::from_utf8_lossy(&bytes).contains("description"));
+    }
+
+    #[test]
+    fn a_long_name_wraps_instead_of_being_cut() {
+        let mut w = Writer::new(Paper::Mm58);
+        w.row("1x Kapchorwa Smoked Beef Stew Set Lunch", "UGX 45,000");
+        let text = String::from_utf8_lossy(&w.finish()).to_string();
+        assert!(text.contains("UGX 45,000"));
+        assert!(text.contains("Lunch"), "the end of the name is printed: {text:?}");
+        for line in text.trim_start_matches("\u{1b}@").lines() {
+            assert!(line.len() <= 32, "line too long: {line:?}");
+        }
     }
 
     #[test]

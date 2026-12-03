@@ -1276,8 +1276,10 @@ export class OperationsService {
 
     const isKot = kind === 'KOT';
     const isPaid = Boolean(order.documentId || order.folioLineId);
+    // Short enough for one line on 72 mm: "KITCHEN TICKET", "BAR TICKET".
+    const station = (order.outlet.deviceStation || order.outlet.name).replace(/\s*·.*$/, '').trim();
     const title = isKot
-      ? `KITCHEN / BAR ORDER TICKET`
+      ? `${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()} TICKET`
       : isPaid
         ? `SETTLED POS BILL`
         : `GUEST BILL / INVOICE (UNPAID)`;
@@ -1308,7 +1310,7 @@ export class OperationsService {
     const body = `
       ${
         isKot
-          ? `<header class="kot-h"><div class="kot-t">${esc(title)}</div><div class="kot-o">${esc(order.outlet.deviceStation || order.outlet.name)}</div></header>`
+          ? `<header class="kot-h"><div class="kot-t">${esc(title)}</div><div class="kot-o">${esc(order.outlet.name)}</div></header>`
           : letterhead(hotel, { title: order.outlet.name, narrow: true, thermal: true, badge: isPaid ? 'Paid' : 'Bill — not a receipt', badgeTone: isPaid ? 'ok' : 'warn' })
       }
       <div class="where">${esc(order.tableOrRoom || 'Counter / walk-in')}</div>
@@ -1331,11 +1333,12 @@ export class OperationsService {
     const css = `
       .kot-h { text-align: center; border-bottom: 2px dashed #000; padding-bottom: 2mm; } .kot-t { font-size: 13px; font-weight: 900; letter-spacing: .08em; } .kot-o { font-size: 11px; }
       .where { margin: 2.5mm 0 1.5mm; padding: 1.2mm 2mm; border: 1.5px solid #000; text-align: center; font-size: ${isKot ? '17px' : '14px'}; font-weight: 900; }
-      .meta { display: grid; gap: .6mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; } .meta div { display: flex; justify-content: space-between; gap: 3mm; } .meta span { color: #333; }
-      table.items { width: 100%; border-collapse: collapse; margin: 1.5mm 0; } .items td { padding: 1.3mm 0; border-bottom: 1px dotted #555; vertical-align: top; }
-      .items .q { width: 11mm; font-weight: 900; font-size: ${isKot ? '16px' : '12.5px'}; } .items .it b { font-size: ${isKot ? '15px' : '12px'}; } .items .nt { font-size: 11px; font-weight: 700; margin-top: .5mm; } .items .n { text-align: right; white-space: nowrap; font-weight: 700; }
+      .meta { display: grid; gap: .8mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; }
+      .meta div { display: grid; grid-template-columns: auto 1fr; gap: 3mm; align-items: baseline; } .meta span { font-weight: 400; white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
+      table.items { width: 100%; border-collapse: collapse; margin: 1.5mm 0; } .items td { padding: 1.4mm 0; border-bottom: 1px dashed #000; vertical-align: top; }
+      .items .q { width: 8mm; padding-right: 1.5mm; font-weight: 700; font-size: ${isKot ? '16px' : '12px'}; white-space: nowrap; } .items .it b { font-size: ${isKot ? '15px' : '12px'}; font-weight: 700; } .items .nt { font-size: 11.5px; font-weight: 700; margin-top: .5mm; } .items .n { text-align: right; white-space: nowrap; font-weight: 700; padding-left: 2mm; }
       .onote { margin: 2mm 0; padding: 1.5mm 2mm; border: 1.5px solid #000; font-weight: 700; } .onote.c { text-align: center; font-size: 10.5px; }
-      .tot { border-top: 1.5px dashed #000; padding-top: 1.5mm; display: grid; gap: .6mm; } .tot div { display: flex; justify-content: space-between; } .tot .g { margin-top: 1mm; padding-top: 1mm; border-top: 1px solid #000; font-size: 14px; font-weight: 900; }`;
+      .tot { border-top: 1.5px dashed #000; padding-top: 1.5mm; display: grid; gap: .8mm; } .tot div { display: flex; justify-content: space-between; gap: 3mm; } .tot div > :last-child { white-space: nowrap; text-align: right; } .tot .g { margin-top: 1mm; padding-top: 1mm; border-top: 1.5px solid #000; font-size: 15px; font-weight: 700; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }
