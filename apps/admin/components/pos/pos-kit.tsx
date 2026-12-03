@@ -385,21 +385,24 @@ export function printOfflineSlip(s: OfflineSlip) {
     return s.currency === 'USD' ? `$${(n / 100).toFixed(2)}` : `UGX ${Math.round(n).toLocaleString('en')}`;
   };
   const rows = s.lines
-    .map((l) => `<div class="li"><div class="nm">${esc(l.name)}</div>${l.notes ? `<div class="n">▸ ${esc(l.notes)}</div>` : ''}<div class="am"><span>${l.qty} × ${fmt(l.unit)}</span><b>${fmt(BigInt(l.unit) * BigInt(l.qty))}</b></div></div>`)
+    .map((l) => `<div class="li"><div class="nm">${esc(l.name)}</div>${l.notes ? `<div class="n">↳ ${esc(l.notes)}</div>` : ''}<div class="am"><span>${l.qty} × ${fmt(l.unit)}</span><b>= ${fmt(BigInt(l.unit) * BigInt(l.qty))}</b></div></div>`)
     .join('');
   const when = new Date(s.at).toLocaleString('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(s.ref)}</title><style>
-  @page{size:auto;margin:0}*{box-sizing:border-box;overflow-wrap:anywhere}body{font:10px/1.25 Arial,Helvetica,"Liberation Sans",sans-serif;margin:0;color:#000}
-  .sheet{width:100%;padding:.5mm 1mm 4mm}
-  h1{font-size:12px;text-align:center;margin:0}p{margin:1px 0;text-align:center;font-size:9px}
-  .li{padding:1mm 0;border-bottom:1px dashed #000}.nm{font-weight:700;font-size:10.5px}.am{display:flex;justify-content:space-between;gap:1.5mm;font-size:9.5px}.am b{white-space:nowrap}
-  .n{font-size:9.5px;font-weight:700}.tot{display:flex;justify-content:space-between;gap:1.5mm;border-top:1.5px solid #000;padding-top:1mm;margin-top:1mm;font-weight:700;font-size:12px}
+  @page{size:auto;margin:0}*{box-sizing:border-box;overflow-wrap:break-word;word-break:break-word}html,body{font:9.5px/1.28 Arial,Helvetica,"Liberation Sans",sans-serif;width:44mm;max-width:44mm;margin:0;color:#000}
+  .sheet{width:44mm;max-width:44mm;padding:.5mm .5mm 2mm}
+  h1{font-size:11.5px;text-align:center;margin:0;letter-spacing:.05em}p{margin:1px 0;text-align:center;font-size:8px}
+  .where{margin:1.5mm 0;padding:1mm .5mm;border-top:1.5px solid #000;border-bottom:1.5px solid #000;text-align:center;font-size:10px;font-weight:800;text-transform:uppercase}
+  .li{padding:1mm 0 1mm 1.8mm;border-left:2px solid #000;border-bottom:1px dotted #000;margin-bottom:.8mm}.nm{font-weight:800;font-size:9.5px}.am{display:flex;flex-wrap:wrap;justify-content:space-between;gap:1mm;font-size:9px}.am b{white-space:nowrap}
+  .n{font-size:8.5px;font-weight:700}.tot{border-top:1.5px solid #000;border-bottom:1.5px solid #000;padding:1.5mm .5mm;margin-top:1.2mm;text-align:center}.tot span{display:block;font-size:7.5px;font-weight:800}.tot b{display:block;font-size:13px;font-weight:800}
   ${slipWidthCss()}
-  .box{border:1px dashed #000;padding:2px;margin-top:4px;text-align:center;font-size:8.5px}</style></head><body><main class="sheet">
-  <h1>${esc(brandNow().name)}</h1>${brandNow().address ? `<p>${esc(brandNow().address!)}</p>` : ''}${brandNow().phone ? `<p>${esc(brandNow().phone!)}</p>` : ''}<p>${esc(s.outlet)} · ${esc(s.where)}</p><p>${when} · ${esc(s.servedBy)}</p><p><b>${esc(s.ref)}</b></p>
-  <div>${rows}</div>${BigInt(s.discount) > 0n ? `<div class="am"><span>Discount</span><b>−${fmt(s.discount)}</b></div>` : ''}<div class="tot"><span>Total</span><span>${fmt(s.total)}</span></div>
+  .box{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:2px;margin-top:4px;text-align:center;font-size:8px}.tear{margin-top:7mm;font-size:7px;text-align:center;letter-spacing:.25em}</style></head><body><main class="sheet">
+  <h1>${esc(brandNow().name)}</h1>${brandNow().address ? `<p>${esc(brandNow().address!)}</p>` : ''}${brandNow().phone ? `<p>${esc(brandNow().phone!)}</p>` : ''}<p><b>${esc(s.outlet)}</b></p>
+  <div class="where">${esc(s.where)}</div><p>${esc(s.ref)} · ${when}</p><p>Server: ${esc(s.servedBy)}</p>
+  <div>${rows}</div>${BigInt(s.discount) > 0n ? `<div class="am"><span>Discount</span><b>−${fmt(s.discount)}</b></div>` : ''}<div class="tot"><span>${s.paid ? 'AMOUNT PAID' : 'TOTAL DUE'}</span><b>${fmt(s.total)}</b></div>
   ${s.paid ? `<p>Paid · ${esc(s.paid.replace('_', ' ').toLowerCase())}</p>` : '<p>Not yet paid</p>'}
   <div class="box">PROVISIONAL — recorded offline. Official receipt issues on sync.</div>
+  <p class="tear">· · ·</p>
   </main><script>onload=()=>{print();setTimeout(()=>close(),400)}</script></body></html>`;
   // Print right here from a hidden frame — no popup to block or close.
   const frame = document.createElement('iframe');

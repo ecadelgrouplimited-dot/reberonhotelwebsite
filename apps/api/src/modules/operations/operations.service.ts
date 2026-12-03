@@ -1301,14 +1301,14 @@ export class OperationsService {
     const rowsHtml = order.items
       .map((it) =>
         isKot
-          ? `<li class="li"><div class="kq"><b>${it.quantity}×</b><b>${esc(it.itemName)}</b></div>${it.notes ? `<div class="nt">▸ ${esc(it.notes)}</div>` : ''}</li>`
-          : `<li class="li"><div class="nm">${esc(it.itemName)}</div>${it.notes ? `<div class="nt">▸ ${esc(it.notes)}</div>` : ''}<div class="am"><span>${it.quantity} × ${num(it.unitPriceMinor)}</span><b>${num(it.totalMinor)}</b></div></li>`,
+          ? `<li class="li"><div class="kq"><span class="qty">${it.quantity}×</span><span class="kn">${esc(it.itemName)}</span></div>${it.notes ? `<div class="nt">↳ ${esc(it.notes)}</div>` : ''}</li>`
+          : `<li class="li"><div class="nm">${esc(it.itemName)}</div>${it.notes ? `<div class="nt">↳ ${esc(it.notes)}</div>` : ''}<div class="am"><span>${it.quantity} × ${num(it.unitPriceMinor)}</span><b>= ${num(it.totalMinor)}</b></div></li>`,
       )
       .join('');
     const meta = [
       ['Bill', order.orderNumber],
       ['Time', timeStr],
-      ['Guest', order.customerName || 'Walk-in'],
+      ['Guest', order.customerName || 'Walk-in Guest'],
       ['Server', order.servedByName || 'Staff'],
     ];
     const hasDiscount = order.discountMinor > 0n;
@@ -1316,37 +1316,58 @@ export class OperationsService {
       ${
         isKot
           ? `<header class="kot-h"><div class="kot-t">${esc(title)}</div><div class="kot-o">${esc(order.outlet.name)}</div></header>`
-          : letterhead(hotel, { title: order.outlet.name, narrow: true, thermal: true, badge: isPaid ? 'Paid' : 'Bill — not a receipt', badgeTone: isPaid ? 'ok' : 'warn' })
+          : letterhead(hotel, { title: order.outlet.name, narrow: true, thermal: true, badge: isPaid ? 'Paid' : 'Bill · not a receipt', badgeTone: isPaid ? 'ok' : 'warn' })
       }
-      <div class="where">${esc(order.tableOrRoom || 'Counter / walk-in')}</div>
-      <section class="meta">${meta.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</section>
+      <div class="where">${esc(order.tableOrRoom || 'Counter / Walk-in')}</div>
+      <section class="meta">${meta.map(([k, v]) => `<div class="mr"><span class="mk">${esc(k)}</span><span class="mv">${esc(v)}</span></div>`).join('')}</section>
       <ul class="items">${rowsHtml}</ul>
       ${order.notes ? `<p class="onote">Note: ${esc(order.notes)}</p>` : ''}
       ${
         isKot
-          ? ''
+          ? '<p class="tear">· · ·</p>'
           : `<section class="tot">
-              ${hasDiscount ? `<div><span>Subtotal</span><span>${fmtMoney(order.subtotalMinor, order.currency)}</span></div><div><span>Discount</span><span>− ${fmtMoney(order.discountMinor, order.currency)}</span></div>` : ''}
-              <div class="g"><span>${isPaid ? 'Paid' : 'Total due'}</span><span>${fmtMoney(order.totalMinor, order.currency)}</span></div>
-              ${isPaid ? `<div><span>Method</span><b>${esc(order.paymentMethod.replace(/_/g, ' ').toLowerCase())}</b></div>` : ''}
+              ${
+                hasDiscount
+                  ? `<div class="tsub"><span>Subtotal</span><b>${fmtMoney(order.subtotalMinor, order.currency)}</b></div>
+                     <div class="tsub"><span>Discount</span><b>− ${fmtMoney(order.discountMinor, order.currency)}</b></div>`
+                  : ''
+              }
+              <div class="hero-tot">
+                <span class="ht-l">${isPaid ? 'AMOUNT PAID' : 'TOTAL DUE'}</span>
+                <b class="ht-v">${fmtMoney(order.totalMinor, order.currency)}</b>
+                ${isPaid ? `<span class="ht-m">Paid · ${esc(order.paymentMethod.replace(/_/g, ' '))}</span>` : ''}
+              </div>
             </section>
             ${qrHtml}
-            ${docFooter(hotel, [`Thank you — ${esc(order.outlet.name)}.`], { thermal: true })}`
+            ${docFooter(hotel, [`Thank you · ${esc(order.outlet.name)}`], { thermal: true })}`
       }`;
     const css = `
-      .kot-h { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 1mm; } .kot-t { font-size: 12px; font-weight: 700; } .kot-o { font-size: 9.5px; }
-      .where { margin: 1.2mm 0 1mm; padding: .8mm 1mm; border: 1px solid #000; text-align: center; font-size: ${isKot ? '13px' : '11px'}; font-weight: 700; }
-      .meta { display: grid; gap: .3mm; padding-bottom: 1mm; border-bottom: 1px dashed #000; font-size: 9.5px; }
-      .meta div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.5mm; align-items: baseline; } .meta span { white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
-      ul.items { list-style: none; margin: .8mm 0; padding: 0; }
-      .li { padding: 1mm 0; border-bottom: 1px dashed #000; }
-      .nm { font-weight: 700; font-size: 10.5px; }
-      .am { display: flex; justify-content: space-between; gap: 1.5mm; font-size: 10px; } .am b { font-weight: 700; }
-      .kq { display: grid; grid-template-columns: auto 1fr; gap: 1.5mm; font-size: 12.5px; }
-      .nt { font-size: 9.5px; font-weight: 700; margin-top: .3mm; }
-      .onote { margin: 1mm 0; padding: .8mm 1mm; border: 1px solid #000; font-weight: 700; font-size: 9.5px; }
-      .tot { padding-top: .8mm; display: grid; gap: .3mm; font-size: 10px; } .tot div { display: flex; justify-content: space-between; gap: 1.5mm; } .tot div > :last-child { white-space: nowrap; text-align: right; }
-      .tot .g { margin-top: .5mm; padding-top: .6mm; border-top: 1.5px solid #000; font-size: 12px; font-weight: 700; }`;
+      /* Reberon Hierarchical Pyramid Slip: centered tiers + stacked auto-wrapping blocks, zero side clipping */
+      .kot-h { text-align: center; border-bottom: 1.5px solid #000; padding-bottom: 1.2mm; }
+      .kot-t { font-size: 12px; font-weight: 800; letter-spacing: .06em; }
+      .kot-o { font-size: 8.5px; margin-top: .3mm; }
+      .where { margin: 1.5mm 0; padding: 1mm .5mm; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; text-align: center; font-size: ${isKot ? '12.5px' : '10.5px'}; font-weight: 800; text-transform: uppercase; }
+      .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2mm 1.5mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; }
+      .mr { display: flex; flex-direction: column; min-width: 0; }
+      .mk { font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; line-height: 1.1; }
+      .mv { font-size: 8.5px; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
+      ul.items { list-style: none; margin: 1.2mm 0; padding: 0; }
+      .li { padding: 1.2mm 0 1.2mm 1.8mm; border-left: 2px solid #000; border-bottom: 1px dotted #000; margin-bottom: .8mm; }
+      .nm { font-weight: 800; font-size: 9.5px; line-height: 1.2; }
+      .am { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5mm 1.5mm; margin-top: .3mm; font-size: 9px; }
+      .am b { font-weight: 800; white-space: nowrap; }
+      .kq { display: flex; align-items: baseline; gap: 1.2mm; font-size: 11px; line-height: 1.2; }
+      .qty { font-weight: 800; white-space: nowrap; }
+      .kn { font-weight: 700; }
+      .nt { font-size: 8.5px; font-weight: 700; margin-top: .4mm; padding-left: 1mm; }
+      .onote { margin: 1.2mm 0; padding: 1mm; border-top: 1px dashed #000; border-bottom: 1px dashed #000; text-align: center; font-weight: 700; font-size: 8.5px; }
+      .tot { margin-top: 1.2mm; }
+      .tsub { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1mm; font-size: 8.5px; padding: .3mm 0; }
+      .hero-tot { margin-top: 1mm; padding: 1.5mm .5mm; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .4mm; }
+      .ht-l { font-size: 7.5px; font-weight: 800; letter-spacing: .08em; }
+      .ht-v { font-size: 13.5px; font-weight: 800; white-space: nowrap; }
+      .ht-m { font-size: 8px; font-weight: 700; text-transform: uppercase; }
+      .tear { margin-top: 7mm; font-size: 7px; text-align: center; letter-spacing: .25em; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }

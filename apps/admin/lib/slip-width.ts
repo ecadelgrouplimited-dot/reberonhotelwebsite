@@ -26,9 +26,9 @@ export function setAutoPrint(v: boolean) {
 }
 
 export const SLIP_WIDTHS: { value: SlipWidth; label: string }[] = [
-  { value: 'fit', label: 'Auto (fit printer)' },
-  { value: '48', label: '58 mm · POS58 (48 mm)' },
-  { value: '64', label: '80 mm narrow (64 mm)' },
+  { value: 'fit', label: '58 mm · POS58 (44 mm safe)' },
+  { value: '48', label: '58 mm · full (48 mm)' },
+  { value: '64', label: '80 mm · narrow (64 mm)' },
   { value: '72', label: '80 mm · full (72 mm)' },
 ];
 
@@ -50,11 +50,11 @@ export function setSlipWidth(v: SlipWidth) {
   }
 }
 
-/** CSS that pins a narrow slip's printed width, or '' when it fits the printer. */
+/** CSS that pins a narrow slip's printed width, or '' when using the 44 mm POS58 safe-zone default. */
 export function slipWidthCss(): string {
   const w = getSlipWidth();
   if (w === 'fit') return '';
-  return `@media print { .sheet { width: ${w}mm !important; max-width: ${w}mm !important; margin: 0 !important; } } .sheet { width: ${w}mm !important; }`;
+  return `@media print { html, body, .sheet { width: ${w}mm !important; max-width: ${w}mm !important; margin: 0 !important; } } .sheet { width: ${w}mm !important; max-width: ${w}mm !important; }`;
 }
 
 /** Apply to a loaded document (the House's print frame). CSSOM is allowed under the document's CSP. */
@@ -65,8 +65,8 @@ export function applySlipWidth(doc: Document) {
   const target = doc.styleSheets[doc.styleSheets.length - 1] as CSSStyleSheet | undefined;
   if (!target) return;
   try {
-    target.insertRule(`@media print { .sheet { width: ${getSlipWidth()}mm !important; max-width: ${getSlipWidth()}mm !important; margin: 0 !important; } }`, target.cssRules.length);
+    target.insertRule(`@media print { html, body, .sheet { width: ${getSlipWidth()}mm !important; max-width: ${getSlipWidth()}mm !important; margin: 0 !important; } }`, target.cssRules.length);
   } catch {
-    /* a browser that refuses: the slip still fits the printer */
+    /* a browser that refuses: the slip still fits the 44 mm safe-zone */
   }
 }

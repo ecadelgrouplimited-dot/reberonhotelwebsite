@@ -224,6 +224,7 @@ export function renderDocument(d: RenderInput): string {
       </div>
       ${qrSvg ? `<div class="qr-box"><a href="${esc(qrTarget ?? '#')}" target="_blank" rel="noopener" title="Scan or click to verify">${qrSvg}<span>Scan to verify</span></a></div>` : ''}
     </footer>
+    ${narrow ? '<p class="tear">· · ·</p>' : ''}
   </main>
   <script nonce="${d.nonce}">
     document.getElementById('print').addEventListener('click', function () { window.print(); });

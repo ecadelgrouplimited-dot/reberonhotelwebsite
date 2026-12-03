@@ -87,6 +87,7 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
     ${lines.map((l) => `<p>${l}</p>`).join('')}
     ${showHotelFooter ? `<p>${esc(h.footer)}</p>` : ''}
     <p class="lh-web">${o.thermal ? esc(h.website) : `${esc(h.tagline ?? h.name)} · ${esc(h.website)}`}</p>
+    ${o.thermal ? '<p class="tear">· · ·</p>' : ''}
   </footer>`;
 }
 
@@ -102,50 +103,63 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
  * off the paper whatever the driver does. Applied last, over a document's own styles.
  */
 export const THERMAL_CSS = `
-  /* Fluid: fits 58 mm (48 mm print, e.g. POS58) and 80 mm (72 mm print) without right-edge clipping. */
+  /* Hierarchical pyramid thermal layout: 44 mm safe-zone fits POS58 (58 mm paper / 48 mm head +
+     Windows driver offset) with ZERO right-edge clipping, and scales cleanly when pinned wider. */
   @page { size: auto; margin: 0; }
-  body { font: 10px/1.25 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
-  .sheet { width: 58mm !important; padding: 2mm 1.5mm !important; }
-  .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: anywhere; box-shadow: none !important; }
+  body { font: 9.5px/1.28 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
+  .sheet { width: 44mm !important; max-width: 44mm !important; padding: 1.5mm 1mm 2mm !important; }
+  .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: break-word; word-break: break-word; box-shadow: none !important; }
   .sheet svg { max-width: 100%; height: auto; }
-  .sheet table { width: 100%; table-layout: auto; }
-  .sheet .lh { gap: .6mm !important; padding-bottom: 1.2mm !important; }
-  .sheet .lh-name { gap: 4px !important; margin-bottom: 1px !important; }
-  .sheet .lh-name b { font-size: 12px !important; }
-  .sheet .lh-name svg { width: 18px !important; height: 17px !important; }
-  .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot, .sheet small, .sheet .sub { font-size: 8.5px !important; line-height: 1.2 !important; }
-  .sheet .lh-t { font-size: 9.5px !important; letter-spacing: .03em !important; }
-  .sheet .lh-no { font-size: 11px !important; }
-  .sheet .lh-badge { font-size: 8.5px !important; padding: 0 4px !important; margin-top: 2px !important; }
-  .sheet .lh-foot { margin-top: 2mm !important; padding-top: 1.2mm !important; }
+  .sheet table { width: 100%; table-layout: fixed; }
+  /* Tier 1 — Centered pyramid brand crown */
+  .sheet .lh { gap: .6mm !important; padding-bottom: 1.5mm !important; border-bottom: 1px solid #000 !important; text-align: center !important; }
+  .sheet .lh-brand, .sheet .lh-doc { text-align: center !important; width: 100%; }
+  .sheet .lh-name { flex-direction: column !important; gap: 2px !important; margin-bottom: 1px !important; justify-content: center !important; }
+  .sheet .lh-name b { font-size: 11.5px !important; letter-spacing: .06em !important; }
+  .sheet .lh-name svg { width: 20px !important; height: 19px !important; }
+  .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot, .sheet small, .sheet .sub { font-size: 8px !important; line-height: 1.25 !important; text-align: center !important; }
+  .sheet .lh-t { font-size: 9px !important; font-weight: 800 !important; letter-spacing: .05em !important; margin-top: .8mm; }
+  .sheet .lh-no { font-size: 10.5px !important; font-weight: 700 !important; }
+  .sheet .lh-badge { font-size: 8px !important; padding: 1px 6px !important; margin-top: 2px !important; border-radius: 999px !important; border: 1px solid #000 !important; }
+  .sheet .lh-foot { margin-top: 2mm !important; padding-top: 1.5mm !important; border-top: 1px dashed #000 !important; }
+  .sheet .tear { margin-top: 7mm !important; font-size: 7px !important; text-align: center !important; letter-spacing: .25em !important; }
   .sheet .qr { margin-top: 2mm !important; }
   .sheet .qr svg, .sheet .qr-box svg { width: 22mm !important; height: 22mm !important; }
-  .sheet .qr span, .sheet .qr-box span { font-size: 8px !important; }
+  .sheet .qr span, .sheet .qr-box span { font-size: 7.5px !important; }
   .sheet .void span { opacity: .18; }
-  /* Money and short labels stay whole while long values wrap cleanly on 48 mm paper. */
-  .sheet .amount b, .sheet .total b, .sheet .n, .sheet .tot div > :last-child, .sheet .lines .n, .sheet .am b { white-space: nowrap; overflow-wrap: normal; }
-  .sheet dt, .sheet th, .sheet .meta span, .sheet .amount span { overflow-wrap: normal; word-break: keep-all; hyphens: none; }
-  .sheet .facts { gap: 1mm !important; margin-top: 2mm !important; }
-  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 1.5mm; padding-bottom: 1mm !important; }
-  .sheet .to { gap: 1.5mm !important; margin: 1.5mm 0 !important; }
-  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: .4mm; padding: 1.5mm !important; margin-top: 1.5mm !important; }
-  .sheet .amount b { font-size: 13.5px !important; }
-  .sheet .words { font-size: 8.5px !important; margin-top: 1mm !important; }
-  .sheet .total, .sheet .total b { font-size: 12px !important; }
-  .sheet .doc .t { font-size: 10px !important; }
-  .sheet .doc .no { font-size: 11.5px !important; }
-  .sheet .brand b { font-size: 12px !important; }
-  .sheet .lines th { font-size: 8.5px !important; letter-spacing: 0 !important; }
-  /* The receipt's date is at the top: on a slip the per-line date column only steals width. */
+  /* Receipts/Invoices (render.ts) — hierarchical stacked blocks, never clipped */
+  .sheet header { border-bottom: 1px solid #000 !important; padding-bottom: 1.5mm !important; }
+  .sheet .brand-head { flex-direction: column !important; gap: 2px !important; }
+  .sheet .brand-logo { width: 20px !important; height: 19px !important; }
+  .sheet .brand b { font-size: 11.5px !important; }
+  .sheet .brand span { font-size: 8px !important; }
+  .sheet .doc .t { font-size: 9px !important; }
+  .sheet .doc .no { font-size: 10.5px !important; }
+  .sheet .doc .dt { font-size: 8px !important; }
+  .sheet .copy { font-size: 7.5px !important; padding: 0 5px !important; border-radius: 999px !important; }
+  .sheet .to { gap: 1.5mm !important; margin: 1.5mm 0 !important; text-align: center !important; }
+  .sheet .to h4, .sheet h3 { font-size: 7.5px !important; text-align: center !important; margin-top: 1.5mm !important; }
+  .sheet .to p { font-size: 8.5px !important; }
+  .sheet .amount { flex-direction: column !important; align-items: center !important; text-align: center !important; gap: .4mm; padding: 1.5mm 1mm !important; margin-top: 1.5mm !important; border-left: 0 !important; border-right: 0 !important; border-top: 1.5px solid #000 !important; border-bottom: 1.5px solid #000 !important; }
+  .sheet .amount span { font-size: 7.5px !important; }
+  .sheet .amount b { font-size: 13px !important; white-space: nowrap; }
+  .sheet .words { font-size: 8px !important; text-align: center !important; margin-top: 1mm !important; }
+  .sheet .facts { gap: 1mm !important; margin-top: 1.5mm !important; }
+  .sheet .facts div { display: flex !important; flex-direction: column !important; align-items: flex-start !important; gap: 0 !important; padding-bottom: 1mm !important; border-bottom: 1px dotted #000 !important; }
+  .sheet .facts dt { font-size: 7.5px !important; text-transform: uppercase; font-weight: 700; }
+  .sheet .facts dd { font-size: 9px !important; text-align: left !important; }
+  .sheet .lines th { font-size: 7.5px !important; }
   .sheet .lines .d, .sheet .lines th:first-child:not(:only-child) { display: none !important; }
-  .sheet .lines td, .sheet .lines th { padding-left: 0 !important; padding-top: 1mm !important; padding-bottom: 1mm !important; }
-  .sheet .lines .n { padding-left: 1.5mm !important; }
+  .sheet .lines td, .sheet .lines th { padding: 1mm 0 !important; font-size: 8.5px !important; }
+  .sheet .lines .n { width: 16mm; text-align: right; white-space: nowrap; font-weight: 700; padding-left: 1mm !important; }
+  .sheet .total { flex-direction: column !important; align-items: center !important; text-align: center !important; gap: .3mm; padding: 1.5mm 0 !important; font-size: 9px !important; }
+  .sheet .total b { font-size: 13px !important; white-space: nowrap; }
   /* Logos drawn in brand copper print black (a colour can only dither on thermal paper). */
   .sheet svg [fill]:not([fill="none"]):not([fill="#fff"]):not([fill="#ffffff"]):not([fill="#FFF"]):not([fill="#FFFFFF"]):not([fill="white"]) { fill: #000 !important; }
   .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
   @media print {
-    html, body { width: 100% !important; margin: 0 !important; background: #fff !important; }
-    .sheet { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: .5mm 1mm 4mm !important; }
+    html, body { width: 44mm !important; margin: 0 !important; background: #fff !important; }
+    .sheet { width: 44mm !important; max-width: 44mm !important; margin: 0 !important; padding: .5mm .5mm 2mm !important; }
   }
 `;
 
