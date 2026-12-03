@@ -79,6 +79,9 @@ export function letterhead(h: Hotel, o: { title: string; number?: string; date?:
   </header>`;
 }
 
+/** Uncollapsible, unskippable 32 mm bottom feed zone so POS58 GDI drivers advance past the tear teeth. */
+export const TEAR_FEED_HTML = `<div class="tear-feed" aria-hidden="true"><div class="tear-cut">- - - - - - - - - - - - - - -</div><p>·</p><p>·</p><p>·</p><p>·</p><p>·</p><p>·</p></div>`;
+
 /** Footer: the hotel's own footer note and website, plus any document-specific lines. */
 export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolean; thermal?: boolean } = {}) {
   // On thermal slips, avoid stacking two thank-you paragraphs (prefer document-specific line if given).
@@ -87,7 +90,7 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
     ${lines.map((l) => `<p>${l}</p>`).join('')}
     ${showHotelFooter ? `<p>${esc(h.footer)}</p>` : ''}
     <p class="lh-web">${o.thermal ? esc(h.website) : `${esc(h.tagline ?? h.name)} · ${esc(h.website)}`}</p>
-  </footer>${o.thermal ? '<div class="tear-feed" aria-hidden="true">—</div>' : ''}`;
+  </footer>${o.thermal ? TEAR_FEED_HTML : ''}`;
 }
 
 /**
@@ -129,9 +132,10 @@ export const THERMAL_CSS = `
      prevents Windows GDI drivers from cropping bottom whitespace, pushing the entire slip & QR code
      completely out above the metal tear teeth before the motor stops. */
   .sheet .tear-feed { display: none !important; }
-  .sheet .qr, .sheet .qr-box { margin: 1.8mm auto 1.2mm !important; text-align: center !important; }
-  .sheet .qr svg, .sheet .qr-box svg { width: 19mm !important; height: 19mm !important; padding: .8mm !important; border: 1px solid #000 !important; border-radius: 3px !important; }
-  .sheet .qr span, .sheet .qr-box span { font-size: 7px !important; margin-top: .6mm !important; }
+  /* 28 mm borderless QR (ECC-M, 4-module quiet zone): ~5.5 thermal dots/module at 203 dpi, scans instantly. */
+  .sheet .qr, .sheet .qr-box { margin: 2mm auto 1.5mm !important; text-align: center !important; }
+  .sheet .qr svg, .sheet .qr-box svg { width: 28mm !important; height: 28mm !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; display: block !important; margin: 0 auto !important; }
+  .sheet .qr span, .sheet .qr-box span { font-size: 7.5px !important; margin-top: .5mm !important; }
   .sheet .void span { opacity: .18; }
   /* Receipts/Invoices (render.ts) — hierarchical stacked blocks, never clipped */
   .sheet header { border-bottom: 1px solid #000 !important; padding-bottom: 1.5mm !important; }
@@ -166,7 +170,10 @@ export const THERMAL_CSS = `
   @media print {
     html, body { width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; background: #fff !important; }
     .sheet { width: 44mm !important; max-width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: .5mm .5mm 1mm !important; }
-    .sheet .tear-feed { display: block !important; margin-top: 28mm !important; padding: 0 !important; font-size: 8px !important; line-height: 1 !important; font-weight: 700 !important; text-align: center !important; color: #000 !important; }
+    /* Padding + explicit 4.5 mm dot-anchored rows never collapse at page breaks and defeat GDI blank-line skipping. */
+    .sheet .tear-feed { display: block !important; padding-top: 5mm !important; margin: 0 !important; text-align: center !important; color: #000 !important; }
+    .sheet .tear-feed .tear-cut { font-size: 8px !important; line-height: 1 !important; letter-spacing: .1em !important; padding-bottom: 2mm !important; font-weight: 700 !important; }
+    .sheet .tear-feed p { display: block !important; margin: 0 !important; padding: 0 !important; height: 4.5mm !important; line-height: 4.5mm !important; font-size: 7px !important; font-weight: 700 !important; text-align: center !important; }
   }
 `;
 

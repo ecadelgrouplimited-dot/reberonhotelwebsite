@@ -67,7 +67,7 @@ import { env } from '../../config.js';
 import { DocumentsService } from '../documents/documents.service.js';
 import { renderQrSvg } from '../documents/qr.js';
 import { posSlip } from '../documents/slip.js';
-import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
+import { BRAND, docFooter, docShell, esc, letterhead, loadHotel, TEAR_FEED_HTML } from '../documents/letterhead.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { barcodeDto, describeCodes, posBarcodes, setInventoryBarcodes, setPosBarcodes } from './barcodes.js';
 
@@ -1316,17 +1316,17 @@ export class OperationsService {
         : `GUEST BILL / INVOICE (UNPAID)`;
     let qrHtml = '';
     if (!isKot) {
-      let qrTarget = order.orderNumber;
+      let qrTarget = `${env.WEB_URL}/?bill=${encodeURIComponent(order.orderNumber)}`;
       let qrLabel = `Bill ${order.orderNumber}`;
       if (order.documentId) {
         const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
         if (doc) {
           const chk = this.docs.checkCode(doc.number);
-          qrTarget = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(chk)}`;
+          qrTarget = `${env.WEB_URL}/verify?n=${encodeURIComponent(doc.number)}&c=${encodeURIComponent(chk)}`;
           qrLabel = 'Scan to verify receipt';
         }
       }
-      qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 72)}<span>${esc(qrLabel)}</span></div>`;
+      qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 112)}<span>${esc(qrLabel)}</span></div>`;
     }
     const hotel = await loadHotel(this.prisma);
     // Amounts on the lines without the currency (it's on the total): shorter, so they always fit.
@@ -1357,7 +1357,7 @@ export class OperationsService {
       ${order.notes ? `<p class="onote">Note: ${esc(order.notes)}</p>` : ''}
       ${
         isKot
-          ? '<div class="tear-feed" aria-hidden="true">—</div>'
+          ? TEAR_FEED_HTML
           : `<section class="tot">
               ${
                 hasDiscount

@@ -1,12 +1,12 @@
 /**
- * Self-contained ISO/IEC 18004 QR Code SVG generator (Byte mode, ECC Level L, Versions 1..10).
- * Evaluates all 8 standard mask patterns for optimal scannability and includes a 4-module quiet zone.
+ * Self-contained ISO/IEC 18004 QR Code SVG generator (Byte mode, ECC Level M — 15% recovery, Versions 1..10).
+ * Evaluates all 8 standard mask patterns for optimal scannability on 203 dpi thermal printers and includes a 4-module quiet zone.
  */
 
-const CAPACITIES = [0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271];
+const CAPACITIES = [0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213];
 const TOTAL_CODEWORDS = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
-const EC_CODEWORDS_PER_BLOCK = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18];
-const NUM_BLOCKS = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4];
+const EC_CODEWORDS_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
+const NUM_BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
 
 const ALIGNMENT: number[][] = [
   [],
@@ -22,9 +22,9 @@ const ALIGNMENT: number[][] = [
   [6, 28, 50],
 ];
 
-// Precomputed 15-bit format strings for ECC Level L (01) and masks 0..7 (masked with 0x5412)
-const FORMAT_BITS_L = [
-  0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976,
+// Precomputed 15-bit format strings for ECC Level M (00) and masks 0..7 (masked with 0x5412)
+const FORMAT_BITS_M = [
+  0x5412, 0x5125, 0x5e7c, 0x5b4b, 0x45f9, 0x40ce, 0x4f97, 0x4aa0,
 ];
 
 // Version information bits for versions 7..10
@@ -103,7 +103,7 @@ function maskBit(mask: number, r: number, c: number): boolean {
 }
 
 function writeFormatBits(modules: number[][], size: number, mask: number) {
-  const fmt = FORMAT_BITS_L[mask]!;
+  const fmt = FORMAT_BITS_M[mask]!;
   // Copy 1: around top-left finder
   // Bits 0..5 go up column 8 (rows 0..5)
   for (let i = 0; i <= 5; i++) modules[i]![8] = (fmt >> i) & 1;

@@ -23,8 +23,8 @@ type Result =
 
 export function VerifyForm() {
   const params = useSearchParams();
-  const [number, setNumber] = useState(params.get('number')?.toUpperCase() ?? '');
-  const [check, setCheck] = useState(params.get('check')?.toUpperCase() ?? '');
+  const [number, setNumber] = useState((params.get('number') ?? params.get('n'))?.toUpperCase() ?? '');
+  const [check, setCheck] = useState((params.get('check') ?? params.get('c'))?.toUpperCase() ?? '');
   const [busy, setBusy] = useState(false);
   const [r, setR] = useState<Result | null>(null);
 
@@ -39,8 +39,8 @@ export function VerifyForm() {
   }
 
   useEffect(() => {
-    const qNum = params.get('number');
-    const qChk = params.get('check');
+    const qNum = params.get('number') ?? params.get('n');
+    const qChk = params.get('check') ?? params.get('c');
     if (qNum && qChk) {
       setNumber(qNum.toUpperCase());
       setCheck(qChk.toUpperCase());

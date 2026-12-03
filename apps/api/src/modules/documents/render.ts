@@ -1,4 +1,4 @@
-import { THERMAL_CSS } from './letterhead.js';
+import { TEAR_FEED_HTML, THERMAL_CSS } from './letterhead.js';
 import type { DocumentData } from '@reberon/contracts';
 import { formatMoney, type Currency } from '@reberon/utils';
 import { renderQrSvg } from './qr.js';
@@ -55,9 +55,11 @@ export function renderDocument(d: RenderInput): string {
   const qrTarget =
     d.qrUrlOverride ??
     (d.checkCode && d.verifyUrl
-      ? `https://${d.verifyUrl.replace(/^https?:\/\//, '')}?number=${encodeURIComponent(d.number)}&check=${encodeURIComponent(d.checkCode)}`
+      ? narrow
+        ? `https://${d.verifyUrl.replace(/^https?:\/\//, '')}?n=${encodeURIComponent(d.number)}&c=${encodeURIComponent(d.checkCode)}`
+        : `https://${d.verifyUrl.replace(/^https?:\/\//, '')}?number=${encodeURIComponent(d.number)}&check=${encodeURIComponent(d.checkCode)}`
       : null);
-  const qrSvg = qrTarget ? renderQrSvg(qrTarget, narrow ? 88 : 108) : '';
+  const qrSvg = qrTarget ? renderQrSvg(qrTarget, narrow ? 112 : 108) : '';
 
   const redundantLegal =
     narrow && x.hotel.legalName && x.hotel.legalName.toLowerCase().includes(x.hotel.name.toLowerCase());
@@ -226,7 +228,7 @@ export function renderDocument(d: RenderInput): string {
       </div>
       ${!narrow && qrSvg ? `<div class="qr-box"><a href="${esc(qrTarget ?? '#')}" target="_blank" rel="noopener" title="Scan or click to verify">${qrSvg}<span>Scan to verify</span></a></div>` : ''}
     </footer>
-    ${narrow ? '<div class="tear-feed" aria-hidden="true">—</div>' : ''}
+    ${narrow ? TEAR_FEED_HTML : ''}
   </main>
   <script nonce="${d.nonce}">
     document.getElementById('print').addEventListener('click', function () { window.print(); });
