@@ -213,19 +213,20 @@ export function renderDocument(d: RenderInput): string {
     </section>
     ${body}
     ${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
+    ${narrow && qrSvg ? `<div class="qr-box"><a href="${esc(qrTarget ?? '#')}" target="_blank" rel="noopener" title="Scan or click to verify">${qrSvg}<span>Scan to verify</span></a></div>` : ''}
     <footer>
       <div>
         ${d.voided ? `<p class="voidnote">Voided ${esc(stamp(d.voided.at))}: ${esc(d.voided.reason)}</p>` : ''}
         ${x.issuedBy ? `<p>Issued by <b>${esc(x.issuedBy)}</b></p>` : ''}
         ${x.footer ? `<p>${esc(x.footer)}</p>` : ''}
-        ${d.checkCode ? `<p>Verification Code: <span class="check">${esc(d.checkCode)}</span>${d.verifyUrl ? ` · Verify online at <a href="${esc(qrTarget ?? `https://${d.verifyUrl}`)}" target="_blank" rel="noopener">${esc(d.verifyUrl)}</a>` : ''}</p>` : ''}
+        ${d.checkCode ? `<p>Code: <span class="check">${esc(d.checkCode)}</span>${d.verifyUrl ? ` · <a href="${esc(qrTarget ?? `https://${d.verifyUrl}`)}" target="_blank" rel="noopener">${esc(d.verifyUrl)}</a>` : ''}</p>` : ''}
         ${d.kind === 'STATEMENT' ? '<p><b>Interim statement of account — not an official tax receipt.</b></p>' : ''}
         ${d.kind === 'QUOTATION' ? '<p><b>Official Pro-Forma Quotation — subject to terms &amp; validity stated above.</b></p>' : ''}
-        <p class="credit">Technology created and managed by <a href="https://ecadelgroup.com" target="_blank" rel="noopener">ECADEL GROUP LIMITED</a></p>
+        <p class="credit">Technology by <a href="https://ecadelgroup.com" target="_blank" rel="noopener">ECADEL GROUP LIMITED</a></p>
       </div>
-      ${qrSvg ? `<div class="qr-box"><a href="${esc(qrTarget ?? '#')}" target="_blank" rel="noopener" title="Scan or click to verify">${qrSvg}<span>Scan to verify</span></a></div>` : ''}
+      ${!narrow && qrSvg ? `<div class="qr-box"><a href="${esc(qrTarget ?? '#')}" target="_blank" rel="noopener" title="Scan or click to verify">${qrSvg}<span>Scan to verify</span></a></div>` : ''}
     </footer>
-    ${narrow ? '<p class="tear">· · ·</p>' : ''}
+    ${narrow ? '<div class="tear-feed" aria-hidden="true">—</div>' : ''}
   </main>
   <script nonce="${d.nonce}">
     document.getElementById('print').addEventListener('click', function () { window.print(); });

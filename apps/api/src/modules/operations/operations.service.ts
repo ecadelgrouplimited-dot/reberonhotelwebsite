@@ -1357,7 +1357,7 @@ export class OperationsService {
       ${order.notes ? `<p class="onote">Note: ${esc(order.notes)}</p>` : ''}
       ${
         isKot
-          ? '<p class="tear">· · ·</p>'
+          ? '<div class="tear-feed" aria-hidden="true">—</div>'
           : `<section class="tot">
               ${
                 hasDiscount
@@ -1399,8 +1399,7 @@ export class OperationsService {
       .hero-tot { margin-top: 1mm; padding: 1.5mm .5mm; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .4mm; }
       .ht-l { font-size: 7.5px; font-weight: 800; letter-spacing: .08em; }
       .ht-v { font-size: 13.5px; font-weight: 800; white-space: nowrap; }
-      .ht-m { font-size: 8px; font-weight: 700; text-transform: uppercase; }
-      .tear { margin-top: 7mm; font-size: 7px; text-align: center; letter-spacing: .25em; }`;
+      .ht-m { font-size: 8px; font-weight: 700; text-transform: uppercase; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }

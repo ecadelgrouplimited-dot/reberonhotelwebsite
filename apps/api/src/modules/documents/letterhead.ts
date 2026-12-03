@@ -87,8 +87,7 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
     ${lines.map((l) => `<p>${l}</p>`).join('')}
     ${showHotelFooter ? `<p>${esc(h.footer)}</p>` : ''}
     <p class="lh-web">${o.thermal ? esc(h.website) : `${esc(h.tagline ?? h.name)} · ${esc(h.website)}`}</p>
-    ${o.thermal ? '<p class="tear">· · ·</p>' : ''}
-  </footer>`;
+  </footer>${o.thermal ? '<div class="tear-feed" aria-hidden="true">—</div>' : ''}`;
 }
 
 /**
@@ -122,11 +121,17 @@ export const THERMAL_CSS = `
   .sheet .lh-t { font-size: 9px !important; font-weight: 800 !important; letter-spacing: .05em !important; margin-top: .8mm; }
   .sheet .lh-no { font-size: 10.5px !important; font-weight: 700 !important; }
   .sheet .lh-badge { font-size: 8px !important; padding: 1px 6px !important; margin-top: 2px !important; border-radius: 999px !important; border: 1px solid #000 !important; }
-  .sheet .lh-foot { margin-top: 2mm !important; padding-top: 1.5mm !important; border-top: 1px dashed #000 !important; }
-  .sheet .tear { margin-top: 5mm !important; font-size: 7px !important; text-align: center !important; letter-spacing: .25em !important; }
-  .sheet .qr { margin-top: 1.5mm !important; }
-  .sheet .qr svg, .sheet .qr-box svg { width: 20mm !important; height: 20mm !important; }
-  .sheet .qr span, .sheet .qr-box span { font-size: 7.5px !important; }
+  .sheet .lh-foot, .sheet footer { margin-top: 1.5mm !important; padding-top: 1.2mm !important; border-top: 1px dashed #000 !important; display: block !important; text-align: center !important; }
+  .sheet .lh-foot p, .sheet footer p, .sheet .credit { font-size: 7.5px !important; line-height: 1.22 !important; margin: 0 0 .6mm !important; text-align: center !important; }
+  .sheet .check { font-size: 7.5px !important; padding: 0 2px !important; }
+  .sheet .note { margin: 1.2mm 0 !important; padding: .8mm 1.2mm !important; border-left: 2px solid #000 !important; font-size: 8.5px !important; line-height: 1.2 !important; }
+  /* Physical POS58 head-to-tear-bar distance (~24 mm): a visible black glyph 28 mm below the footer
+     prevents Windows GDI drivers from cropping bottom whitespace, pushing the entire slip & QR code
+     completely out above the metal tear teeth before the motor stops. */
+  .sheet .tear-feed { display: none !important; }
+  .sheet .qr, .sheet .qr-box { margin: 1.8mm auto 1.2mm !important; text-align: center !important; }
+  .sheet .qr svg, .sheet .qr-box svg { width: 19mm !important; height: 19mm !important; padding: .8mm !important; border: 1px solid #000 !important; border-radius: 3px !important; }
+  .sheet .qr span, .sheet .qr-box span { font-size: 7px !important; margin-top: .6mm !important; }
   .sheet .void span { opacity: .18; }
   /* Receipts/Invoices (render.ts) — hierarchical stacked blocks, never clipped */
   .sheet header { border-bottom: 1px solid #000 !important; padding-bottom: 1.5mm !important; }
@@ -160,7 +165,8 @@ export const THERMAL_CSS = `
   .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
   @media print {
     html, body { width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; background: #fff !important; }
-    .sheet { width: 44mm !important; max-width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: .5mm .5mm 2mm !important; }
+    .sheet { width: 44mm !important; max-width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: .5mm .5mm 1mm !important; }
+    .sheet .tear-feed { display: block !important; margin-top: 28mm !important; padding: 0 !important; font-size: 8px !important; line-height: 1 !important; font-weight: 700 !important; text-align: center !important; color: #000 !important; }
   }
 `;
 

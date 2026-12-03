@@ -396,13 +396,13 @@ export function printOfflineSlip(s: OfflineSlip) {
   .li{padding:1mm 0 1mm 1.8mm;border-left:2px solid #000;border-bottom:1px dotted #000;margin-bottom:.8mm}.nm{font-weight:800;font-size:9.5px}.am{display:flex;flex-wrap:wrap;justify-content:space-between;gap:1mm;font-size:9px}.am b{white-space:nowrap}
   .n{font-size:8.5px;font-weight:700}.tot{border-top:1.5px solid #000;border-bottom:1.5px solid #000;padding:1.5mm .5mm;margin-top:1.2mm;text-align:center}.tot span{display:block;font-size:7.5px;font-weight:800}.tot b{display:block;font-size:13px;font-weight:800}
   ${slipWidthCss()}
-  .box{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:2px;margin-top:4px;text-align:center;font-size:8px}.tear{margin-top:7mm;font-size:7px;text-align:center;letter-spacing:.25em}</style></head><body><main class="sheet">
+  .box{border-top:1px dashed #000;border-bottom:1px dashed #000;padding:2px;margin-top:4px;text-align:center;font-size:8px}.tear-feed{margin-top:28mm;font-size:8px;font-weight:700;text-align:center}</style></head><body><main class="sheet">
   <h1>${esc(brandNow().name)}</h1>${brandNow().address ? `<p>${esc(brandNow().address!)}</p>` : ''}${brandNow().phone ? `<p>${esc(brandNow().phone!)}</p>` : ''}<p><b>${esc(s.outlet)}</b></p>
   <div class="where">${esc(s.where)}</div><p>${esc(s.ref)} · ${when}</p><p>Server: ${esc(s.servedBy)}</p>
   <div>${rows}</div>${BigInt(s.discount) > 0n ? `<div class="am"><span>Discount</span><b>−${fmt(s.discount)}</b></div>` : ''}<div class="tot"><span>${s.paid ? 'AMOUNT PAID' : 'TOTAL DUE'}</span><b>${fmt(s.total)}</b></div>
   ${s.paid ? `<p>Paid · ${esc(s.paid.replace('_', ' ').toLowerCase())}</p>` : '<p>Not yet paid</p>'}
   <div class="box">PROVISIONAL — recorded offline. Official receipt issues on sync.</div>
-  <p class="tear">· · ·</p>
+  <div class="tear-feed" aria-hidden="true">—</div>
   </main><script>onload=()=>{print();setTimeout(()=>close(),400)}</script></body></html>`;
   // Print right here from a hidden frame — no popup to block or close.
   const frame = document.createElement('iframe');

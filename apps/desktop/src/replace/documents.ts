@@ -63,7 +63,7 @@ async function printInWindow(url: string) {
     const { html, title } = await fetchDoc(url);
     // A narrow slip on a till whose paper width is pinned (POS → paper width).
     const pinned = slipWidthCss();
-    const ready = pinned && /\.sheet\b[^{]*\{[^}]*width:\s*72mm/.test(html) ? html.replace(/<\/head>/i, `<style>${pinned}</style></head>`) : html;
+    const ready = pinned && /\.sheet\b[^{]*\{[^}]*width:\s*(?:44|72|74)mm/.test(html) ? html.replace(/<\/head>/i, `<style>${pinned}</style></head>`) : html;
     await native.openPrint(printableHtml(ready), title, true);
     toast.dismiss(id);
     // A PDF copy in the filing folder, when this kind is switched on.
