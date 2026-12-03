@@ -614,6 +614,27 @@ export class OperationsService {
     return this.mapOrder(created);
   }
 
+  /**
+   * Active-bill ownership guardrail: an open bill can only be edited, added to, or voided
+   * by whoever is currently serving it (including after a shift handover) or a manager (`pos:manage`).
+   */
+  private assertCanModifyBill(
+    order: { orderNumber: string; servedById: string | null; servedByName: string | null },
+    actor: AuthUser,
+    action: 'edit' | 'add items to' | 'void',
+  ) {
+    if (has(actor, 'pos:manage')) return;
+    const isOwner = order.servedById
+      ? order.servedById === actor.id
+      : Boolean(order.servedByName && order.servedByName === actor.name);
+    if (!isOwner) {
+      const owner = order.servedByName || 'the person who opened it';
+      throw forbidden(
+        `Only ${owner} (who serves ${order.orderNumber}) or a manager can ${action} this bill. Ask them to hand it over first.`,
+      );
+    }
+  }
+
   async appendOrderItems(
     orderId: string,
     input: z.infer<typeof zAppendPosOrderItemsInput>,
@@ -628,6 +649,7 @@ export class OperationsService {
     if (existing.documentId || existing.folioLineId) {
       throw badRequest('This order is already settled. Create a new order instead.');
     }
+    this.assertCanModifyBill(existing, actor, 'add items to');
 
     const dbItems = await this.prisma.posItem.findMany({
       where: { id: { in: input.items.map((x) => x.itemId) } },
@@ -837,6 +859,7 @@ export class OperationsService {
     if (existing.documentId || existing.folioLineId) {
       throw badRequest('Cannot edit a bill after payment has already been confirmed and settled');
     }
+    this.assertCanModifyBill(existing, actor, 'edit');
 
     let nextSubtotal = existing.subtotalMinor;
     let replacementLines:
@@ -1036,6 +1059,12 @@ export class OperationsService {
       include: { outlet: true, items: { include: { item: true } } },
     });
     if (!before) throw notFound('POS Order');
+    if (status === 'CANCELLED') {
+      if (before.documentId || before.folioLineId) {
+        throw badRequest('Cannot void a bill after payment has already been settled');
+      }
+      this.assertCanModifyBill(before, actor, 'void');
+    }
 
     const updated = await this.prisma.posOrder.update({
       where: { id },
@@ -1286,14 +1315,18 @@ export class OperationsService {
         ? `SETTLED POS BILL`
         : `GUEST BILL / INVOICE (UNPAID)`;
     let qrHtml = '';
-    // Only print a verification QR on settled bills that have an official issued receipt.
-    if (!isKot && order.documentId) {
-      const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
-      if (doc) {
-        const chk = this.docs.checkCode(doc.number);
-        const qrTarget = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(chk)}`;
-        qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 76)}<span>Scan to verify receipt</span></div>`;
+    if (!isKot) {
+      let qrTarget = order.orderNumber;
+      let qrLabel = `Bill ${order.orderNumber}`;
+      if (order.documentId) {
+        const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
+        if (doc) {
+          const chk = this.docs.checkCode(doc.number);
+          qrTarget = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(chk)}`;
+          qrLabel = 'Scan to verify receipt';
+        }
       }
+      qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 72)}<span>${esc(qrLabel)}</span></div>`;
     }
     const hotel = await loadHotel(this.prisma);
     // Amounts on the lines without the currency (it's on the total): shorter, so they always fit.
@@ -1351,10 +1384,10 @@ export class OperationsService {
       .mr { display: flex; flex-direction: column; min-width: 0; }
       .mk { font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; line-height: 1.1; }
       .mv { font-size: 8.5px; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
-      ul.items { list-style: none; margin: 1.2mm 0; padding: 0; }
-      .li { padding: 1.2mm 0 1.2mm 1.8mm; border-left: 2px solid #000; border-bottom: 1px dotted #000; margin-bottom: .8mm; }
-      .nm { font-weight: 800; font-size: 9.5px; line-height: 1.2; }
-      .am { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5mm 1.5mm; margin-top: .3mm; font-size: 9px; }
+      ul.items { list-style: none; margin: .8mm 0; padding: 0; }
+      .li { padding: .65mm 0 .65mm 1.5mm; border-left: 2px solid #000; border-bottom: 1px dotted #000; margin-bottom: .35mm; }
+      .nm { font-weight: 800; font-size: 9px; line-height: 1.18; }
+      .am { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4mm 1.5mm; margin-top: .2mm; font-size: 8.5px; }
       .am b { font-weight: 800; white-space: nowrap; }
       .kq { display: flex; align-items: baseline; gap: 1.2mm; font-size: 11px; line-height: 1.2; }
       .qty { font-weight: 800; white-space: nowrap; }

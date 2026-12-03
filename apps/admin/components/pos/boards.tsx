@@ -9,6 +9,7 @@ import {
   Edit3,
   FileText,
   Flame,
+  Lock,
   PlusCircle,
   Printer,
   Receipt,
@@ -183,6 +184,7 @@ export function KitchenBoard({
 export function BillCard({
   order: o,
   now,
+  canModify = true,
   onCharge,
   onRound,
   onEdit,
@@ -190,6 +192,8 @@ export function BillCard({
 }: {
   order: PosOrderDTO;
   now: number;
+  /** False when another staff member owns this unpaid bill and the viewer is not a manager. */
+  canModify?: boolean;
   onCharge: () => void;
   onRound: () => void;
   onEdit: () => void;
@@ -267,27 +271,41 @@ export function BillCard({
 
       {open ? (
         <>
-          <div className="mt-2.5 grid grid-cols-[1fr_auto_auto] gap-1.5">
-            <Button size="touch" variant="primary" icon={<CreditCard className="size-3.5" />} onClick={onCharge}>
-              Charge
-            </Button>
-            <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={onRound} title="Add a round">
-              Round
-            </Button>
-            <Button size="touch" variant="secondary" icon={<Edit3 className="size-3.5" />} onClick={onEdit} title="Edit bill" aria-label="Edit bill" />
-          </div>
+          {canModify ? (
+            <div className="mt-2.5 grid grid-cols-[1fr_auto_auto] gap-1.5">
+              <Button size="touch" variant="primary" icon={<CreditCard className="size-3.5" />} onClick={onCharge}>
+                Charge
+              </Button>
+              <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={onRound} title="Add a round">
+                Round
+              </Button>
+              <Button size="touch" variant="secondary" icon={<Edit3 className="size-3.5" />} onClick={onEdit} title="Edit bill" aria-label="Edit bill" />
+            </div>
+          ) : (
+            <div className="mt-2.5 space-y-1.5">
+              <Button size="touch" variant="primary" className="w-full" icon={<CreditCard className="size-3.5" />} onClick={onCharge}>
+                Charge
+              </Button>
+              <p className="flex items-center gap-1 rounded-lg border border-line bg-surface-2/60 px-2 py-1 text-[10.5px] text-fg-muted">
+                <Lock className="size-3 shrink-0" />
+                <span className="truncate">Owned by {o.servedByName || 'another server'} · handover to edit</span>
+              </p>
+            </div>
+          )}
           <div className="mt-2 flex items-center justify-between">
             <div className="flex gap-1">
               <SlipButton onClick={() => printPosSlip(o.id, 'BILL')} icon={FileText} label="Bill" />
               <SlipButton onClick={() => printPosSlip(o.id, 'KOT')} icon={Printer} label="KOT" />
             </div>
-            <button
-              type="button"
-              onClick={onVoid}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-fg-subtle hover:text-danger"
-            >
-              <Ban className="size-3" /> Void
-            </button>
+            {canModify && (
+              <button
+                type="button"
+                onClick={onVoid}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-fg-subtle hover:text-danger"
+              >
+                <Ban className="size-3" /> Void
+              </button>
+            )}
           </div>
         </>
       ) : (

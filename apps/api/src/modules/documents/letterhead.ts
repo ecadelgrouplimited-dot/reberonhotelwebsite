@@ -107,8 +107,9 @@ export const THERMAL_CSS = `
      Windows driver offset) with ZERO right-edge clipping, and scales cleanly when pinned wider. */
   @page { size: auto; margin: 0; }
   body { font: 9.5px/1.28 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
-  .sheet { width: 44mm !important; max-width: 44mm !important; padding: 1.5mm 1mm 2mm !important; }
+  .sheet { width: 44mm !important; max-width: 44mm !important; padding: 1.5mm 1mm 2mm !important; overflow: visible !important; height: auto !important; min-height: 0 !important; }
   .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: break-word; word-break: break-word; box-shadow: none !important; }
+  .sheet .li, .sheet .hero-tot, .sheet .qr, .sheet .qr-box, .sheet .lh-foot, .sheet footer, .sheet .amount, .sheet .total { break-inside: avoid; page-break-inside: avoid; }
   .sheet svg { max-width: 100%; height: auto; }
   .sheet table { width: 100%; table-layout: fixed; }
   /* Tier 1 — Centered pyramid brand crown */
@@ -122,9 +123,9 @@ export const THERMAL_CSS = `
   .sheet .lh-no { font-size: 10.5px !important; font-weight: 700 !important; }
   .sheet .lh-badge { font-size: 8px !important; padding: 1px 6px !important; margin-top: 2px !important; border-radius: 999px !important; border: 1px solid #000 !important; }
   .sheet .lh-foot { margin-top: 2mm !important; padding-top: 1.5mm !important; border-top: 1px dashed #000 !important; }
-  .sheet .tear { margin-top: 7mm !important; font-size: 7px !important; text-align: center !important; letter-spacing: .25em !important; }
-  .sheet .qr { margin-top: 2mm !important; }
-  .sheet .qr svg, .sheet .qr-box svg { width: 22mm !important; height: 22mm !important; }
+  .sheet .tear { margin-top: 5mm !important; font-size: 7px !important; text-align: center !important; letter-spacing: .25em !important; }
+  .sheet .qr { margin-top: 1.5mm !important; }
+  .sheet .qr svg, .sheet .qr-box svg { width: 20mm !important; height: 20mm !important; }
   .sheet .qr span, .sheet .qr-box span { font-size: 7.5px !important; }
   .sheet .void span { opacity: .18; }
   /* Receipts/Invoices (render.ts) — hierarchical stacked blocks, never clipped */
@@ -158,8 +159,8 @@ export const THERMAL_CSS = `
   .sheet svg [fill]:not([fill="none"]):not([fill="#fff"]):not([fill="#ffffff"]):not([fill="#FFF"]):not([fill="#FFFFFF"]):not([fill="white"]) { fill: #000 !important; }
   .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
   @media print {
-    html, body { width: 44mm !important; margin: 0 !important; background: #fff !important; }
-    .sheet { width: 44mm !important; max-width: 44mm !important; margin: 0 !important; padding: .5mm .5mm 2mm !important; }
+    html, body { width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; background: #fff !important; }
+    .sheet { width: 44mm !important; max-width: 44mm !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: .5mm .5mm 2mm !important; }
   }
 `;
 

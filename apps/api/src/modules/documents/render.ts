@@ -96,7 +96,8 @@ export function renderDocument(d: RenderInput): string {
           : ''
       }
       <dl class="facts">
-        ${x.payment ? `<div><dt>Purpose</dt><dd>${esc(x.payment.purpose)}</dd></div><div><dt>Payment Method</dt><dd>${esc(x.payment.method)}${x.payment.reference ? ` · Ref: ${esc(x.payment.reference)}` : ''}</dd></div>` : ''}
+        ${x.payment && !(x.lines && x.lines.length > 0) ? `<div><dt>Purpose</dt><dd>${esc(x.payment.purpose)}</dd></div>` : ''}
+        ${x.payment ? `<div><dt>Payment Method</dt><dd>${esc(x.payment.method)}${x.payment.reference ? ` · Ref: ${esc(x.payment.reference)}` : ''}</dd></div>` : ''}
         ${x.reservation ? `<div><dt>Balance after this payment</dt><dd><b>${esc(money(BigInt(x.totals.balanceMinor) > 0n ? x.totals.balanceMinor : '0', cur))}</b></dd></div>` : ''}
       </dl>`;
 

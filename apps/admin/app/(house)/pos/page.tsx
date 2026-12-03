@@ -93,7 +93,7 @@ interface CartLine {
   notes: string;
 }
 
-type View = 'SELL' | 'TABLES' | 'BILLS' | 'KITCHEN';
+type View = 'SELL' | 'TABLES' | 'BILLS' | 'KITCHEN' | 'MY_SALES';
 type BillFilter = 'OPEN' | 'PAID' | 'ALL';
 
 const OUTLET_ICON: Record<PosOutletType, LucideIcon> = {
@@ -142,8 +142,9 @@ export default function PosPage() {
   const [reservationId, setReservationId] = useState('');
   const [cashTendered, setCashTendered] = useState('');
 
-  // Bills
+  // Bills & My sales
   const [billFilter, setBillFilter] = useState<BillFilter>('OPEN');
+  const [myFilter, setMyFilter] = useState<BillFilter>('PAID');
   const [billLayout, setBillLayout] = useState<'CARDS' | 'TABLE'>('CARDS');
   const [orderSearch, setOrderSearch] = useState('');
 
@@ -294,9 +295,39 @@ export default function PosPage() {
   }, [kitchenQueue, till]);
   const sumUgx = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'UGX').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
+  const sumUsd = (list: PosOrderDTO[]) =>
+    list.filter((o) => o.currency === 'USD').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const paidTodayUgx = sumUgx(paidToday);
   const waitingUgx = sumUgx(openTabs);
   const readyCount = kitchenQueue.filter((o) => o.status === 'READY').length;
+
+  // Individual server ownership & My Sales metrics (never mix UGX & USD).
+  const isMyBill = (o: PosOrderDTO) =>
+    o.servedById ? o.servedById === me.id : Boolean(o.servedByName && o.servedByName === me.name);
+  const canModifyBill = (o: PosOrderDTO) => canManageTables || isMyBill(o);
+  const myOrders = useMemo(() => (orders ?? []).filter(isMyBill), [orders, me.id, me.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const myOpenTabs = useMemo(() => openTabs.filter(isMyBill), [openTabs, me.id, me.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const myPaidToday = useMemo(() => paidToday.filter(isMyBill), [paidToday, me.id, me.name]); // eslint-disable-line react-hooks/exhaustive-deps
+  const myVoidedToday = useMemo(
+    () => myOrders.filter((o) => o.status === 'CANCELLED' && businessDay(o.createdAt) === today).length,
+    [myOrders, today],
+  );
+  const myPaidTodayUgx = sumUgx(myPaidToday);
+  const myPaidTodayUsd = sumUsd(myPaidToday);
+  const myWaitingUgx = sumUgx(myOpenTabs);
+  const myMethodTotals = useMemo(() => {
+    const map = new Map<PosPaymentMethod, bigint>();
+    for (const o of myPaidToday) {
+      if (o.currency !== 'UGX') continue;
+      map.set(o.paymentMethod, (map.get(o.paymentMethod) ?? 0n) + BigInt(o.totalMinor));
+    }
+    return [...map.entries()].sort((a, b) => (a[1] < b[1] ? 1 : -1));
+  }, [myPaidToday]);
+  const myBills = useMemo(
+    () => (myFilter === 'OPEN' ? myOpenTabs : myFilter === 'PAID' ? myPaidToday : myOrders),
+    [myFilter, myOpenTabs, myPaidToday, myOrders],
+  );
+  const editableOpenTabs = useMemo(() => openTabs.filter(canModifyBill), [openTabs, canManageTables, me.id, me.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const prepTarget = (o: PosOrderDTO) =>
     Math.max(10, ...o.items.map((i) => menuById.get(i.itemId)?.prepMinutes ?? 0));
@@ -535,6 +566,10 @@ export default function PosPage() {
   };
 
   const startRound = (o: PosOrderDTO) => {
+    if (!canModifyBill(o)) {
+      toast.error(`Only ${o.servedByName || 'the server'} or a manager can add items to ${o.orderNumber}. Ask them to hand it over first.`);
+      return;
+    }
     resetTicket();
     setTargetOpenOrder(o);
     setCurrency(o.currency);
@@ -546,6 +581,10 @@ export default function PosPage() {
   };
 
   const editBill = (o: PosOrderDTO) => {
+    if (!canModifyBill(o)) {
+      toast.error(`Only ${o.servedByName || 'the server'} or a manager can edit ${o.orderNumber}. Ask them to hand it over first.`);
+      return;
+    }
     resetTicket();
     setEditingOpenOrder(o);
     setCurrency(o.currency);
@@ -722,6 +761,10 @@ export default function PosPage() {
   });
 
   const voidBill = async (o: PosOrderDTO) => {
+    if (!canModifyBill(o)) {
+      toast.error(`Only ${o.servedByName || 'the server'} or a manager can void ${o.orderNumber}. Ask them to hand it over first.`);
+      return;
+    }
     const ok = await confirm({
       title: `Void ${o.orderNumber}?`,
       body: `${o.tableOrRoom || 'Counter'} · ${money(o.totalMinor, o.currency)}. The bill is cancelled and kept in the record; this cannot be undone.`,
@@ -753,6 +796,7 @@ export default function PosPage() {
     { id: 'TABLES', label: 'Tables', icon: Armchair, count: (tables ?? []).filter((t) => t.openBills.length).length || undefined },
     { id: 'BILLS', label: 'Bills', icon: Receipt, count: openTabs.length || undefined },
     { id: 'KITCHEN', label: 'Kitchen', icon: ChefHat, count: kitchenQueue.length || undefined, hot: readyCount > 0 },
+    { id: 'MY_SALES', label: 'My sales', icon: UserRound, count: myOpenTabs.length || undefined },
   ];
 
   return (
@@ -915,6 +959,118 @@ export default function PosPage() {
           />
           </div>
         )
+      ) : view === 'MY_SALES' ? (
+        <div className="space-y-3">
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className="card p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">My paid today · {me.name}</p>
+              <p className="mt-1 font-display text-2xl font-extrabold tabular">{money(myPaidTodayUgx, 'UGX')}</p>
+              {myPaidTodayUsd > 0n && (
+                <p className="font-mono text-xs font-bold text-fg-muted tabular">{money(myPaidTodayUsd, 'USD')}</p>
+              )}
+              <p className="mt-0.5 text-[11px] text-fg-muted">
+                {myPaidToday.length} settled bill{myPaidToday.length === 1 ? '' : 's'}
+              </p>
+              {myMethodTotals.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {myMethodTotals.map(([m, amt]) => (
+                    <span key={m} className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-fg-muted tabular">
+                      {PAYMENT_LABELS[m]} · {money(amt, 'UGX')}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="card flex flex-col justify-between p-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">My open bills</p>
+                <p className="mt-1 font-display text-2xl font-extrabold tabular">{money(myWaitingUgx, 'UGX')}</p>
+                <p className="mt-0.5 text-[11px] text-fg-muted">
+                  {myOpenTabs.length} bill{myOpenTabs.length === 1 ? '' : 's'} waiting payment
+                </p>
+              </div>
+              {myOpenTabs.length > 0 && (
+                <div className="mt-2">
+                  <Button size="sm" variant="secondary" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
+                    Hand over my bills
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="card flex flex-col justify-between p-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">Activity today</p>
+                <p className="mt-1 font-display text-2xl font-extrabold tabular">
+                  {myPaidToday.length + myOpenTabs.length}
+                </p>
+                <p className="mt-0.5 text-[11px] text-fg-muted">
+                  {myVoidedToday > 0 ? `${myVoidedToday} voided today` : 'No voided bills today'}
+                </p>
+              </div>
+              <div className="mt-2">
+                <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setView('SELL')}>
+                  New bill
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[12px] font-semibold">
+              {(
+                [
+                  ['PAID', `Paid today (${myPaidToday.length})`],
+                  ['OPEN', `My open (${myOpenTabs.length})`],
+                  ['ALL', `All mine (${myOrders.length})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMyFilter(id)}
+                  className={cn(
+                    'rounded-md px-3 py-1.5 transition',
+                    myFilter === id ? 'bg-fg text-bg' : 'text-fg-muted hover:text-fg',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!myBills.length ? (
+            <div className="card">
+              <Empty
+                icon={<UserRound className="size-5" />}
+                title={myFilter === 'OPEN' ? 'You have no open bills' : 'No sales recorded under your name yet'}
+                body="Every bill you ring up (or receive via shift handover) appears here."
+                action={
+                  <Button variant="primary" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setView('SELL')}>
+                    Start selling
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+              {myBills.map((o) => (
+                <BillCard
+                  key={o.id}
+                  order={o}
+                  now={now}
+                  canModify={canModifyBill(o)}
+                  onCharge={() => setSettleOrder(o)}
+                  onRound={() => startRound(o)}
+                  onEdit={() => editBill(o)}
+                  onVoid={() => voidBill(o)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       ) : view === 'BILLS' ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -978,6 +1134,7 @@ export default function PosPage() {
                   key={o.id}
                   order={o}
                   now={now}
+                  canModify={canModifyBill(o)}
                   onCharge={() => setSettleOrder(o)}
                   onRound={() => startRound(o)}
                   onEdit={() => editBill(o)}
@@ -1037,9 +1194,11 @@ export default function PosPage() {
                             <div className="inline-flex items-center gap-1">
                               {open && (
                                 <>
-                                  <Button size="sm" variant="ghost" icon={<Edit3 className="size-3" />} onClick={() => editBill(o)}>
-                                    Edit
-                                  </Button>
+                                  {canModifyBill(o) && (
+                                    <Button size="sm" variant="ghost" icon={<Edit3 className="size-3" />} onClick={() => editBill(o)}>
+                                      Edit
+                                    </Button>
+                                  )}
                                   <Button size="sm" variant="primary" onClick={() => setSettleOrder(o)}>
                                     Charge
                                   </Button>
@@ -1357,19 +1516,21 @@ export default function PosPage() {
               </header>
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5">
-                {/* Open bills: compact wrapped chips (no horizontal scrollbar) */}
-                {!ticketLocked && openTabs.length > 0 && (
+                {/* Open bills: compact wrapped chips (only your own bills unless manager) */}
+                {!ticketLocked && editableOpenTabs.length > 0 && (
                   <div>
                     <div className="mb-1 flex items-center justify-between">
-                      <p className="text-[11px] font-semibold text-fg-muted">Add to open bill</p>
-                      {openTabs.length > 4 && (
-                        <button type="button" onClick={() => { setView('BILLS'); setBillFilter('OPEN'); }} className="text-[10.5px] font-semibold text-accent hover:underline">
-                          All {openTabs.length} →
+                      <p className="text-[11px] font-semibold text-fg-muted">
+                        {canManageTables ? 'Add to open bill' : 'My open bills'}
+                      </p>
+                      {editableOpenTabs.length > 4 && (
+                        <button type="button" onClick={() => { setView(canManageTables ? 'BILLS' : 'MY_SALES'); if (canManageTables) setBillFilter('OPEN'); else setMyFilter('OPEN'); }} className="text-[10.5px] font-semibold text-accent hover:underline">
+                          All {editableOpenTabs.length} →
                         </button>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {openTabs.slice(0, 4).map((o) => (
+                      {editableOpenTabs.slice(0, 4).map((o) => (
                         <div key={o.id} className="flex items-stretch overflow-hidden rounded-lg border border-amber-500/40 bg-amber-500/8">
                           <button type="button" onClick={() => startRound(o)} className="px-2 py-1 text-left hover:bg-amber-500/15">
                             <span className="block text-[11.5px] font-bold leading-tight">{o.tableOrRoom || o.orderNumber}</span>

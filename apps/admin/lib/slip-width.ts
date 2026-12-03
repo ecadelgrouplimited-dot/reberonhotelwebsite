@@ -57,15 +57,27 @@ export function slipWidthCss(): string {
   return `@media print { html, body, .sheet { width: ${w}mm !important; max-width: ${w}mm !important; margin: 0 !important; } } .sheet { width: ${w}mm !important; max-width: ${w}mm !important; }`;
 }
 
-/** Apply to a loaded document (the House's print frame). CSSOM is allowed under the document's CSP. */
+/** Apply width + exact dynamic roll height to a loaded thermal slip so long bills never clip. */
 export function applySlipWidth(doc: Document) {
-  const css = slipWidthCss();
-  const sheet = doc.querySelector('.sheet');
-  if (!css || !sheet || sheet.getBoundingClientRect().width > 420) return; // A4 documents are left alone
+  const sheet = doc.querySelector<HTMLElement>('.sheet');
+  if (!sheet || sheet.getBoundingClientRect().width > 420) return; // A4 documents are left alone
   const target = doc.styleSheets[doc.styleSheets.length - 1] as CSSStyleSheet | undefined;
   if (!target) return;
+  const w = getSlipWidth();
+  const contentMm = w === 'fit' ? 44 : Number(w);
+  const paperMm = contentMm <= 48 ? 58 : 80;
   try {
-    target.insertRule(`@media print { html, body, .sheet { width: ${getSlipWidth()}mm !important; max-width: ${getSlipWidth()}mm !important; margin: 0 !important; } }`, target.cssRules.length);
+    if (w !== 'fit') {
+      target.insertRule(
+        `@media print { html, body, .sheet { width: ${contentMm}mm !important; max-width: ${contentMm}mm !important; margin: 0 !important; } }`,
+        target.cssRules.length,
+      );
+      sheet.style.width = `${contentMm}mm`;
+      sheet.style.maxWidth = `${contentMm}mm`;
+    }
+    // Measure actual rendered height (96 CSS px = 25.4 mm) + 12 mm tear buffer, capped at POS58 max roll (3200 mm).
+    const heightMm = Math.min(3200, Math.max(80, Math.ceil((sheet.scrollHeight * 25.4) / 96) + 12));
+    target.insertRule(`@page { size: ${paperMm}mm ${heightMm}mm; margin: 0; }`, target.cssRules.length);
   } catch {
     /* a browser that refuses: the slip still fits the 44 mm safe-zone */
   }
