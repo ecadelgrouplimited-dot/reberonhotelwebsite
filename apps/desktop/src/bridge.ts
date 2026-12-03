@@ -385,11 +385,26 @@ export async function installBridge(): Promise<DesktopInfo> {
     window.addEventListener('rb:till', (e) => void invoke('set_till', { on: !!(e as CustomEvent<unknown>).detail }).catch(() => undefined));
   }
   if (window.self === window.top) {
-    // Full screen (kiosk or till mode): no title bar.
+    // Till mode (full screen, locked till): no title bar at all. A kiosk is full screen too but
+    // keeps its title bar — without it nobody could reach This computer (printers, updates, or
+    // turning kiosk off).
     const win = getCurrentWindow();
-    const sync = () => void win.isFullscreen().then((f) => document.documentElement.classList.toggle('rb-fullscreen', f)).catch(() => undefined);
+    const tillOn = () => {
+      try {
+        return !!localStorage.getItem('rb-till');
+      } catch {
+        return false;
+      }
+    };
+    const sync = () =>
+      void win
+        .isFullscreen()
+        .then((f) => document.documentElement.classList.toggle('rb-chromeless', f && tillOn()))
+        .catch(() => undefined);
     sync();
     void win.onResized(sync);
+    window.addEventListener('rb:till', () => setTimeout(sync, 50));
+    window.addEventListener('storage', sync);
   }
 
   // From Rust: the tray, the global shortcut, reberon:// links.

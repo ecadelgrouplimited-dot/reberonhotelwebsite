@@ -85,7 +85,7 @@ const CAPABILITY_MODULES = [
     icon: BedDouble,
     accent: 'text-amber-500',
     features: [
-      'Live availability for Elgon View King, Sipi Twin, Coffee Terrace Family & Summit Suite',
+      'Live availability and prices for every room, for your dates',
       'Instant 48-hour complimentary reservation hold with official RB-XXXXX code',
       'Direct links to your Stay Voucher, .ics calendar export, and online deposit checkout',
     ],
@@ -99,7 +99,7 @@ const CAPABILITY_MODULES = [
     badge: '04 · Front Desk & POS',
     title: 'In-Stay Service Requests & Highland POS Dining',
     description:
-      'Already booked or in-house? Submit live guest requests straight into the Front Desk queue — from late check-out and extra beds to private Sipi Falls rangers and Highland Restaurant river trout & Arabica coffee orders.',
+      'Already booked or in-house? Submit live guest requests straight into the Front Desk queue — from late check-out and extra beds to private Sipi Falls rangers and orders from the restaurant.',
     icon: BellRing,
     accent: 'text-amber-500',
     features: [
@@ -109,7 +109,7 @@ const CAPABILITY_MODULES = [
     ],
     actions: [
       { label: 'Request Late Check-Out', prompt: 'I would like to request a late check-out for my reservation.' },
-      { label: 'Explore POS Dining & Trout', prompt: 'Show me the Highland Restaurant menu, Mount Elgon trout, and Arabica coffee.' },
+      { label: 'See the restaurant menu', prompt: 'What is on the restaurant menu, and when is it open?' },
     ],
   },
   {
@@ -165,8 +165,8 @@ const HOW_IT_WORKS_STEPS = [
     title: 'Choose Action Tabs or Smart Chips',
     subtitle: 'Compact, Zero "Blur-Blur" Design',
     description:
-      'Skip long typing. Switch between the Chat view, the zero-typing Quick Actions center, or your live Activity & Docs dossier — or tap contextual follow-up chips under any response.',
-    ctaLabel: 'Open Quick Actions Center',
+      'Skip typing: dial *247# for Sipi’s menu — numbered choices from a room to a confirmed booking, like USSD on any phone. Or chat, or open your Activity & Docs.',
+    ctaLabel: 'Open the menu *247#',
     onClick: () => triggerConcierge({ open: true, tab: 'actions' }),
   },
   {
@@ -203,16 +203,16 @@ const PROMPT_PLAYBOOK = [
     category: 'Suites, Quotes & 48h Holds',
     items: [
       { label: 'Compare all suites & nightly rates', prompt: 'Show available suites and rates for this upcoming weekend in a table.' },
-      { label: 'Calculate a 2-night quote for Elgon View King', prompt: 'Calculate a 2-night stay quote for the Elgon View King suite.' },
-      { label: 'Place a 48-hour complimentary suite hold', prompt: 'I want to place a 48-hour complimentary hold for the Elgon View King suite.' },
-      { label: 'Inspect the Summit Suite floor plan & specs', prompt: 'Show me full details and amenities for the Summit Suite.' },
+      { label: 'A 2-night quote for this weekend', prompt: 'What would 2 nights this weekend cost, for two adults?' },
+      { label: 'Hold a room for 48 hours', prompt: 'I want to place a 48-hour complimentary hold on a room.' },
+      { label: 'Which room suits a family?', prompt: 'Which room suits a family of four, and what does it have?' },
     ],
   },
   {
     category: 'In-Stay Requests, Dining & Trails',
     items: [
       { label: 'Request late check-out for my stay', prompt: 'Submit a late check-out request for my reservation.' },
-      { label: 'See Highland Restaurant & River Trout menu', prompt: 'Show me the Highland Restaurant menu, Mount Elgon trout, and Arabica coffee.' },
+      { label: 'See the restaurant menu', prompt: 'What is on the restaurant menu, and when is it open?' },
       { label: 'Plan a guided Sipi Falls 3-waterfall hike', prompt: 'Show the Sipi Falls waterfall hike and Mount Elgon trekking options.' },
       { label: 'Book a private 4x4 transfer from Entebbe', prompt: 'Arrange a private 4x4 sanctuary transfer from Entebbe Airport.' },
     ],
@@ -358,7 +358,7 @@ export function ConciergeShowcase() {
                       <Zap className="size-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-mist-50">Open Zero-Typing Quick Actions</div>
+                      <div className="text-xs font-semibold text-mist-50">Open Sipi’s menu *247#</div>
                       <div className="text-[11px] text-fg-muted">48h suite hold, late check-out request & document verify</div>
                     </div>
                   </div>
@@ -381,7 +381,7 @@ export function ConciergeShowcase() {
                     </div>
                     <div>
                       <div className="text-xs font-semibold text-mist-50">Live Suite Availability & 48h Hold</div>
-                      <div className="text-[11px] text-fg-muted">Check Elgon View King, Sipi Twin & Summit Suite</div>
+                      <div className="text-[11px] text-fg-muted">Every room, live prices for your dates</div>
                     </div>
                   </div>
                   <ArrowUpRight className="size-4 text-fg-muted group-hover:text-sky-400 transition-colors" />

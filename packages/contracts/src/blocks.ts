@@ -185,7 +185,7 @@ export const BLOCKS: BlockDefinition[] = [
     icon: 'building',
     resolves: true,
     variants: [
-      { value: 'slider', label: 'Slider (swipe / drag)' },
+      { value: 'index', label: 'Index (names that open a photo stage)' },
       { value: 'grid', label: 'Grid' },
     ],
     fields: [eyebrow, heading(), intro, { kind: 'refs', name: 'facilityIds', label: 'Facilities (empty = all visible)', entity: 'facility' }],
@@ -218,7 +218,7 @@ export const BLOCKS: BlockDefinition[] = [
     icon: 'map',
     resolves: true,
     variants: [
-      { value: 'slider', label: 'Slider (swipe / drag)' },
+      { value: 'postcards', label: 'Postcards (a pile to flip through)' },
       { value: 'grid', label: 'Grid' },
     ],
     fields: [eyebrow, heading(), intro, { kind: 'refs', name: 'destinationIds', label: 'Destinations (empty = all published)', entity: 'destination' }],
@@ -372,6 +372,7 @@ export const BLOCKS: BlockDefinition[] = [
     description: 'Short titled points with icons.',
     icon: 'list-checks',
     variants: [
+      { value: 'trail', label: 'Trail (waypoints on a path that draws as you scroll)' },
       { value: 'grid', label: 'Grid' },
       { value: 'list', label: 'List' },
     ],

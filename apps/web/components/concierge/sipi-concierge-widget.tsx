@@ -54,6 +54,7 @@ import type {
 } from '@reberon/contracts';
 import { cn } from '@/lib/cn';
 import { SipiConciergeOrb } from './sipi-concierge-orb';
+import { UssdMenu } from './ussd-menu';
 import { preferenceStore } from '@/lib/consent';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
@@ -65,7 +66,7 @@ const QUICK_ACTIONS = [
   { id: 'lookup', label: 'Check Booking', icon: Search, prompt: 'Look up my current reservation status and balance.' },
   { id: 'suites', label: 'Suites & Hold', icon: BedDouble, prompt: 'Show available suites and rates for this upcoming weekend.' },
   { id: 'request', label: 'In-Stay Request', icon: BellRing, prompt: 'I want to submit a guest service request (such as late check-out or a trail guide).' },
-  { id: 'dining', label: 'Dining & POS Menu', icon: Utensils, prompt: 'Show me the Highland Restaurant menu, Mount Elgon trout, and Arabica coffee.' },
+  { id: 'dining', label: 'Dining & POS Menu', icon: Utensils, prompt: 'What is on the restaurant menu, and when is it open?' },
   { id: 'hikes', label: 'Sipi Falls Hikes', icon: Compass, prompt: 'Show the Sipi Falls waterfall hike and Mount Elgon trekking options.' },
   { id: 'transfers', label: '4x4 Transfer', icon: Car, prompt: 'Arrange a private 4x4 sanctuary transfer from Entebbe or Kampala.' },
 ];
@@ -97,14 +98,6 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
   const [idForm, setIdForm] = useState({ name: '', phone: '', email: '', bookingCode: '' });
   const [isSyncingIdentity, setIsSyncingIdentity] = useState(false);
 
-  // Action Center Quick-Form States
-  const [quickHold, setQuickHold] = useState({
-    roomSlug: 'elgon-view-king',
-    arrival: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
-    departure: new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10),
-  });
-  const [quickVerify, setQuickVerify] = useState({ number: '', checkCode: '' });
-  const [quickRequest, setQuickRequest] = useState({ kind: 'LATE_CHECKOUT', note: '', code: '' });
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -333,6 +326,12 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
     async (textToSend?: string, overrideIdentity?: ConciergeGuestIdentityDTO | null) => {
       const prompt = (textToSend ?? input).trim();
       if (!prompt || isLoading) return;
+      // Dialling the menu from the chat: *247#, "menu", or a lone #.
+      if (/^(\*247#|menu|#)$/i.test(prompt)) {
+        setInput('');
+        setActiveTab('actions');
+        return;
+      }
 
       const activeId = overrideIdentity ?? identity;
 
@@ -724,7 +723,8 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
             </div>
 
             {/* Mode Switcher Bar (Chat · Action Center · My Activity & Receipts) */}
-            {identity && !showIdentityForm && (
+            {/* The menu needs no name, so the tabs show before anyone introduces themselves. */}
+            {!showIdentityForm && (
               <div className="mt-2 flex items-center justify-between gap-1 rounded-lg bg-surface p-1 border border-line text-[11px]">
                 <button
                   type="button"
@@ -750,7 +750,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                   )}
                 >
                   <Zap className="size-3 text-amber-500/80" />
-                  <span>Quick Actions</span>
+                  <span>Menu <span className="font-mono">*247#</span></span>
                 </button>
                 <button
                   type="button"
@@ -783,7 +783,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
           </div>
 
           {/* ── GUEST IDENTITY GATE / PROFILE MODAL (When No Identity Active or Editing) ── */}
-          {(!identity || showIdentityForm) ? (
+          {((!identity && activeTab !== 'actions') || showIdentityForm) ? (
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col justify-center">
               <div className="mx-auto w-full max-w-md rounded-2xl border border-amber-500/30 bg-surface-2/60 p-4 sm:p-5 shadow-lg space-y-4">
                 <div className="flex items-start justify-between gap-3">
@@ -810,6 +810,20 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                     </button>
                   )}
                 </div>
+
+                {!identity && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('actions')}
+                    className="flex w-full items-center justify-between rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-xs font-semibold text-fg transition-colors hover:border-accent"
+                  >
+                    <span>
+                      Just booking or browsing? Open the menu <span className="font-mono">*247#</span>
+                      <span className="block text-[11px] font-normal text-fg-muted">Rooms, live prices, book — no name needed until you book.</span>
+                    </span>
+                    <ChevronRight className="size-3.5" />
+                  </button>
+                )}
 
                 <p className="text-xs text-fg-muted leading-relaxed">
                   Introduce yourself once so Sipi Concierge knows who it is assisting, links your reservations, and fetches your official Reberon Hotel receipts & invoices in real time.
@@ -919,7 +933,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
               {/* Left / Main Column */}
               <div className="flex-1 flex flex-col min-w-0">
                 {/* Compact Action Strip (Always visible in Chat mode) */}
-                {activeTab === 'chat' && (
+                {activeTab === 'chat' && identity && (
                   <div className="border-b border-line/60 bg-surface/60 px-2.5 py-1.5 overflow-x-auto scrollbar-none flex items-center gap-1 shrink-0">
                     {QUICK_ACTIONS.map((act) => {
                       const Icon = act.icon;
@@ -940,7 +954,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                 )}
 
                 {/* TAB 1: COMPACT ACTION-BASED CHAT */}
-                {activeTab === 'chat' && (
+                {activeTab === 'chat' && identity && (
                   <>
                     <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5 text-[13px] leading-snug">
                       {messages.map((m) => (
@@ -1090,162 +1104,20 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                 )}
 
                 {/* TAB 2: DIRECT ACTION CENTER (Zero-Typing Forms) */}
+                {/* TAB 2: Sipi's menu, *247# — numbered choices, the USSD way (ADR-061) */}
                 {activeTab === 'actions' && (
-                  <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-xs">
-                    {/* 1. Instant 48h Complimentary Suite Hold */}
-                    <div className="rounded-xl border border-line bg-surface-2/50 p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-fg flex items-center gap-1.5">
-                          <BedDouble className="size-3.5 text-amber-600" />
-                          <span>Instant 48-Hour Suite Hold</span>
-                        </span>
-                        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">No upfront card needed</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <select
-                          value={quickHold.roomSlug}
-                          onChange={(e) => setQuickHold({ ...quickHold, roomSlug: e.target.value })}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg"
-                        >
-                          <option value="elgon-view-king">Elgon View King</option>
-                          <option value="sipi-twin">Sipi Twin</option>
-                          <option value="coffee-terrace-family">Coffee Terrace Family</option>
-                          <option value="summit-suite">Summit Suite</option>
-                        </select>
-                        <input
-                          type="date"
-                          value={quickHold.arrival}
-                          onChange={(e) => setQuickHold({ ...quickHold, arrival: e.target.value })}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg"
-                        />
-                        <input
-                          type="date"
-                          value={quickHold.departure}
-                          onChange={(e) => setQuickHold({ ...quickHold, departure: e.target.value })}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg"
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSend(
-                              `Calculate a stay quote for ${quickHold.roomSlug} from ${quickHold.arrival} to ${quickHold.departure}.`,
-                            )
-                          }
-                          className="flex-1 rounded-lg border border-line bg-surface py-1.5 font-semibold text-fg hover:bg-surface-2 cursor-pointer"
-                        >
-                          Calculate Quote
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSend(
-                              `Place a 48-hour complimentary reservation hold for ${quickHold.roomSlug} from ${quickHold.arrival} to ${quickHold.departure} for ${identity.name}${identity.phone ? ` (Phone: ${identity.phone})` : ''}.`,
-                            )
-                          }
-                          className="flex-1 rounded-lg bg-amber-600 text-white py-1.5 font-semibold hover:bg-amber-700 cursor-pointer"
-                        >
-                          Lock 48h Hold Now
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 2. Submit In-Stay or Pre-Arrival Guest Request */}
-                    <div className="rounded-xl border border-line bg-surface-2/50 p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-fg flex items-center gap-1.5">
-                          <BellRing className="size-3.5 text-amber-600" />
-                          <span>Submit Live PMS Guest Request</span>
-                        </span>
-                        <span className="text-[10px] text-fg-muted">Direct to Front Desk</span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          value={quickRequest.kind}
-                          onChange={(e) => setQuickRequest({ ...quickRequest, kind: e.target.value })}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg"
-                        >
-                          <option value="LATE_CHECKOUT">Late Check-Out</option>
-                          <option value="GUIDE">Private Sipi Falls Trail Guide</option>
-                          <option value="TRANSFER">4x4 Sanctuary Transfer</option>
-                          <option value="EXTRA">Extra Bed / Cot / Linen</option>
-                          <option value="ADD_NIGHT">Extend Stay (Add Night)</option>
-                          <option value="OTHER">Room Service / Special Note</option>
-                        </select>
-                        <input
-                          type="text"
-                          value={quickRequest.code}
-                          onChange={(e) => setQuickRequest({ ...quickRequest, code: e.target.value.toUpperCase() })}
-                          placeholder={dossier?.summary.activeStayCode || identity.bookingCode || 'Booking Code (RB-...)'}
-                          className="rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs uppercase text-fg"
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={quickRequest.note}
-                          onChange={(e) => setQuickRequest({ ...quickRequest, note: e.target.value })}
-                          placeholder="Request details (e.g. Late checkout at 2 PM, or 8 AM waterfall guide)..."
-                          className="flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-fg"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSend(
-                              `Submit a ${quickRequest.kind} guest request${quickRequest.code ? ` for booking ${quickRequest.code}` : ''}: "${quickRequest.note || quickRequest.kind}".`,
-                            )
-                          }
-                          className="rounded-lg bg-brand text-brand-fg px-3 py-1.5 font-semibold cursor-pointer"
-                        >
-                          Send
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 3. Verify Official Receipt / Invoice / Quotation */}
-                    <div className="rounded-xl border border-line bg-surface-2/50 p-3.5 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-fg flex items-center gap-1.5">
-                          <ShieldCheck className="size-3.5 text-emerald-500" />
-                          <span>Verify Receipt, Invoice or Quotation</span>
-                        </span>
-                        <span className="text-[10px] font-mono text-fg-muted">RCT · INV · QUO</span>
-                      </div>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={quickVerify.number}
-                          onChange={(e) => setQuickVerify({ ...quickVerify, number: e.target.value.toUpperCase() })}
-                          placeholder="Document No (e.g. RCT-2026-00001)"
-                          className="flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs uppercase text-fg"
-                        />
-                        <input
-                          type="text"
-                          value={quickVerify.checkCode}
-                          onChange={(e) => setQuickVerify({ ...quickVerify, checkCode: e.target.value.toUpperCase() })}
-                          placeholder="Check Code (optional)"
-                          className="sm:w-36 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-xs uppercase text-fg"
-                        />
-                        <button
-                          type="button"
-                          disabled={!quickVerify.number.trim()}
-                          onClick={() =>
-                            void handleSend(
-                              `Verify official hotel document ${quickVerify.number}${quickVerify.checkCode ? ` with check code ${quickVerify.checkCode}` : ''}.`,
-                            )
-                          }
-                          className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold disabled:opacity-40 cursor-pointer"
-                        >
-                          Verify
-                        </button>
-                      </div>
-                    </div>
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <UssdMenu
+                      identity={identity}
+                      onAsk={(p) => {
+                        setActiveTab('chat');
+                        void handleSend(p);
+                      }}
+                    />
                   </div>
                 )}
 
-                {/* TAB 3: LIVE GUEST DOSSIER (MY ACTIVITY, BOOKINGS, RECEIPTS & INVOICES) */}
-                {activeTab === 'dossier' && (
+                {activeTab === 'dossier' && identity && (
                   <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
                     {/* Guest Summary Header Card */}
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 flex items-center justify-between gap-3">
@@ -1418,9 +1290,9 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                     </div>
                     <div className="flex items-center justify-between">
                       <div>
-                        <h4 className="font-serif text-base font-bold text-fg">{identity.name}</h4>
+                        <h4 className="font-serif text-base font-bold text-fg">{identity?.name ?? "Guest"}</h4>
                         <p className="text-[11px] text-fg-muted">
-                          {identity.phone || identity.email || 'Connected to Reberon PMS'}
+                          {identity?.phone || identity?.email || 'Connected to Reberon PMS'}
                         </p>
                       </div>
                       <div className="text-right font-mono text-xs">
@@ -1440,7 +1312,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                       </span>
                       <ConciergeCardView
                         card={activeCard}
-                        guestName={identity.name}
+                        guestName={identity?.name ?? "Guest"}
                         onPromptSelect={(p) => void handleSend(p)}
                         onImageClick={(url) => setSelectedImage(url)}
                         onOpenDocument={(doc) => setPreviewDoc(doc)}

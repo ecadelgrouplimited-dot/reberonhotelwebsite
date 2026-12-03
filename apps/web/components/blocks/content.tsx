@@ -15,6 +15,9 @@ import { getFacilityFeatures } from '@/lib/facility-features';
 import { Slider } from '@/components/ui/slider';
 import { RoomFacts } from '@/components/site/room-facts';
 import { RoomCorridor } from './room-corridor';
+import { FeatureTrail } from './feature-trail';
+import { FacilityIndex } from './facility-index';
+import { CountUp } from './count-up';
 import type { BlockProps } from './types';
 
 type H = { eyebrow?: LText; heading?: LText; intro?: LText };
@@ -77,9 +80,7 @@ export function Stats({ block }: BlockProps<{ items?: { value: string; label: LT
             >
               <dt className="sr-only">{t(it.label)}</dt>
               <dd>
-                <span className="block font-display text-step-3 font-semibold leading-none tabular text-brand tracking-tight transition-transform duration-300 group-hover:scale-105">
-                  {it.value}
-                </span>
+                <CountUp value={it.value} className="block font-display text-step-3 font-semibold leading-none tabular text-brand tracking-tight transition-transform duration-300 group-hover:scale-105" />
                 <span className="mt-3 block text-xs leading-relaxed text-fg-muted font-medium">
                   {t(it.label)}
                 </span>
@@ -177,6 +178,14 @@ export function RoomSpotlight({ block }: BlockProps<H, { roomType: RoomTypeCardD
 /* ───── Facilities ───── */
 export function Facilities({ block }: BlockProps<H, { facilities: FacilityDTO[] }>) {
   const items = block.resolved?.facilities ?? [];
+  // The index is the default; "grid" keeps the cards (ADR-061). Saved "slider" blocks read as index.
+  if (block.variant !== 'grid')
+    return (
+      <div className="container-x">
+        <SectionHeading eyebrow={block.data.eyebrow} heading={block.data.heading} intro={block.data.intro} className="mb-12" />
+        <FacilityIndex items={items} />
+      </div>
+    );
   return (
     <div className="container-x">
       <SectionHeading eyebrow={block.data.eyebrow} heading={block.data.heading} intro={block.data.intro} className="mb-14" />
@@ -284,6 +293,13 @@ function wrapFacilities(variant: string | undefined, cards: React.ReactNode[]) {
 /* ───── Features ───── */
 export function Features({ block }: BlockProps<H & { items?: { icon?: string; title: LText; text?: LText }[] }>) {
   const items = block.data.items ?? [];
+  if (block.variant === 'trail' && items.length)
+    return (
+      <div className="container-x">
+        <SectionHeading eyebrow={block.data.eyebrow} heading={block.data.heading} intro={block.data.intro} size="md" className="mb-10 md:mb-16" />
+        <FeatureTrail items={items} />
+      </div>
+    );
   const list = block.variant === 'list';
   return (
     <div className={cn('container-x', list && 'grid gap-12 lg:grid-cols-[1fr_1.4fr]')}>

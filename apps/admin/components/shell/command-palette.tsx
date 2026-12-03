@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BedDouble, BrushCleaning, Clock, Contact, FileText, Hammer, Inbox, Keyboard, LayoutGrid, LogIn, LogOut, Moon, PanelLeft, Plus, Printer, Receipt,
-  RefreshCw, ShoppingBag, Type, Upload, UserRoundPlus, Wallet, ClipboardCheck, type LucideIcon,
+  RefreshCw, ShoppingBag, Type, Upload, UserRoundPlus, Wallet, ClipboardCheck, MonitorCog, Download, MonitorSmartphone, LockOpen, type LucideIcon,
 } from 'lucide-react';
 import type { AdminPageSummaryDTO, ConversationSummaryDTO, GuestSummaryDTO, RackRoomDTO, ReservationSummaryDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
@@ -21,7 +21,10 @@ import { APP_BY_HREF } from '@/components/os/apps';
 import { mod, shellAction, toggleTheme } from '@/components/os/actions';
 import { currentScreen } from '@/components/os/screen-actions';
 
-type Action = { id: string; label: string; keywords: string; icon: LucideIcon; perm?: string | string[]; run: (go: (href: string) => void) => void; hint?: string };
+type Action = { id: string; label: string; keywords: string; icon: LucideIcon; perm?: string | string[]; run: (go: (href: string) => void) => void; hint?: string; desktop?: true };
+
+/** Running inside The House Desktop (Tauri), where "This computer" exists. */
+const isDesktopApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** Things you can *do* from search — each only for people allowed to. */
 const ACTIONS: Action[] = [
@@ -44,6 +47,12 @@ const ACTIONS: Action[] = [
   { id: 'refresh', label: 'Refresh', keywords: 'reload update sync', icon: RefreshCw, hint: 'R', run: () => window.dispatchEvent(new CustomEvent('rb:refresh')) },
   { id: 'home', label: 'Customise Home', keywords: 'layout dock pin apps desktop', icon: LayoutGrid, run: (go) => go('/?customise=1') },
   { id: 'keys', label: 'Keyboard shortcuts', keywords: 'keys help', icon: Keyboard, hint: '?', run: () => shellAction('shortcuts') },
+  // The House Desktop only: this computer's own settings (also the gear in the title bar).
+  { id: 'pc', label: 'This computer', keywords: 'settings device desktop pc kiosk server name offline sync', icon: MonitorCog, desktop: true, run: (go) => go('/desktop') },
+  { id: 'pc-printers', label: 'Printers & cash drawer', keywords: 'receipt thermal printer xprinter drawer test page this computer', icon: Printer, desktop: true, run: (go) => go('/desktop#printers') },
+  { id: 'pc-updates', label: 'Check for updates', keywords: 'update upgrade new version install this computer', icon: Download, desktop: true, run: (go) => go('/desktop#updates') },
+  { id: 'pc-display', label: 'Customer display', keywords: 'second screen pole led guest facing this computer', icon: MonitorSmartphone, desktop: true, run: (go) => go('/desktop#display') },
+  { id: 'pc-kiosk', label: 'Kiosk mode (shared terminal)', keywords: 'kiosk exit leave turn off full screen unlock this computer', icon: LockOpen, desktop: true, run: (go) => go('/desktop#kiosk') },
 ];
 
 const RECENT_ICON: Record<string, LucideIcon> = { booking: BedDouble, guest: Contact, conversation: Inbox, page: FileText, app: Clock };
@@ -159,7 +168,7 @@ export function CommandPalette({ open, onClose, initialQuery = '' }: { open: boo
   const digits = term.replace(/^room\s*/i, '');
   const roomHits = term && /^(room\s*)?\d{1,4}$/i.test(term) ? (rooms.data ?? []).filter((r) => r.number.includes(digits)).slice(0, 6) : [];
   const loading = searching && (bookings.isFetching || guests.isFetching);
-  const actions = ACTIONS.filter((a) => can(a.perm));
+  const actions = ACTIONS.filter((a) => can(a.perm) && (!a.desktop || isDesktopApp()));
 
   return (
     <div className="fixed inset-0 z-[60] grid place-items-start bg-black/35 px-4 pt-[10vh] backdrop-blur-[2px]" onClick={onClose}>

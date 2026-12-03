@@ -130,13 +130,14 @@ export function RoomCorridor({ rooms, showPrice = true }: { rooms: RoomTypeCardD
                 id={panel}
                 aria-hidden={!isOpen}
                 className={cn(
-                  'absolute inset-x-0 bottom-0 z-20 p-5 sm:p-8 lg:p-10',
+                  // its own shade behind the words, so they read on any photograph (bright ones too)
+                  'absolute inset-x-0 bottom-0 z-20 bg-[linear-gradient(to_top,rgb(12_14_36/0.92),rgb(12_14_36/0.7)_55%,transparent)] p-5 pt-24 [text-shadow:0_1px_14px_rgb(0_0_0/0.45)] sm:p-8 sm:pt-28 lg:p-10 lg:pt-32',
                   'transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]',
                   isOpen ? 'translate-y-0 opacity-100 delay-200' : 'pointer-events-none translate-y-6 opacity-0',
                 )}
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-mist-50/75">
-                  <span className="text-accent">Room {String(i + 1).padStart(2, '0')}</span>
+                  <span className="rounded-full bg-accent px-2 py-0.5 tracking-[0.14em] text-accent-fg [text-shadow:none]">Room {String(i + 1).padStart(2, '0')}</span>
                   <span aria-hidden>·</span>
                   <span>
                     {r.roomCount} {r.roomCount === 1 ? 'room' : 'rooms'} like it

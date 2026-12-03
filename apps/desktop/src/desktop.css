@@ -7,7 +7,8 @@
 @source '../../admin/lib';
 @source '.';
 
-/* Room for the title bar above the House (decorations are off). */
+/* Room for the title bar above the House (decorations are off). Only till mode (a locked,
+   full-screen till) goes without it; a kiosk keeps it, so This computer stays in reach. */
 :root {
   --rb-titlebar: 34px;
 }
@@ -15,21 +16,21 @@ html.rb-desktop body {
   padding-top: var(--rb-titlebar);
 }
 html.rb-desktop.rb-frame body,
-html.rb-desktop.rb-fullscreen body {
+html.rb-desktop.rb-chromeless body {
   padding-top: 0;
 }
-html.rb-desktop:not(.rb-frame):not(.rb-fullscreen) .sticky.top-0 {
+html.rb-desktop:not(.rb-frame):not(.rb-chromeless) .sticky.top-0 {
   top: var(--rb-titlebar);
 }
-html.rb-desktop:not(.rb-frame):not(.rb-fullscreen) .h-dvh:not(dialog) {
+html.rb-desktop:not(.rb-frame):not(.rb-chromeless) .h-dvh:not(dialog) {
   height: calc(100dvh - var(--rb-titlebar));
 }
-html.rb-desktop:not(.rb-frame):not(.rb-fullscreen) .min-h-dvh {
+html.rb-desktop:not(.rb-frame):not(.rb-chromeless) .min-h-dvh {
   min-height: calc(100dvh - var(--rb-titlebar));
 }
 
 /* Full-screen overlays (sign-in backdrop, navigator, menus) start below the title bar too. */
-html.rb-desktop:not(.rb-frame):not(.rb-fullscreen) .fixed.inset-0 {
+html.rb-desktop:not(.rb-frame):not(.rb-chromeless) .fixed.inset-0 {
   top: var(--rb-titlebar);
 }
 
@@ -48,7 +49,7 @@ html.rb-desktop:not(.rb-frame):not(.rb-fullscreen) .fixed.inset-0 {
   user-select: none;
   -webkit-user-select: none;
 }
-html.rb-fullscreen .rb-titlebar,
+html.rb-chromeless .rb-titlebar,
 html.rb-frame .rb-titlebar {
   display: none;
 }

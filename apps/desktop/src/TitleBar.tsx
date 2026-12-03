@@ -76,9 +76,10 @@ export function TitleBar({ initial }: { initial: DesktopInfo }) {
         )}
       </button>
       {hasDrawer && info.userId && !info.locked && <NoSaleButton />}
-      <button type="button" className="rb-chip" style={{ height: 22 }} title="This computer: server, kiosk, offline copy, updates" onClick={() => navigate('/desktop')}>
+      <button type="button" className="rb-chip" style={{ height: 22 }} title="This computer: printers, customer display, updates, kiosk, server" aria-label="This computer" onClick={() => navigate('/desktop')}>
         <MonitorCog className="size-3.5" />
-        <span className="sr-only">Desktop settings</span>
+        <span className="hidden sm:inline">This computer</span>
+        <span className="sr-only sm:hidden">Desktop settings</span>
       </button>
       {!info.kiosk && (
         <div className="ml-1 flex h-full">

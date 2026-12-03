@@ -208,5 +208,6 @@ first (Your account → Sign out) so its offline changes are sent.
 | A scan does nothing, or types odd symbols | Scanner in USB keyboard mode, US layout, Enter suffix (§7a); test in Notepad |
 | A scan says "No product has the barcode …" | Give that product its barcode (Inventory → Edit → Barcodes) |
 | No sound on the kitchen screen | Turn the speakers on and the Windows volume up; click the screen once after starting |
+| Kiosk mode is on and you need printers, updates or to turn kiosk off | Click **This computer** in the title bar (or search "This computer", "printers", "kiosk"). Updates and sync work for anyone; for the rest press **Unlock settings** — a manager enters their own PIN or password. Version 1.0.5 and earlier hid the title bar in kiosk mode: quit from the tray icon, or update first |
 | A print window won't close (version 1.0.0 only) | Quit The House from the tray (or Task Manager); it updates itself to a fixed version |
 | Anything else | This computer → Diagnostics → Copy report, and send it to Ecadel Group support |

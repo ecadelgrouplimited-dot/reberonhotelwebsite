@@ -171,6 +171,9 @@
 @keyframes rb-scale { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
 @keyframes rb-mask { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes rb-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+/* The facility index's stage: the new place wipes in on a diagonal, then settles (ADR-061). */
+@keyframes rb-wipe { from { clip-path: polygon(0 100%, 0 100%, 0 100%, 0 100%); } to { clip-path: polygon(0 0, 140% 0, 0 140%, 0 100%); } }
+@keyframes rb-settle { from { transform: scale(1.12); } to { transform: scale(1); } }
 
 .reveal-io [data-reveal] { opacity: 0; transform: translateY(28px); transition: opacity 1s var(--ease-out-soft), transform 1.2s var(--ease-out-soft); transition-delay: calc(var(--i, 0) * 90ms); }
 .reveal-io [data-reveal='fade'] { transform: none; }

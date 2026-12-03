@@ -1,3 +1,4 @@
+import { Postcards } from './postcards';
 import Link from 'next/link';
 import { ArrowRight, Check, Clock } from 'lucide-react';
 import type { DestinationCardDTO, LRich, LText, Milestone, ProgressDTO } from '@reberon/contracts';
@@ -149,11 +150,7 @@ export function DestinationCards({ block }: BlockProps<H, { destinations: Destin
     return (
       <div className="container-x">
         <SectionHeading eyebrow={block.data.eyebrow} heading={block.data.heading} intro={block.data.intro} className="mb-14" />
-        <Slider label="Destinations" itemClassName="w-[78vw] sm:w-[44vw] lg:w-[30vw] xl:w-[26rem]" autoplayMs={8000}>
-          {list.map((d, i) => (
-            <DestinationCard key={d.id} d={d} i={i} />
-          ))}
-        </Slider>
+        <Postcards list={list} />
       </div>
     );
   }
