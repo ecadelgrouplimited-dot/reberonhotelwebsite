@@ -156,6 +156,10 @@ jobs:
 
   publish:
     needs: build
+    # Publish what was built. GitHub sometimes has no macOS runner to give ("not acquired by
+    # Runner… even after multiple attempts"); that must not hold back the Windows release every
+    # hotel computer runs on. Without a Windows installer, nothing is published.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -163,6 +167,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Windows must be there; say what else is missing
+        run: |
+          set -euo pipefail
+          ls dist/The-House-*-windows-x64-setup.exe >/dev/null 2>&1 || { echo "::error::No Windows installer was built — not publishing."; exit 1; }
+          for p in macos linux; do
+            ls dist/The-House-*-"$p"* >/dev/null 2>&1 || echo "::warning::No $p build this time — publishing without it. Re-run that job later and the next release will carry it."
+          done
       - name: Checksums, the update manifest and the download list
         run: |
           set -euo pipefail
