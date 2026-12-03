@@ -59,10 +59,12 @@ export function renderDocument(d: RenderInput): string {
       : null);
   const qrSvg = qrTarget ? renderQrSvg(qrTarget, narrow ? 88 : 108) : '';
 
+  const redundantLegal =
+    narrow && x.hotel.legalName && x.hotel.legalName.toLowerCase().includes(x.hotel.name.toLowerCase());
   const hotelLines = [
-    x.hotel.legalName && x.hotel.legalName !== x.hotel.name ? x.hotel.legalName : null,
+    x.hotel.legalName && x.hotel.legalName !== x.hotel.name && !redundantLegal ? x.hotel.legalName : null,
     x.hotel.address,
-    [x.hotel.phone, x.hotel.email].filter(Boolean).join(' · ') || null,
+    (narrow ? [x.hotel.phone || x.hotel.email] : [x.hotel.phone, x.hotel.email]).filter(Boolean).join(' · ') || null,
     x.hotel.tin ? `TIN ${x.hotel.tin}` : null,
   ].filter(Boolean);
 

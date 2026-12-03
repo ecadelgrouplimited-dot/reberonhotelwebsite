@@ -385,20 +385,22 @@ export function printOfflineSlip(s: OfflineSlip) {
     return s.currency === 'USD' ? `$${(n / 100).toFixed(2)}` : `UGX ${Math.round(n).toLocaleString('en')}`;
   };
   const rows = s.lines
-    .map((l) => `<tr><td>${l.qty} × ${esc(l.name)}${l.notes ? `<div class="n">${esc(l.notes)}</div>` : ''}</td><td class="r">${fmt(BigInt(l.unit) * BigInt(l.qty))}</td></tr>`)
+    .map((l) => `<div class="li"><div class="nm">${esc(l.name)}</div>${l.notes ? `<div class="n">▸ ${esc(l.notes)}</div>` : ''}<div class="am"><span>${l.qty} × ${fmt(l.unit)}</span><b>${fmt(BigInt(l.unit) * BigInt(l.qty))}</b></div></div>`)
     .join('');
   const when = new Date(s.at).toLocaleString('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(s.ref)}</title><style>
-  @page{size:auto;margin:0}*{box-sizing:border-box;overflow-wrap:anywhere}body{font:10.5px/1.3 Arial,Helvetica,"Liberation Sans",sans-serif;width:auto;margin:0;padding:1mm 1.5mm 6mm;color:#000}
-  h1{font-size:13px;text-align:center;margin:0}p{margin:1px 0;text-align:center;font-size:10px}table{width:100%;border-collapse:collapse;margin:4px 0}
-  td{padding:2px 0;vertical-align:top;border-bottom:1px dashed #000}.r{text-align:right;white-space:nowrap;padding-left:2mm;font-weight:bold}.n{font-size:10px;font-weight:bold}.t td{border-bottom:0;border-top:1.5px solid #000;font-weight:bold;padding-top:3px;font-size:12.5px}
+  @page{size:auto;margin:0}*{box-sizing:border-box;overflow-wrap:anywhere}body{font:10px/1.25 Arial,Helvetica,"Liberation Sans",sans-serif;margin:0;color:#000}
+  .sheet{width:100%;padding:.5mm 1mm 4mm}
+  h1{font-size:12px;text-align:center;margin:0}p{margin:1px 0;text-align:center;font-size:9px}
+  .li{padding:1mm 0;border-bottom:1px dashed #000}.nm{font-weight:700;font-size:10.5px}.am{display:flex;justify-content:space-between;gap:1.5mm;font-size:9.5px}.am b{white-space:nowrap}
+  .n{font-size:9.5px;font-weight:700}.tot{display:flex;justify-content:space-between;gap:1.5mm;border-top:1.5px solid #000;padding-top:1mm;margin-top:1mm;font-weight:700;font-size:12px}
   ${slipWidthCss()}
-  .box{border:1px dashed #000;padding:3px;margin-top:5px;text-align:center;font-size:9.5px}</style></head><body>
+  .box{border:1px dashed #000;padding:2px;margin-top:4px;text-align:center;font-size:8.5px}</style></head><body><main class="sheet">
   <h1>${esc(brandNow().name)}</h1>${brandNow().address ? `<p>${esc(brandNow().address!)}</p>` : ''}${brandNow().phone ? `<p>${esc(brandNow().phone!)}</p>` : ''}<p>${esc(s.outlet)} · ${esc(s.where)}</p><p>${when} · ${esc(s.servedBy)}</p><p><b>${esc(s.ref)}</b></p>
-  <table>${rows}${BigInt(s.discount) > 0n ? `<tr><td>Discount</td><td class="r">−${fmt(s.discount)}</td></tr>` : ''}<tr class="t"><td>Total</td><td class="r">${fmt(s.total)}</td></tr></table>
+  <div>${rows}</div>${BigInt(s.discount) > 0n ? `<div class="am"><span>Discount</span><b>−${fmt(s.discount)}</b></div>` : ''}<div class="tot"><span>Total</span><span>${fmt(s.total)}</span></div>
   ${s.paid ? `<p>Paid · ${esc(s.paid.replace('_', ' ').toLowerCase())}</p>` : '<p>Not yet paid</p>'}
-  <div class="box">PROVISIONAL — recorded offline.<br>The numbered receipt is issued when the till reconnects.</div>
-  <script>onload=()=>{print();setTimeout(()=>close(),400)}</script></body></html>`;
+  <div class="box">PROVISIONAL — recorded offline. Official receipt issues on sync.</div>
+  </main><script>onload=()=>{print();setTimeout(()=>close(),400)}</script></body></html>`;
   // Print right here from a hidden frame — no popup to block or close.
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed;left:-12000px;top:0;width:420px;height:900px;border:0;opacity:0';

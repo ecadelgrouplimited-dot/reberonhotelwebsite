@@ -8,10 +8,10 @@ export type SlipWidth = 'fit' | '72' | '64' | '48';
 const KEY = 'rb-slip-width';
 
 export const SLIP_WIDTHS: { value: SlipWidth; label: string }[] = [
-  { value: 'fit', label: 'Fit the printer (recommended)' },
-  { value: '72', label: '80 mm paper · 72 mm print' },
-  { value: '64', label: '80 mm paper · 64 mm print (narrow drivers)' },
-  { value: '48', label: '58 mm paper · 48 mm print' },
+  { value: 'fit', label: 'Auto (fit printer)' },
+  { value: '48', label: '58 mm · POS58 (48 mm)' },
+  { value: '64', label: '80 mm narrow (64 mm)' },
+  { value: '72', label: '80 mm · full (72 mm)' },
 ];
 
 export function getSlipWidth(): SlipWidth {

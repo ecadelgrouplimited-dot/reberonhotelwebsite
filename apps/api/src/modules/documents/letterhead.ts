@@ -53,11 +53,21 @@ export const BRAND = { navy: '#1A1E43', copper: '#D76E1B', mist: '#F4F5F7', line
 
 /** The top of every document: logo, hotel identity, and the document's own title block. */
 export function letterhead(h: Hotel, o: { title: string; number?: string; date?: string; badge?: string; badgeTone?: 'ok' | 'warn' | 'bad'; narrow: boolean; thermal?: boolean }) {
-  const contact = [h.phone, h.email].filter(Boolean).join(' · ');
-  const id = [h.legalName && h.legalName !== h.name ? h.legalName : null, h.address, contact || null, h.tin ? `TIN ${h.tin}` : null].filter(Boolean);
+  // On thermal slips, skip legalName when it merely repeats the hotel name (e.g. "Reberon Hotel Limited").
+  const redundantLegal =
+    o.thermal && h.legalName && h.legalName.toLowerCase().includes(h.name.toLowerCase());
+  const contact = o.thermal
+    ? [h.phone, !h.phone ? h.email : null].filter(Boolean).join(' · ')
+    : [h.phone, h.email].filter(Boolean).join(' · ');
+  const id = [
+    h.legalName && h.legalName !== h.name && !redundantLegal ? h.legalName : null,
+    h.address,
+    contact || null,
+    h.tin ? `TIN ${h.tin}` : null,
+  ].filter(Boolean);
   return `<header class="lh">
     <div class="lh-brand">
-      <div class="lh-name">${monogram(o.narrow ? 30 : 40, o.thermal ? '#000' : BRAND.copper)}<b>${esc(h.name)}</b></div>
+      <div class="lh-name">${monogram(o.narrow ? 24 : 40, o.thermal ? '#000' : BRAND.copper)}<b>${esc(h.name)}</b></div>
       ${id.map((l) => `<span>${esc(l)}</span>`).join('')}
     </div>
     <div class="lh-doc">
@@ -70,11 +80,13 @@ export function letterhead(h: Hotel, o: { title: string; number?: string; date?:
 }
 
 /** Footer: the hotel's own footer note and website, plus any document-specific lines. */
-export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolean } = {}) {
+export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolean; thermal?: boolean } = {}) {
+  // On thermal slips, avoid stacking two thank-you paragraphs (prefer document-specific line if given).
+  const showHotelFooter = Boolean(h.footer && !o.internal && !(o.thermal && lines.length > 0));
   return `<footer class="lh-foot">
     ${lines.map((l) => `<p>${l}</p>`).join('')}
-    ${h.footer && !o.internal ? `<p>${esc(h.footer)}</p>` : ''}
-    <p class="lh-web">${esc(h.tagline ?? h.name)} · ${esc(h.website)}</p>
+    ${showHotelFooter ? `<p>${esc(h.footer)}</p>` : ''}
+    <p class="lh-web">${o.thermal ? esc(h.website) : `${esc(h.tagline ?? h.name)} · ${esc(h.website)}`}</p>
   </footer>`;
 }
 
@@ -90,48 +102,50 @@ export function docFooter(h: Hotel, lines: string[] = [], o: { internal?: boolea
  * off the paper whatever the driver does. Applied last, over a document's own styles.
  */
 export const THERMAL_CSS = `
-  /* Fluid: the slip takes whatever width the printer's driver gives (58 mm, 72 mm, 80 mm…),
-     so nothing is laid out wider than the paper. A till can pin a width (POS → paper width),
-     which the House adds at print time. */
+  /* Fluid: fits 58 mm (48 mm print, e.g. POS58) and 80 mm (72 mm print) without right-edge clipping. */
   @page { size: auto; margin: 0; }
-  body { font: 10.5px/1.3 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
-  .sheet { width: 72mm !important; padding: 2.5mm 2mm !important; }
+  body { font: 10px/1.25 Arial, "Helvetica Neue", Helvetica, "Liberation Sans", sans-serif !important; color: #000 !important; }
+  .sheet { width: 58mm !important; padding: 2mm 1.5mm !important; }
   .sheet * { font-family: inherit !important; color: #000 !important; border-color: #000 !important; background-color: transparent !important; letter-spacing: normal !important; text-shadow: none !important; min-width: 0; overflow-wrap: anywhere; box-shadow: none !important; }
   .sheet svg { max-width: 100%; height: auto; }
   .sheet table { width: 100%; table-layout: auto; }
-  .sheet .lh { gap: .8mm !important; padding-bottom: 1.5mm !important; }
-  .sheet .lh-name b { font-size: 13px !important; }
-  .sheet .lh-name svg { width: 22px !important; height: 21px !important; }
-  .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot, .sheet small, .sheet .sub { font-size: 9.5px !important; line-height: 1.25 !important; }
-  .sheet .lh-t { font-size: 10px !important; letter-spacing: .04em !important; }
-  .sheet .lh-no { font-size: 12px !important; }
-  .sheet .lh-badge { font-size: 9px !important; padding: 0 5px !important; }
-  .sheet .lh-foot { margin-top: 2.5mm !important; padding-top: 1.5mm !important; }
-  .sheet .qr svg { width: 26mm !important; height: 26mm !important; }
-  .sheet .qr span { font-size: 8.5px !important; }
+  .sheet .lh { gap: .6mm !important; padding-bottom: 1.2mm !important; }
+  .sheet .lh-name { gap: 4px !important; margin-bottom: 1px !important; }
+  .sheet .lh-name b { font-size: 12px !important; }
+  .sheet .lh-name svg { width: 18px !important; height: 17px !important; }
+  .sheet .lh-brand span, .sheet .lh-dt, .sheet footer, .sheet .lh-foot, .sheet small, .sheet .sub { font-size: 8.5px !important; line-height: 1.2 !important; }
+  .sheet .lh-t { font-size: 9.5px !important; letter-spacing: .03em !important; }
+  .sheet .lh-no { font-size: 11px !important; }
+  .sheet .lh-badge { font-size: 8.5px !important; padding: 0 4px !important; margin-top: 2px !important; }
+  .sheet .lh-foot { margin-top: 2mm !important; padding-top: 1.2mm !important; }
+  .sheet .qr { margin-top: 2mm !important; }
+  .sheet .qr svg, .sheet .qr-box svg { width: 22mm !important; height: 22mm !important; }
+  .sheet .qr span, .sheet .qr-box span { font-size: 8px !important; }
   .sheet .void span { opacity: .18; }
-  /* Money and labels never break inside a word: "UGX 3,400,000" stays whole, "Purpose" too. */
+  /* Money and short labels stay whole while long values wrap cleanly on 48 mm paper. */
   .sheet .amount b, .sheet .total b, .sheet .n, .sheet .tot div > :last-child, .sheet .lines .n, .sheet .am b { white-space: nowrap; overflow-wrap: normal; }
   .sheet dt, .sheet th, .sheet .meta span, .sheet .amount span { overflow-wrap: normal; word-break: keep-all; hyphens: none; }
-  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 2mm; }
-  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: .5mm; padding: 2mm !important; }
-  .sheet .amount b { font-size: 15px !important; }
-  .sheet .total, .sheet .total b { font-size: 12.5px !important; }
-  .sheet .doc .t { font-size: 11px !important; letter-spacing: .06em !important; }
-  .sheet .doc .no { font-size: 12.5px !important; }
-  .sheet .brand b { font-size: 13px !important; }
-  .sheet .lines th { font-size: 9px !important; letter-spacing: 0 !important; }
+  .sheet .facts { gap: 1mm !important; margin-top: 2mm !important; }
+  .sheet .facts div { display: grid !important; grid-template-columns: auto 1fr; gap: 1.5mm; padding-bottom: 1mm !important; }
+  .sheet .to { gap: 1.5mm !important; margin: 1.5mm 0 !important; }
+  .sheet .amount { flex-direction: column; align-items: flex-start !important; gap: .4mm; padding: 1.5mm !important; margin-top: 1.5mm !important; }
+  .sheet .amount b { font-size: 13.5px !important; }
+  .sheet .words { font-size: 8.5px !important; margin-top: 1mm !important; }
+  .sheet .total, .sheet .total b { font-size: 12px !important; }
+  .sheet .doc .t { font-size: 10px !important; }
+  .sheet .doc .no { font-size: 11.5px !important; }
+  .sheet .brand b { font-size: 12px !important; }
+  .sheet .lines th { font-size: 8.5px !important; letter-spacing: 0 !important; }
   /* The receipt's date is at the top: on a slip the per-line date column only steals width. */
   .sheet .lines .d, .sheet .lines th:first-child:not(:only-child) { display: none !important; }
-  .sheet .lines td, .sheet .lines th { padding-left: 0 !important; }
-  .sheet .lines .n { padding-left: 2mm !important; }
-  .sheet .qr-box svg { width: 26mm !important; height: 26mm !important; }
+  .sheet .lines td, .sheet .lines th { padding-left: 0 !important; padding-top: 1mm !important; padding-bottom: 1mm !important; }
+  .sheet .lines .n { padding-left: 1.5mm !important; }
   /* Logos drawn in brand copper print black (a colour can only dither on thermal paper). */
   .sheet svg [fill]:not([fill="none"]):not([fill="#fff"]):not([fill="#ffffff"]):not([fill="#FFF"]):not([fill="#FFFFFF"]):not([fill="white"]) { fill: #000 !important; }
   .sheet svg [stroke]:not([stroke="none"]) { stroke: #000 !important; }
   @media print {
-    html, body { width: auto !important; margin: 0 !important; background: #fff !important; }
-    .sheet { width: auto !important; max-width: none !important; margin: 0 !important; padding: 1mm 1.5mm 6mm !important; }
+    html, body { width: 100% !important; margin: 0 !important; background: #fff !important; }
+    .sheet { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: .5mm 1mm 4mm !important; }
   }
 `;
 

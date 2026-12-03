@@ -1269,14 +1269,16 @@ export class OperationsService {
     const fmtMoney = (minor: bigint, curr: string) =>
       `${curr} ${Number(minor).toLocaleString('en-UG')}`;
     const timeStr = new Intl.DateTimeFormat('en-GB', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
       timeZone: 'Africa/Kampala',
     }).format(order.createdAt);
 
     const isKot = kind === 'KOT';
     const isPaid = Boolean(order.documentId || order.folioLineId);
-    // Short enough for one line on 72 mm: "KITCHEN TICKET", "BAR TICKET".
+    // Short enough for one line on 48 mm (58 mm paper): "KITCHEN TICKET", "BAR TICKET".
     const station = (order.outlet.deviceStation || order.outlet.name).replace(/\s*·.*$/, '').trim();
     const title = isKot
       ? `${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()} TICKET`
@@ -1284,16 +1286,14 @@ export class OperationsService {
         ? `SETTLED POS BILL`
         : `GUEST BILL / INVOICE (UNPAID)`;
     let qrHtml = '';
-    if (!isKot) {
-      let qrTarget = `${env.WEB_URL}`;
-      if (order.documentId) {
-        const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
-        if (doc) {
-          const chk = this.docs.checkCode(doc.number);
-          qrTarget = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(chk)}`;
-        }
+    // Only print a verification QR on settled bills that have an official issued receipt.
+    if (!isKot && order.documentId) {
+      const doc = await this.prisma.issuedDocument.findUnique({ where: { id: order.documentId }, select: { number: true } });
+      if (doc) {
+        const chk = this.docs.checkCode(doc.number);
+        const qrTarget = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(chk)}`;
+        qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 76)}<span>Scan to verify receipt</span></div>`;
       }
-      qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 84)}<span>${isPaid ? 'Scan to verify the receipt' : 'Bill reference · show at the cashier'}</span></div>`;
     }
     const hotel = await loadHotel(this.prisma);
     // Amounts on the lines without the currency (it's on the total): shorter, so they always fit.
@@ -1309,8 +1309,9 @@ export class OperationsService {
       ['Bill', order.orderNumber],
       ['Time', timeStr],
       ['Guest', order.customerName || 'Walk-in'],
-      ['Served by', order.servedByName || 'Staff'],
+      ['Server', order.servedByName || 'Staff'],
     ];
+    const hasDiscount = order.discountMinor > 0n;
     const body = `
       ${
         isKot
@@ -1325,29 +1326,27 @@ export class OperationsService {
         isKot
           ? ''
           : `<section class="tot">
-              <div><span>Subtotal</span><span>${fmtMoney(order.subtotalMinor, order.currency)}</span></div>
-              ${order.discountMinor > 0n ? `<div><span>Discount</span><span>− ${fmtMoney(order.discountMinor, order.currency)}</span></div>` : ''}
+              ${hasDiscount ? `<div><span>Subtotal</span><span>${fmtMoney(order.subtotalMinor, order.currency)}</span></div><div><span>Discount</span><span>− ${fmtMoney(order.discountMinor, order.currency)}</span></div>` : ''}
               <div class="g"><span>${isPaid ? 'Paid' : 'Total due'}</span><span>${fmtMoney(order.totalMinor, order.currency)}</span></div>
               ${isPaid ? `<div><span>Method</span><b>${esc(order.paymentMethod.replace(/_/g, ' ').toLowerCase())}</b></div>` : ''}
             </section>
-            ${!isPaid ? '<p class="onote c">This is a bill, not a receipt. Ask for your official receipt after paying.</p>' : ''}
             ${qrHtml}
-            ${docFooter(hotel, [`Thank you for dining with us at ${esc(order.outlet.name)}.`])}`
+            ${docFooter(hotel, [`Thank you — ${esc(order.outlet.name)}.`], { thermal: true })}`
       }`;
     const css = `
-      .kot-h { text-align: center; border-bottom: 1.5px dashed #000; padding-bottom: 1.5mm; } .kot-t { font-size: 13px; font-weight: 700; } .kot-o { font-size: 10px; }
-      .where { margin: 2mm 0 1.5mm; padding: 1mm 1.5mm; border: 1.5px solid #000; text-align: center; font-size: ${isKot ? '15px' : '12px'}; font-weight: 700; }
-      .meta { display: grid; gap: .3mm; padding-bottom: 1.5mm; border-bottom: 1px dashed #000; font-size: 10px; }
-      .meta div { display: flex; justify-content: space-between; gap: 2mm; } .meta span { white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
-      ul.items { list-style: none; margin: 1mm 0; padding: 0; }
-      .li { padding: 1.2mm 0; border-bottom: 1px dashed #000; }
-      .nm { font-weight: 700; font-size: 11px; }
-      .am { display: flex; justify-content: space-between; gap: 2mm; font-size: 10.5px; } .am b { font-weight: 700; }
-      .kq { display: grid; grid-template-columns: auto 1fr; gap: 2mm; font-size: 14px; }
-      .nt { font-size: 10.5px; font-weight: 700; margin-top: .3mm; }
-      .onote { margin: 1.5mm 0; padding: 1mm 1.5mm; border: 1px solid #000; font-weight: 700; font-size: 10.5px; } .onote.c { text-align: center; font-size: 9.5px; font-weight: 400; }
-      .tot { padding-top: 1mm; display: grid; gap: .3mm; font-size: 10.5px; } .tot div { display: flex; justify-content: space-between; gap: 2mm; } .tot div > :last-child { white-space: nowrap; text-align: right; }
-      .tot .g { margin-top: .8mm; padding-top: .8mm; border-top: 1.5px solid #000; font-size: 13px; font-weight: 700; }`;
+      .kot-h { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 1mm; } .kot-t { font-size: 12px; font-weight: 700; } .kot-o { font-size: 9.5px; }
+      .where { margin: 1.2mm 0 1mm; padding: .8mm 1mm; border: 1px solid #000; text-align: center; font-size: ${isKot ? '13px' : '11px'}; font-weight: 700; }
+      .meta { display: grid; gap: .3mm; padding-bottom: 1mm; border-bottom: 1px dashed #000; font-size: 9.5px; }
+      .meta div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.5mm; align-items: baseline; } .meta span { white-space: nowrap; } .meta b { text-align: right; font-weight: 700; }
+      ul.items { list-style: none; margin: .8mm 0; padding: 0; }
+      .li { padding: 1mm 0; border-bottom: 1px dashed #000; }
+      .nm { font-weight: 700; font-size: 10.5px; }
+      .am { display: flex; justify-content: space-between; gap: 1.5mm; font-size: 10px; } .am b { font-weight: 700; }
+      .kq { display: grid; grid-template-columns: auto 1fr; gap: 1.5mm; font-size: 12.5px; }
+      .nt { font-size: 9.5px; font-weight: 700; margin-top: .3mm; }
+      .onote { margin: 1mm 0; padding: .8mm 1mm; border: 1px solid #000; font-weight: 700; font-size: 9.5px; }
+      .tot { padding-top: .8mm; display: grid; gap: .3mm; font-size: 10px; } .tot div { display: flex; justify-content: space-between; gap: 1.5mm; } .tot div > :last-child { white-space: nowrap; text-align: right; }
+      .tot .g { margin-top: .5mm; padding-top: .6mm; border-top: 1.5px solid #000; font-size: 12px; font-weight: 700; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }

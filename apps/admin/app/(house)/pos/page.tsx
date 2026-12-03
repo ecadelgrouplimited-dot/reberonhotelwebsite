@@ -50,7 +50,7 @@ import { money } from '@/lib/money';
 import { dateTime } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
-import { Empty, Kbd, PageHeader, Pill, Skeleton } from '@/components/ui/bits';
+import { Empty, Kbd, Pill, Skeleton } from '@/components/ui/bits';
 import { useConfirm } from '@/components/ui/confirm';
 import { DeleteConfirmDialog } from '@/components/ui/delete-dialog';
 import { SelectInput } from '@/components/ui/field';
@@ -711,113 +711,111 @@ export default function PosPage() {
   ];
 
   return (
-    <div className="fade-in pb-24 lg:pb-6">
-      {till ? (
+    <div className="fade-in pb-24 lg:pb-4">
+      {till && (
         <TillBar outletName={`${currentOutlet?.name ?? 'Point of Sale'}${kitchenScreen ? ' · Orders' : ''}`} personName={me.name} />
-      ) : (
-        <PageHeader
-          title="Point of Sale"
-          description="Take orders, run the kitchen and close bills — all from one screen."
-          actions={
-            <div className="flex gap-2">
-              <label className="flex items-center gap-1.5 text-[12px] text-fg-muted" title="How wide this till's thermal printer prints. Most fit by themselves; if the right side of slips is cut off, pick a narrower print width.">
-                <Printer className="size-3.5" />
-                <select
-                  aria-label="Slip paper width on this till"
-                  className="input !min-h-9 !py-1 text-xs"
-                  value={slipWidth}
-                  onChange={(e) => {
-                    const v = e.target.value as SlipWidth;
-                    setSlipWidth(v);
-                    setSlipWidthState(v);
-                    toast.success(v === 'fit' ? 'Slips fit the printer' : `Slips print ${v} mm wide on this till`);
-                  }}
-                >
-                  {SLIP_WIDTHS.map((w) => (
-                    <option key={w.value} value={w.value}>
-                      {w.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button variant="secondary" size="md" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
-                Shift report
-              </Button>
-              <Button
-                variant="primary"
-                size="md"
-                icon={<_Monitor className="size-3.5" />}
-                disabled={!currentOutlet}
-                title="This screen becomes a till: the POS only, full screen, locked until someone enters their PIN or password"
-                onClick={() => currentOutlet && enterTill(currentOutlet.code)}
-              >
-                Till mode
-              </Button>
-              <Button
-                variant="secondary"
-                size="md"
-                icon={<ChefHat className="size-3.5" />}
-                disabled={!currentOutlet}
-                title="For the kitchen or bar screen: this outlet's orders only, full screen, a chime for each new order"
-                onClick={() => currentOutlet && enterTill(currentOutlet.code, 'kitchen')}
-              >
-                Kitchen screen
-              </Button>
-            </div>
-          }
-        />
       )}
 
       {freshOrder && (
-        <div role="status" className="mb-3 animate-pulse rounded-2xl bg-[#D76E1B] px-5 py-3 text-center text-lg font-semibold text-white">
+        <div role="status" className="mb-2 animate-pulse rounded-xl bg-[#D76E1B] px-4 py-2 text-center text-base font-semibold text-white">
           New order
         </div>
       )}
 
-      {/* Mode switch + live numbers */}
-      <div className={cn('mb-4 flex flex-wrap items-center justify-between gap-3', kitchenScreen && 'hidden')}>
-        <div role="tablist" aria-label="POS mode" className="inline-flex rounded-xl border border-line bg-surface p-1 shadow-2xs">
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              role="tab"
-              type="button"
-              aria-selected={view === m.id}
-              onClick={() => setView(m.id)}
-              className={cn(
-                'relative inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-semibold transition',
-                view === m.id ? 'bg-fg text-bg shadow-xs' : 'text-fg-muted hover:text-fg',
-              )}
-            >
-              <m.icon className="size-4" />
-              {m.label}
-              {m.count !== undefined && (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 text-[10.5px] font-bold tabular',
-                    view === m.id ? 'bg-bg/20' : 'bg-surface-2',
-                  )}
-                >
-                  {m.count}
-                </span>
-              )}
-              {m.hot && <span className="absolute right-1 top-1 size-2 animate-pulse rounded-full bg-emerald-500" />}
-            </button>
-          ))}
+      {/* Compact single-row POS bar: mode switch + live totals + till controls */}
+      <div className={cn('mb-2.5 flex flex-wrap items-center justify-between gap-2', kitchenScreen && 'hidden')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="POS mode" className="inline-flex rounded-xl border border-line bg-surface p-0.5 shadow-2xs">
+            {modes.map((m) => (
+              <button
+                key={m.id}
+                role="tab"
+                type="button"
+                aria-selected={view === m.id}
+                onClick={() => setView(m.id)}
+                className={cn(
+                  'relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-semibold transition',
+                  view === m.id ? 'bg-fg text-bg shadow-xs' : 'text-fg-muted hover:text-fg',
+                )}
+              >
+                <m.icon className="size-3.5" />
+                {m.label}
+                {m.count !== undefined && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 text-[10px] font-bold tabular',
+                      view === m.id ? 'bg-bg/20' : 'bg-surface-2',
+                    )}
+                  >
+                    {m.count}
+                  </span>
+                )}
+                {m.hot && <span className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-emerald-500" />}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden items-center gap-1.5 text-[11.5px] xl:flex">
+            <StatChip label="Paid" value={money(paidTodayUgx, 'UGX')} dot="bg-emerald-500" onClick={() => { setView('BILLS'); setBillFilter('PAID'); }} />
+            <StatChip
+              label={`Open · ${openTabs.length}`}
+              value={money(waitingUgx, 'UGX')}
+              dot="bg-amber-500"
+              onClick={() => { setView('BILLS'); setBillFilter('OPEN'); }}
+            />
+            {readyCount > 0 && (
+              <StatChip label="Ready" value={String(readyCount)} dot="bg-emerald-500 animate-pulse" onClick={() => setView('KITCHEN')} />
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <StatChip label="Paid today" value={money(paidTodayUgx, 'UGX')} dot="bg-emerald-500" onClick={() => { setView('BILLS'); setBillFilter('PAID'); }} />
-          <StatChip
-            label={`Waiting · ${openTabs.length}`}
-            value={money(waitingUgx, 'UGX')}
-            dot="bg-amber-500"
-            onClick={() => { setView('BILLS'); setBillFilter('OPEN'); }}
-          />
-          {readyCount > 0 && (
-            <StatChip label="Ready to serve" value={String(readyCount)} dot="bg-emerald-500 animate-pulse" onClick={() => setView('KITCHEN')} />
-          )}
-        </div>
+        {!till && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="flex items-center gap-1 text-[11.5px] text-fg-muted" title="Thermal slip print width on this till (e.g. 58 mm for POS58)">
+              <Printer className="size-3.5 shrink-0" />
+              <select
+                aria-label="Slip paper width on this till"
+                className="input !min-h-8 w-auto max-w-[168px] !py-0.5 text-[11.5px]"
+                value={slipWidth}
+                onChange={(e) => {
+                  const v = e.target.value as SlipWidth;
+                  setSlipWidth(v);
+                  setSlipWidthState(v);
+                  toast.success(v === 'fit' ? 'Slips auto-fit printer' : `Slips print ${v} mm wide on this till`);
+                }}
+              >
+                {SLIP_WIDTHS.map((w) => (
+                  <option key={w.value} value={w.value}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button variant="secondary" size="sm" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
+              Shift
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<_Monitor className="size-3.5" />}
+              disabled={!currentOutlet}
+              title="Full-screen till mode locked by PIN/password"
+              onClick={() => currentOutlet && enterTill(currentOutlet.code)}
+            >
+              Till
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<ChefHat className="size-3.5" />}
+              disabled={!currentOutlet}
+              title="Full-screen kitchen/bar order queue"
+              onClick={() => currentOutlet && enterTill(currentOutlet.code, 'kitchen')}
+            >
+              Kitchen
+            </Button>
+          </div>
+        )}
       </div>
 
       {isLoading ? (
@@ -1005,11 +1003,11 @@ export default function PosPage() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_25rem]">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
           {/* ── Menu ── */}
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 space-y-2">
             <div className={cn('flex items-center justify-between gap-2', till && 'hidden')}>
-              <div className="-mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1 pb-0.5">
+              <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1">
                 {(outlets ?? []).map((o) => {
                   const Icon = OUTLET_ICON[o.type] ?? Coffee;
                   const active = currentOutlet?.id === o.id;
@@ -1023,13 +1021,13 @@ export default function PosPage() {
                         setSelectedCat('ALL');
                       }}
                       className={cn(
-                        'inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3.5 text-[13px] font-semibold transition disabled:opacity-40',
+                        'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-semibold transition disabled:opacity-40',
                         active
                           ? 'border-accent bg-accent text-accent-fg shadow-xs'
                           : 'border-line bg-surface text-fg-muted hover:border-line-strong hover:text-fg',
                       )}
                     >
-                      <Icon className="size-4" />
+                      <Icon className="size-3.5" />
                       {o.name}
                     </button>
                   );
@@ -1040,18 +1038,17 @@ export default function PosPage() {
                 onClick={() => setManage((v) => !v)}
                 aria-pressed={manage}
                 className={cn(
-                  'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-[12px] font-semibold transition',
+                  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11.5px] font-semibold transition',
                   manage ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-fg-muted hover:text-fg',
                 )}
               >
                 <Settings2 className="size-3.5" />
-                <span className="hidden sm:inline">{manage ? 'Done editing' : 'Manage menu'}</span>
-                <span className="sm:hidden">{manage ? 'Done' : 'Menu'}</span>
+                <span className="hidden sm:inline">{manage ? 'Done' : 'Menu'}</span>
               </button>}
             </div>
 
             {manage && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-accent/50 bg-accent/5 px-3 py-2 text-[12px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-accent/50 bg-accent/5 px-3 py-1.5 text-[12px]">
                 <span className="text-fg-muted">
                   <strong className="text-fg">Editing {currentOutlet?.name}.</strong> Tap an item to change it, or mark it sold out.
                 </span>
@@ -1066,13 +1063,13 @@ export default function PosPage() {
               </div>
             )}
 
-            <div className="card sticky top-14 z-10 space-y-2 p-2.5">
-              <label className="relative block">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
+            <div className="card sticky top-14 z-10 flex flex-col gap-1.5 p-1.5 sm:flex-row sm:items-center">
+              <label className="relative block sm:w-56 sm:shrink-0">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
                 <input
                   ref={searchRef}
-                  className="input !min-h-10 pl-9 pr-12 text-[13px]"
-                  placeholder="Search the menu, or scan a barcode…"
+                  className="input !min-h-8 !py-1 pl-8 pr-8 text-[12px]"
+                  placeholder="Search or scan barcode…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -1097,11 +1094,11 @@ export default function PosPage() {
                     }
                   }}
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:block">
+                <span className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 sm:block">
                   <Kbd>/</Kbd>
                 </span>
               </label>
-              <div className="-mx-0.5 flex gap-1 overflow-x-auto px-0.5 pb-0.5">
+              <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
                 <CatChip active={selectedCat === 'ALL'} onClick={() => setSelectedCat('ALL')}>
                   All
                 </CatChip>
@@ -1129,23 +1126,23 @@ export default function PosPage() {
             </div>
 
             {popular.length > 0 && !search && selectedCat === 'ALL' && !manage && (
-              <div className="mb-2.5 flex items-center gap-2 overflow-x-auto pb-1">
-                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                  <_Flame className="size-3.5 text-[#D76E1B]" /> Popular
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">
+                  <_Flame className="size-3 text-[#D76E1B]" /> Top
                 </span>
-                {popular.map((it) => (
+                {popular.slice(0, 5).map((it) => (
                   <button
                     key={it.id}
                     type="button"
                     onClick={() => addToCart(it)}
                     className={cn(
-                      'inline-flex shrink-0 items-center gap-2 rounded-full border border-line bg-surface px-3 font-semibold shadow-2xs transition hover:border-accent active:scale-95',
-                      till ? 'h-11 text-[14px]' : 'h-9 text-[12.5px]',
+                      'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 font-semibold shadow-2xs transition hover:border-accent active:scale-95',
+                      till ? 'h-9 text-[13px]' : 'h-7 text-[11.5px]',
                     )}
                   >
-                    <span className={cn('size-2 rounded-full', it.dot)} />
+                    <span className={cn('size-1.5 rounded-full', it.dot)} />
                     {it.name}
-                    <span className="font-mono text-[11.5px] text-fg-muted">{money(unitPrice(it, currency)!, currency)}</span>
+                    <span className="font-mono text-[10.5px] text-fg-muted">{money(unitPrice(it, currency)!, currency)}</span>
                   </button>
                 ))}
               </div>
@@ -1166,7 +1163,7 @@ export default function PosPage() {
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                 {visibleItems.map((it) => {
                   const qty = cart.find((c) => c.item.id === it.id)?.quantity ?? 0;
                   const price = unitPrice(it, currency);
@@ -1179,8 +1176,8 @@ export default function PosPage() {
                         disabled={blocked && !manage}
                         onClick={() => (manage ? setItemDialog({ item: it }) : addToCart(it))}
                         className={cn(
-                          'group relative flex h-full min-h-[108px] w-full flex-col justify-between overflow-hidden rounded-xl border bg-surface p-3 pl-4 text-left shadow-2xs transition active:scale-[0.97]',
-                          till && 'min-h-[132px] p-4 pl-5',
+                          'group relative flex h-full min-h-[82px] w-full flex-col justify-between overflow-hidden rounded-xl border bg-surface p-2.5 pl-3.5 text-left shadow-2xs transition active:scale-[0.97]',
+                          till && 'min-h-[108px] p-3.5 pl-4',
                           'hover:border-line-strong hover:shadow-md disabled:cursor-not-allowed',
                           qty > 0 ? 'border-accent ring-1 ring-accent' : 'border-line',
                           blocked && 'opacity-55',
@@ -1189,14 +1186,14 @@ export default function PosPage() {
                       >
                         <span className={cn('absolute inset-y-0 left-0 w-1', it.dot)} />
                         <span>
-                          <span className={cn('line-clamp-2 font-semibold leading-snug', till ? 'text-[16px]' : 'text-[13px]')}>{it.name}</span>
+                          <span className={cn('line-clamp-2 font-semibold leading-snug', till ? 'text-[15px]' : 'text-[12.5px]')}>{it.name}</span>
                           {it.description && (
-                            <span className="mt-0.5 line-clamp-1 text-[11px] text-fg-muted">{it.description}</span>
+                            <span className="mt-0.5 line-clamp-1 text-[10.5px] text-fg-muted">{it.description}</span>
                           )}
                         </span>
-                        <span className="mt-2 flex flex-wrap items-end justify-between gap-x-2 gap-y-0.5">
-                          <span className={cn('font-mono font-bold tabular', till ? 'text-[16px]' : 'text-[13px]')}>
-                            {price === null ? <span className="text-[11px] font-semibold text-fg-subtle">No {currency} price</span> : money(price, currency)}
+                        <span className="mt-1.5 flex flex-wrap items-end justify-between gap-x-2 gap-y-0.5">
+                          <span className={cn('font-mono font-bold tabular', till ? 'text-[15px]' : 'text-[12.5px]')}>
+                            {price === null ? <span className="text-[10.5px] font-semibold text-fg-subtle">No {currency} price</span> : money(price, currency)}
                           </span>
                           <span className="flex items-center gap-1.5 whitespace-nowrap text-[10.5px] text-fg-subtle">
                             {it.prepMinutes ? (
@@ -1253,9 +1250,9 @@ export default function PosPage() {
           </div>
 
           {/* ── Ticket ── */}
-          <div ref={ticketRef} className="scroll-mt-16 lg:sticky lg:top-16 lg:self-start">
-            <section className="card flex flex-col overflow-hidden lg:max-h-[calc(100dvh-5rem-var(--dock-space,0px))]">
-              <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+          <div ref={ticketRef} className="scroll-mt-16 lg:sticky lg:top-14 lg:self-start">
+            <section className="card flex flex-col overflow-hidden lg:max-h-[calc(100dvh-4.5rem-var(--dock-space,0px))]">
+              <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
                 <div className="min-w-0">
                   <h2 className="truncate text-[13.5px] font-bold">
                     {editingOpenOrder
@@ -1296,7 +1293,7 @@ export default function PosPage() {
                 </div>
               </header>
 
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5">
                 {/* Open bills: one tap to add a round */}
                 {!ticketLocked && openTabs.length > 0 && (
                   <div>
@@ -1376,7 +1373,7 @@ export default function PosPage() {
 
                 {/* Lines */}
                 {!cart.length ? (
-                  <div className="grid place-items-center rounded-xl border border-dashed border-line px-4 py-8 text-center">
+                  <div className="grid place-items-center rounded-xl border border-dashed border-line px-3 py-5 text-center">
                     <div className="mb-2 grid size-10 place-items-center rounded-full bg-accent/10 text-accent">
                       <ShoppingBag className="size-5" />
                     </div>
