@@ -80,7 +80,7 @@ import { Armchair as _Armchair, ChefHat as _ChefHat, Store as _Store, Wallet as 
 import { useScreenActions } from '@/components/os/screen-actions';
 import { enterTill, useTillMode } from '@/lib/till-mode';
 import { TillBar } from '@/components/pos/till';
-import { SLIP_WIDTHS, getSlipWidth, setSlipWidth, type SlipWidth } from '@/lib/slip-width';
+import { SLIP_WIDTHS, getAutoPrint, getSlipWidth, setAutoPrint, setSlipWidth, type SlipWidth } from '@/lib/slip-width';
 import { playAlertChime } from '@/components/shell/live-alerts';
 import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
@@ -153,7 +153,21 @@ export default function PosPage() {
   const [catOpen, setCatOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [slipWidth, setSlipWidthState] = useState<SlipWidth>('fit');
-  useEffect(() => setSlipWidthState(getSlipWidth()), []);
+  const [autoPrint, setAutoPrintState] = useState(false);
+  const [showExtras, setShowExtras] = useState<{ discount: boolean; note: boolean }>({ discount: false, note: false });
+  const [lastOrder, setLastOrder] = useState<{
+    id: string;
+    orderNumber: string;
+    documentId: string | null;
+    where: string;
+    totalMinor: string;
+    currency: CurrencyCode;
+    isSettled: boolean;
+  } | null>(null);
+  useEffect(() => {
+    setSlipWidthState(getSlipWidth());
+    setAutoPrintState(getAutoPrint());
+  }, []);
   const [deletingMenuItem, setDeletingMenuItem] = useState<PosItemDTO | null>(null);
   const [deletingCat, setDeletingCat] = useState<{ id: string; name: string } | null>(null);
 
@@ -348,18 +362,35 @@ export default function PosPage() {
     { label: 'Shift report & handover', icon: BarChart3, key: 'h', onSelect: () => setShiftOpen(true) },
   ]);
 
-  // ── Keyboard: "/" jumps to search wherever focus is not already in a field ──
+  // ── Keyboard: "/" jumps to search; F2 holds bill; F4 charges; Esc exits checkout ──
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || view !== 'SELL') return;
+      if (view !== 'SELL') return;
       const el = e.target as HTMLElement;
-      if (el.closest('input, textarea, select, [contenteditable="true"]')) return;
-      e.preventDefault();
-      searchRef.current?.focus();
+      const inField = Boolean(el.closest('input, textarea, select, [contenteditable="true"]'));
+      if (e.key === '/' && !inField) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape' && checkout) {
+        e.preventDefault();
+        setCheckout(false);
+        return;
+      }
+      if (e.key === 'F2' && cart.length > 0 && !placeOrder.isPending && !editingOpenOrder && !targetOpenOrder) {
+        e.preventDefault();
+        placeOrder.mutate(false);
+        return;
+      }
+      if (e.key === 'F4' && cart.length > 0 && !placeOrder.isPending && !editingOpenOrder && !targetOpenOrder) {
+        e.preventDefault();
+        if (!checkout) setCheckout(true);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [view]);
+  }, [view, checkout, cart.length, editingOpenOrder, targetOpenOrder]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Cart handlers ──
   const addToCart = (item: PosItemDTO, qty = 1): boolean => {
@@ -493,6 +524,7 @@ export default function PosPage() {
     setPaymentMethod('CASH');
     setCheckout(false);
     setNoteLineId(null);
+    setShowExtras({ discount: false, note: false });
   };
 
   const focusOutletOf = (o: PosOrderDTO) => {
@@ -591,6 +623,19 @@ export default function PosPage() {
       qc.invalidateQueries({ queryKey: ['admin-pulse'] });
       qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
       const where = order.tableOrRoom || order.orderNumber;
+      setLastOrder({
+        id: order.id,
+        orderNumber: order.orderNumber,
+        documentId: order.documentId ?? null,
+        where,
+        totalMinor: order.totalMinor,
+        currency: order.currency,
+        isSettled: Boolean(order.isSettled || settleNow),
+      });
+      if (autoPrint) {
+        if (settleNow && order.documentId) printDocument(order.documentId, '80MM');
+        else if (!editingOpenOrder) printPosSlip(order.id, settleNow ? 'BILL' : 'KOT');
+      }
       const printBill = { label: 'Print bill', onClick: () => printPosSlip(order.id, 'BILL') };
       if (editingOpenOrder) toast.success(`${where} bill updated`, { action: printBill });
       else if (targetOpenOrder) toast.success(`Round sent for ${where}`, { action: printBill });
@@ -791,6 +836,24 @@ export default function PosPage() {
                 ))}
               </select>
             </label>
+            <button
+              type="button"
+              aria-pressed={autoPrint}
+              onClick={() => {
+                const next = !autoPrint;
+                setAutoPrint(next);
+                setAutoPrintState(next);
+                toast.success(next ? 'Auto-print enabled on this till' : 'Auto-print turned off');
+              }}
+              title="Automatically print receipt when charging or KOT when holding"
+              className={cn(
+                'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11.5px] font-semibold transition',
+                autoPrint ? 'border-accent bg-accent/15 text-accent' : 'border-line bg-surface text-fg-muted hover:text-fg',
+              )}
+            >
+              <Printer className="size-3" />
+              <span>Auto</span>
+            </button>
             <Button variant="secondary" size="sm" icon={<BarChart3 className="size-3.5" />} onClick={() => setShiftOpen(true)}>
               Shift
             </Button>
@@ -1294,16 +1357,23 @@ export default function PosPage() {
               </header>
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5">
-                {/* Open bills: one tap to add a round */}
+                {/* Open bills: compact wrapped chips (no horizontal scrollbar) */}
                 {!ticketLocked && openTabs.length > 0 && (
                   <div>
-                    <p className="mb-1.5 text-[11px] font-semibold text-fg-muted">Add to an open bill</p>
-                    <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
-                      {openTabs.map((o) => (
-                        <div key={o.id} className="flex shrink-0 items-stretch overflow-hidden rounded-lg border border-amber-500/40 bg-amber-500/8">
-                          <button type="button" onClick={() => startRound(o)} className="px-2.5 py-1.5 text-left hover:bg-amber-500/15">
-                            <span className="block text-[12px] font-bold leading-tight">{o.tableOrRoom || o.orderNumber}</span>
-                            <span className="block font-mono text-[10.5px] text-fg-muted tabular">{money(o.totalMinor, o.currency)}</span>
+                    <div className="mb-1 flex items-center justify-between">
+                      <p className="text-[11px] font-semibold text-fg-muted">Add to open bill</p>
+                      {openTabs.length > 4 && (
+                        <button type="button" onClick={() => { setView('BILLS'); setBillFilter('OPEN'); }} className="text-[10.5px] font-semibold text-accent hover:underline">
+                          All {openTabs.length} →
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {openTabs.slice(0, 4).map((o) => (
+                        <div key={o.id} className="flex items-stretch overflow-hidden rounded-lg border border-amber-500/40 bg-amber-500/8">
+                          <button type="button" onClick={() => startRound(o)} className="px-2 py-1 text-left hover:bg-amber-500/15">
+                            <span className="block text-[11.5px] font-bold leading-tight">{o.tableOrRoom || o.orderNumber}</span>
+                            <span className="block font-mono text-[10px] text-fg-muted tabular">{money(o.totalMinor, o.currency)}</span>
                           </button>
                           <button
                             type="button"
@@ -1373,14 +1443,46 @@ export default function PosPage() {
 
                 {/* Lines */}
                 {!cart.length ? (
-                  <div className="grid place-items-center rounded-xl border border-dashed border-line px-3 py-5 text-center">
-                    <div className="mb-2 grid size-10 place-items-center rounded-full bg-accent/10 text-accent">
-                      <ShoppingBag className="size-5" />
+                  <div className="space-y-2">
+                    <div className="grid place-items-center rounded-xl border border-dashed border-line px-3 py-4 text-center">
+                      <div className="mb-1.5 grid size-9 place-items-center rounded-full bg-accent/10 text-accent">
+                        <ShoppingBag className="size-4" />
+                      </div>
+                      <p className="text-[12.5px] font-semibold">Tap items to start</p>
+                      <p className="mt-0.5 max-w-[16rem] text-[11px] text-fg-muted">
+                        <Kbd>/</Kbd> search · <Kbd>F2</Kbd> hold · <Kbd>F4</Kbd> charge
+                      </p>
                     </div>
-                    <p className="text-[13px] font-semibold">Tap items to start</p>
-                    <p className="mt-0.5 max-w-[16rem] text-[11.5px] text-fg-muted">
-                      Hold the bill to send it to the kitchen, or charge straight away. Press <Kbd>/</Kbd> to search.
-                    </p>
+                    {lastOrder && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/50 px-2.5 py-1.5 text-[11px]">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">Last: {lastOrder.where}</p>
+                          <p className="truncate font-mono text-[10px] text-fg-muted">
+                            {lastOrder.orderNumber} · {money(lastOrder.totalMinor, lastOrder.currency)}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              lastOrder.documentId
+                                ? printDocument(lastOrder.documentId, '80MM')
+                                : printPosSlip(lastOrder.id, 'BILL')
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-semibold hover:border-accent hover:text-accent"
+                          >
+                            <Printer className="size-3" /> {lastOrder.documentId ? 'Receipt' : 'Bill'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => printPosSlip(lastOrder.id, 'KOT')}
+                            className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-semibold hover:border-accent hover:text-accent"
+                          >
+                            KOT
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <ul className="divide-y divide-line">
@@ -1443,10 +1545,37 @@ export default function PosPage() {
                 )}
 
                 {cart.length > 0 && (
-                  <>
-                    {!targetOpenOrder && (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {!targetOpenOrder && (
+                        <button
+                          type="button"
+                          onClick={() => setShowExtras((s) => ({ ...s, discount: !s.discount }))}
+                          className={cn(
+                            'rounded-md border px-2 py-0.5 font-semibold transition',
+                            showExtras.discount || discountMinor > 0n
+                              ? 'border-accent/50 bg-accent/10 text-accent'
+                              : 'border-line bg-surface-2/60 text-fg-muted hover:text-fg',
+                          )}
+                        >
+                          {discountMinor > 0n ? `Discount −${money(discountMinor, currency)}` : '+ Discount'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowExtras((s) => ({ ...s, note: !s.note }))}
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 font-semibold transition',
+                          showExtras.note || orderNotes.trim()
+                            ? 'border-accent/50 bg-accent/10 text-accent'
+                            : 'border-line bg-surface-2/60 text-fg-muted hover:text-fg',
+                        )}
+                      >
+                        {orderNotes.trim() ? 'Note added' : '+ Order note'}
+                      </button>
+                    </div>
+                    {!targetOpenOrder && (showExtras.discount || discountMinor > 0n) && (
                       <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                        <span className="mr-1 font-semibold text-fg-muted">Discount</span>
                         {DISCOUNT_STEPS.map((pct) => (
                           <button
                             key={pct}
@@ -1473,13 +1602,15 @@ export default function PosPage() {
                         />
                       </div>
                     )}
-                    <input
-                      className="input !min-h-8 !py-1 text-xs"
-                      placeholder="Order note — allergies, timing…"
-                      value={orderNotes}
-                      onChange={(e) => setOrderNotes(e.target.value)}
-                    />
-                  </>
+                    {(showExtras.note || orderNotes.trim().length > 0) && (
+                      <input
+                        className="input !min-h-8 !py-1 text-xs"
+                        placeholder="Order note — allergies, timing…"
+                        value={orderNotes}
+                        onChange={(e) => setOrderNotes(e.target.value)}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
 

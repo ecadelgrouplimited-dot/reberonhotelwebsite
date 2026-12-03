@@ -6,6 +6,24 @@
  */
 export type SlipWidth = 'fit' | '72' | '64' | '48';
 const KEY = 'rb-slip-width';
+const AUTO_PRINT_KEY = 'rb-pos-autoprint';
+
+export function getAutoPrint(): boolean {
+  try {
+    return localStorage.getItem(AUTO_PRINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setAutoPrint(v: boolean) {
+  try {
+    if (v) localStorage.setItem(AUTO_PRINT_KEY, '1');
+    else localStorage.removeItem(AUTO_PRINT_KEY);
+  } catch {
+    /* private window */
+  }
+}
 
 export const SLIP_WIDTHS: { value: SlipWidth; label: string }[] = [
   { value: 'fit', label: 'Auto (fit printer)' },

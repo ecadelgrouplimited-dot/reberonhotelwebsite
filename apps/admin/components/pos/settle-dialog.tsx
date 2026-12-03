@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, TextInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
+import { getAutoPrint } from '@/lib/slip-width';
 import {
   CashPad,
   PAYMENT_LABELS,
@@ -18,6 +19,8 @@ import {
   printPosSlip,
   toMajorStr,
 } from './pos-kit';
+
+const SETTLE_DISCOUNTS = [0, 5, 10, 15, 20] as const;
 
 /** Stage 2 of a bill: take payment on a held bill and issue the numbered final receipt. */
 export function SettleDialog({
@@ -68,6 +71,10 @@ export function SettleDialog({
       qc.invalidateQueries({ queryKey: ['admin-pulse'] });
       qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
       onClose();
+      if (getAutoPrint()) {
+        if (o.documentId) printDocument(o.documentId, '80MM');
+        else printPosSlip(o.id, 'BILL');
+      }
       toast.success(`${o.orderNumber} paid · ${money(o.totalMinor, o.currency)} by ${PAYMENT_LABELS[o.paymentMethod]}`, {
         action: o.documentId
           ? { label: 'Print receipt', onClick: () => printDocument(o.documentId!, '80MM') }
@@ -126,25 +133,40 @@ export function SettleDialog({
             <CashPad totalMinor={total} currency={currency} tendered={tendered} onTendered={setTendered} />
           )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <TextInput
-              label={`Discount (${currency})`}
-              inputMode="decimal"
-              placeholder="0"
-              value={discount}
-              onChange={(e) => setDiscount(e.target.value)}
-              error={discountValid ? undefined : 'More than the bill'}
-            />
-            {method !== 'CASH' && method !== 'ROOM_FOLIO' ? (
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              <span className="mr-1 font-semibold text-fg-muted">Quick discount</span>
+              {SETTLE_DISCOUNTS.map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => setDiscount(pct === 0 ? '' : toMajorStr((subtotal * BigInt(pct)) / 100n, currency))}
+                  className="rounded-md bg-surface-2 px-2 py-0.5 font-semibold text-fg-muted transition hover:bg-fg hover:text-bg"
+                >
+                  {pct === 0 ? 'None' : `${pct}%`}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
               <TextInput
-                label="Reference"
-                placeholder={method === 'MOBILE_MONEY' ? 'MoMo transaction ID' : 'Auth / slip number'}
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
+                label={`Discount (${currency})`}
+                inputMode="decimal"
+                placeholder="0"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+                error={discountValid ? undefined : 'More than the bill'}
               />
-            ) : (
-              <span />
-            )}
+              {method !== 'CASH' && method !== 'ROOM_FOLIO' ? (
+                <TextInput
+                  label="Reference"
+                  placeholder={method === 'MOBILE_MONEY' ? 'MoMo transaction ID' : 'Auth / slip number'}
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                />
+              ) : (
+                <span />
+              )}
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
