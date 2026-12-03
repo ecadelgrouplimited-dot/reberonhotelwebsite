@@ -15,6 +15,7 @@ mod display;
 #[cfg(test)]
 mod e2e;
 mod files;
+mod fleet;
 mod net;
 mod pole;
 mod print;
@@ -72,6 +73,8 @@ struct Info {
     display_auto: bool,
     display_monitor: Option<String>,
     offline_since: Option<String>,
+    /// What the hotel manages on this computer (ADR-063); its keys are locked on This computer.
+    managed: serde_json::Value,
 }
 
 #[tauri::command]
@@ -102,6 +105,7 @@ async fn desktop_info(st: St<'_>) -> Result<Info, String> {
             display_auto: c.display_auto,
             display_monitor: c.display_monitor.clone(),
             offline_since: st.offline_since(),
+            managed: c.managed.clone(),
         }
     })
     .await
@@ -360,6 +364,7 @@ pub fn run() {
             }
             devctl::start(app.handle().clone());
             sync::start(app.handle().clone());
+            fleet::start(app.handle().clone());
             backup::start(app.handle().clone());
             st.kick_sync();
             if st.config().display_auto {
@@ -381,6 +386,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_info,
+            fleet::fleet_till,
             api_request,
             outbox_add,
             outbox_list,

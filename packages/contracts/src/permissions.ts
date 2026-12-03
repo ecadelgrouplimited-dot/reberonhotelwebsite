@@ -15,6 +15,7 @@ export const PERMISSIONS = [
   'waitlist:export',
   'settings:read',
   'settings:write',
+  'devices:manage',
   'settings:features',
   'users:manage',
   'audit:read',
@@ -191,6 +192,7 @@ export const PERMISSION_INFO: PermissionInfo[] = [
 
   { key: 'settings:read', group: 'Settings', label: 'See settings', description: 'Hotel details, message wording.' },
   { key: 'settings:write', group: 'Settings', label: 'Change settings', description: 'Hotel details, contact numbers, message wording.' },
+  { key: 'devices:manage', group: 'Settings', label: 'Manage the hotel’s computers', description: 'Set up printers, displays, kiosk and till mode on any computer, find printers on the network, and act on a computer remotely.' },
   { key: 'audit:read', group: 'Settings', label: 'Audit log', description: 'Who changed what, and when.' },
   { key: 'settings:features', group: 'Owner only', label: 'Switch features on and off', description: 'Online booking, tours, the first-stay list.' },
   { key: 'users:manage', group: 'Owner only', label: 'People and access', description: 'Add staff and decide what they can do.' },

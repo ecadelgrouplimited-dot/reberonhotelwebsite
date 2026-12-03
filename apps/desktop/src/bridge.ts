@@ -14,6 +14,8 @@
  */
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { enterTill, exitTill } from '@/lib/till-mode';
+import { checkNow, installNow } from './updater';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
@@ -382,7 +384,13 @@ export async function installBridge(): Promise<DesktopInfo> {
     installUpdater();
     // Till mode (the House's POS, full screen and locked): Rust makes the window full screen and
     // refuses to close it until the person leaves till mode.
-    window.addEventListener('rb:till', (e) => void invoke('set_till', { on: !!(e as CustomEvent<unknown>).detail }).catch(() => undefined));
+    window.addEventListener('rb:till', (e) => {
+      const t = (e as CustomEvent<{ outlet?: string; screen?: string } | null>).detail;
+      void invoke('set_till', { on: !!t }).catch(() => undefined);
+      // Reported to the manager's Computers screen at the next check-in (ADR-063).
+      void invoke('fleet_till', { till: t ? { outlet: t.outlet ?? '', screen: t.screen ?? 'till' } : null }).catch(() => undefined);
+    });
+    installFleet();
   }
   if (window.self === window.top) {
     // Till mode (full screen, locked till): no title bar at all. A kiosk is full screen too but
@@ -412,4 +420,50 @@ export async function installBridge(): Promise<DesktopInfo> {
   void listen('rb-lock', () => window.dispatchEvent(new Event('rb:lock')));
   void listen<string>('rb-navigate', (e) => navigate(e.payload));
   return info;
+}
+
+// ───────── managed from the House (ADR-063) ─────────
+
+/** What a manager set or asked from the House's Computers screen, arriving through Rust. */
+function installFleet() {
+  void listen<Record<string, unknown>>('rb-managed', (e) => {
+    const m = e.payload ?? {};
+    // Till mode is the House's own state: enter or leave it as the manager set.
+    if ('till' in m) {
+      const t = m.till as { outlet: string; screen: 'till' | 'kitchen' } | null;
+      if (t) enterTill(t.outlet, t.screen);
+      else exitTill();
+    }
+    window.dispatchEvent(new CustomEvent('rb:managed', { detail: m }));
+  });
+  void listen<string>('rb-identify', (e) => overlay(e.payload, 'This is', 12_000));
+  void listen<string>('rb-remote-message', (e) => overlay(e.payload, 'A message from the office', 0));
+  void listen<boolean>('rb-remote-update', async (e) => {
+    const v = await checkNow().catch(() => null);
+    if (e.payload && v) await installNow().catch(() => undefined);
+  });
+}
+
+/** A full-screen card: a computer's name (identify) or a manager's message, over everything. */
+function overlay(text: string, eyebrow: string, ms: number) {
+  document.getElementById('rb-remote-overlay')?.remove();
+  const el = document.createElement('div');
+  el.id = 'rb-remote-overlay';
+  el.setAttribute('role', 'alertdialog');
+  el.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;background:rgb(15 18 46/.92);color:#fff;font-family:var(--font-sans),system-ui;text-align:center;padding:24px;cursor:pointer';
+  const box = document.createElement('div');
+  const small = document.createElement('p');
+  small.textContent = eyebrow;
+  small.style.cssText = 'margin:0 0 12px;font-size:14px;letter-spacing:.2em;text-transform:uppercase;color:#F0A35E';
+  const big = document.createElement('p');
+  big.textContent = text;
+  big.style.cssText = `margin:0;font-size:${ms ? 'min(12vw,120px)' : 'min(5vw,40px)'};font-weight:700;line-height:1.1;max-width:22ch`;
+  const hint = document.createElement('p');
+  hint.textContent = ms ? 'Sent from the House · tap to close' : 'Tap to close';
+  hint.style.cssText = 'margin:24px 0 0;font-size:13px;color:rgb(255 255 255/.6)';
+  box.append(small, big, hint);
+  el.append(box);
+  el.addEventListener('click', () => el.remove());
+  document.body.append(el);
+  if (ms) setTimeout(() => el.remove(), ms);
 }

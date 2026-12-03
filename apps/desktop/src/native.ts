@@ -24,6 +24,8 @@ export interface DesktopInfo {
   displayAuto: boolean;
   displayMonitor: string | null;
   offlineSince: string | null;
+  /** Settings the hotel manages on this computer (ADR-063): name, kiosk, autostart, till, printers, pole, display */
+  managed: Record<string, unknown> | null;
 }
 
 export interface OutboxRow {

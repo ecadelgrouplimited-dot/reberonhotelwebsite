@@ -68,6 +68,7 @@ const SHORT: Record<string, string> = {
   '/settings/notifications': 'Alerts',
   '/settings/messages': 'Templates',
   '/settings/integrations': 'Integrations',
+  '/settings/devices': 'Computers',
   '/settings/users': 'People',
   '/settings/users?view=roles': 'Roles',
   '/settings/audit': 'Audit Log',

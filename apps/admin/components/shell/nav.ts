@@ -1,5 +1,6 @@
 import type { Permission } from '@reberon/contracts';
 import {
+  MonitorCog,
   Armchair,
   BedDouble,
   BookOpenText,
@@ -202,6 +203,7 @@ export const NAV: NavGroup[] = [
       { label: 'Notifications & Alerts', href: '/settings/notifications', icon: ConciergeBell, perm: 'settings:read' },
       { label: 'Message Templates', href: '/settings/messages', icon: MessagesSquare, perm: 'settings:read' },
       { label: 'Integrations & Vault', href: '/settings/integrations', icon: PlugZap, perm: 'vault:manage' },
+      { label: 'Computers & Printers', href: '/settings/devices', icon: MonitorCog, perm: 'devices:manage' },
       { label: 'People & Access', href: '/settings/users', icon: Users, perm: 'users:manage' },
       { label: 'Roles & Permissions', href: '/settings/users?view=roles', icon: ShieldCheck, perm: 'users:manage' },
       { label: 'Audit Log', href: '/settings/audit', icon: ScrollText, perm: 'audit:read' },

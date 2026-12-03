@@ -144,6 +144,11 @@ pub async fn pole_get(st: St<'_>) -> Result<PoleInfo, String> {
 
 #[tauri::command]
 pub async fn pole_save(st: St<'_>, settings: PoleSettings) -> Result<(), String> {
+    apply_managed(&st, &settings)
+}
+
+/// The customer pole display, set here or by a manager from the House (fleet.rs).
+pub fn apply_managed(st: &AppState, settings: &PoleSettings) -> Result<(), String> {
     if settings.enabled && settings.port.trim().is_empty() {
         return Err("Choose the COM port the customer display is on.".into());
     }
@@ -151,7 +156,7 @@ pub async fn pole_save(st: St<'_>, settings: PoleSettings) -> Result<(), String>
         return Err("That speed isn’t one a customer display uses.".into());
     }
     *PORT.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    std::fs::write(path(&st), serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    std::fs::write(path(st), serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 /// Shows 8888.88 (LED) or a test line (VFD) — to find the right port and speed.

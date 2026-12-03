@@ -36,14 +36,14 @@ function Card({ icon, title, children, id }: { icon: ReactNode; title: string; c
   );
 }
 
-function Toggle({ on, onChange, label, hint }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {
+function Toggle({ on, onChange, label, hint, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string; disabled?: boolean }) {
   return (
-    <label className="flex cursor-pointer items-start justify-between gap-4 py-2">
+    <label className={`flex items-start justify-between gap-4 py-2 ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
       <span>
         <span className="block text-sm font-medium">{label}</span>
         <span className="block text-[12.5px] text-fg-muted">{hint}</span>
       </span>
-      <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
     </label>
   );
 }
@@ -83,7 +83,13 @@ function Settings() {
   useEffect(() => {
     void read();
     const t = setInterval(() => void read(), 5000);
-    return () => clearInterval(t);
+    // A manager changed something from the House: show it at once.
+    const onManaged = () => void read();
+    window.addEventListener('rb:managed', onManaged);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('rb:managed', onManaged);
+    };
   }, [read]);
 
   const run = async (key: string, f: () => Promise<unknown>, ok?: string) => {
@@ -110,6 +116,23 @@ function Settings() {
 
   if (!info) return null;
   const locked = info.kiosk && now >= unlockedUntil;
+  // Set by a manager from the House: shown here, changed there (ADR-063).
+  const managed = info.managed ?? {};
+  const isManaged = (k: string) => k in managed;
+  const managedList = [
+    isManaged('name') && 'name',
+    isManaged('kiosk') && 'kiosk mode',
+    isManaged('autostart') && 'starting with the computer',
+    isManaged('till') && 'till mode',
+    isManaged('printers') && 'printers',
+    isManaged('pole') && 'the pole display',
+    isManaged('display') && 'the customer display',
+  ].filter(Boolean) as string[];
+  const ManagedNote = ({ what }: { what: string }) => (
+    <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px] text-fg-muted">
+      Managed by the hotel — {what} is set from the House (Hotel settings → Computers) and can’t be changed here.
+    </p>
+  );
   return (
     <div className="mx-auto max-w-3xl px-6 py-8">
       <button type="button" className="mb-5 inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg" onClick={() => (history.length > 1 ? history.back() : (location.href = '/'))}>
@@ -119,6 +142,16 @@ function Settings() {
       <p className="mt-1 text-sm text-fg-muted">
         The House {info.version} · {info.platform} · settings that belong to this computer, not to anyone’s account.
       </p>
+
+      {managedList.length > 0 && (
+        <div className="mt-5 rounded-xl border border-info/40 bg-info/5 p-4 text-sm">
+          <p className="font-semibold">Managed by the hotel</p>
+          <p className="mt-0.5 text-[12.5px] text-fg-muted">
+            {managedList.join(', ').replace(/, ([^,]*)$/, ' and $1')} {managedList.length === 1 ? 'is' : 'are'} set for this computer from the House by a manager, and
+            {' '}can’t be changed here. Everything else is up to this computer.
+          </p>
+        </div>
+      )}
 
       {info.kiosk && (
         <div id="kiosk" className={`mt-5 scroll-mt-12 flex flex-wrap items-center gap-3 rounded-xl border p-4 ${locked ? 'border-warning/40 bg-warning/5' : 'border-success/40 bg-success/5'}`}>
@@ -169,7 +202,7 @@ function Settings() {
           </label>
           <p className="text-[12.5px] text-fg-muted">Shown in People &amp; Access → active devices and in the audit log, e.g. “Front Desk PC 1”.</p>
           <div className="mt-2 flex gap-2">
-            <input id="rb-device-name" className="h-9 flex-1 rounded-md border border-line bg-[var(--bg)] px-3 text-sm" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+            <input id="rb-device-name" className="h-9 flex-1 rounded-md border border-line bg-[var(--bg)] px-3 text-sm disabled:opacity-60" value={name} maxLength={60} disabled={isManaged('name')} title={isManaged('name') ? 'Set from the House by a manager' : undefined} onChange={(e) => setName(e.target.value)} />
             <Button size="sm" disabled={!name.trim() || name.trim() === info.deviceName} loading={busy === 'name'} onClick={() => void run('name', () => native.setDevice({ name }), 'Name saved')}>
               Save
             </Button>
@@ -177,6 +210,7 @@ function Settings() {
           <div className="mt-3 divide-y divide-line">
             <Toggle
               on={info.kiosk}
+              disabled={isManaged('kiosk')}
               label="Shared terminal (kiosk)"
               hint="Full screen, starts with the computer and can’t be closed; its settings need a manager to unlock. The title bar stays, so This computer is always one click away."
               onChange={(v) => void run('kiosk', async () => {
@@ -185,15 +219,24 @@ function Settings() {
                 if (!v) setUnlockedUntil(0);
               }, v ? 'Kiosk mode is on' : 'Kiosk mode is off — the window can be closed again')}
             />
-            <Toggle on={autostart} label="Start with the computer" hint="The House opens when this computer starts, so the front desk is ready." onChange={(v) => void run('auto', () => (v ? autostartOn() : autostartOff()))} />
+            <Toggle on={autostart} disabled={isManaged('autostart')} label="Start with the computer" hint="The House opens when this computer starts, so the front desk is ready." onChange={(v) => void run('auto', () => (v ? autostartOn() : autostartOff()))} />
           </div>
         </Card>
 
-        <div id="printers" className="scroll-mt-12"><PrintersCard /></div>
+        <div id="printers" className="scroll-mt-12">
+          {isManaged('printers') && <ManagedNote what="the printers" />}
+          <fieldset disabled={isManaged('printers')} className="contents"><PrintersCard /></fieldset>
+        </div>
 
-        <div id="display" className="scroll-mt-12"><DisplayCard info={info} onChange={() => void read()} /></div>
+        <div id="display" className="scroll-mt-12">
+          {isManaged('display') && <ManagedNote what="the customer display" />}
+          <fieldset disabled={isManaged('display')} className="contents"><DisplayCard info={info} onChange={() => void read()} /></fieldset>
+        </div>
 
-        <div id="pole" className="scroll-mt-12"><PoleCard /></div>
+        <div id="pole" className="scroll-mt-12">
+          {isManaged('pole') && <ManagedNote what="the pole display" />}
+          <fieldset disabled={isManaged('pole')} className="contents"><PoleCard /></fieldset>
+        </div>
 
         <div id="backups" className="scroll-mt-12"><BackupsCard /></div>
 

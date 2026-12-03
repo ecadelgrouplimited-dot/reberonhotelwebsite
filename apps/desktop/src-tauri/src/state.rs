@@ -45,6 +45,10 @@ pub struct Config {
     /// Till mode (the POS, full screen and locked): the window can't be closed while it's on.
     pub till: bool,
     pub display_monitor: Option<String>,
+    /// What a manager set for this computer from the House (ADR-063), as last applied: its keys
+    /// are the managed settings, which This computer shows as managed and doesn't let you change.
+    pub managed: serde_json::Value,
+    pub managed_version: u32,
 }
 
 impl Default for Config {
@@ -63,6 +67,8 @@ impl Default for Config {
             display_auto: false,
             till: false,
             display_monitor: None,
+            managed: serde_json::Value::Null,
+            managed_version: 0,
         }
     }
 }

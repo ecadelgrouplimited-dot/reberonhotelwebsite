@@ -161,6 +161,23 @@ and sent when the connection is back.
 On a **phone or tablet** (The House in the browser), the **Camera** button scans with the camera
 instead.
 
+## 7b. Setting computers up from the office (version 1.0.8 and newer)
+
+Once The House is installed and someone has signed in on a computer once, it appears in the House
+under **Hotel settings → Computers & Printers** (managers and the owner). From there, without
+walking to it:
+
+- **Show its name** — its screen shows its name in big letters, so you know which box is which.
+- **Printers → Search the network** — it looks for receipt printers on its own network and lists
+  them with their model (e.g. *Xprinter XP-80C*); **Add** one, tick what it prints, **Send**.
+  **Test** prints a test page on it.
+- **Displays** — the pole display's port and speed, the customer display.
+- **Mode** — till mode for an outlet, the kitchen screen, kiosk, start with the computer.
+- **Copy to other computers** — the same printers on every bar till at once.
+
+What you set there is *managed*: the computer applies it within seconds and its own This computer
+screen shows it as managed. Anything you leave alone stays as set on the computer.
+
 ## 8. Front desk and office PCs
 
 Install as in §5. Add the A4 printer as a normal Windows printer (documents print through the

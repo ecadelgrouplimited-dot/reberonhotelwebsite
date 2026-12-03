@@ -317,6 +317,17 @@ pub async fn printers_save(st: St<'_>, settings: PrintSettings) -> Result<(), St
     save(&st.dir, &settings)
 }
 
+/// Printers set by a manager from the House (fleet.rs): the same checks as This computer.
+pub fn apply_managed(dir: &Path, settings: &PrintSettings) -> Result<(), String> {
+    validate(settings)?;
+    save(dir, settings)
+}
+
+/// What this computer can print to, for the manager's screen: installed printers and USB/serial devices.
+pub fn inventory() -> (Vec<String>, Vec<String>) {
+    (transport::list_cups_queues(), devices())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Printed {

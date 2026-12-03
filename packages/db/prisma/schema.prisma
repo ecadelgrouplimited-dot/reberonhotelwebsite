@@ -2590,3 +2590,62 @@ model JobApplicationNote {
 
   @@index([applicationId, createdAt])
 }
+
+/// A computer running The House Desktop (ADR-063). Its id is the computer's own (Config.device_id).
+/// It checks in with its own credential, so a kiosk with nobody signed in is still managed.
+model Device {
+  id             String    @id @db.Uuid
+  name           String
+  platform       String?
+  version        String?
+  /// sha256 of the device credential (the secret stays in the computer's keyring)
+  tokenHash      String?   @unique
+  enrolledById   String?   @db.Uuid
+  enrolledByName String?
+  enrolledAt     DateTime  @default(now())
+  revokedAt      DateTime?
+  lastSeenAt     DateTime?
+  /// as the server saw it
+  lastIp         String?
+  /// the computer's own network addresses (LAN)
+  localIps       String[]  @default([])
+  /// What the computer reports: who is signed in, kiosk/till, printers and displays it has,
+  /// installed printers, serial ports, monitors
+  state          Json      @default("{}")
+  /// What a manager set for it: name, kiosk, autostart, till, printers, pole, customer display
+  managed        Json      @default("{}")
+  managedVersion Int       @default(0)
+  appliedVersion Int       @default(0)
+  appliedError   String?
+  /// The last network printer search: [{ host, port, model?, from }]
+  discovered     Json      @default("[]")
+  discoveredAt   DateTime?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  commands DeviceCommand[]
+
+  @@index([lastSeenAt])
+}
+
+/// Something a manager asked one computer to do: identify, scan for printers, print a test page,
+/// lock, check for or install an update. Picked up at its next check-in, answered at the one after.
+model DeviceCommand {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  deviceId      String    @db.Uuid
+  kind          String
+  args          Json      @default("{}")
+  /// PENDING → SENT → DONE / FAILED (or EXPIRED after a day unpicked)
+  status        String    @default("PENDING")
+  result        Json?
+  createdById   String?   @db.Uuid
+  createdByName String?
+  createdAt     DateTime  @default(now())
+  sentAt        DateTime?
+  doneAt        DateTime?
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, status])
+}

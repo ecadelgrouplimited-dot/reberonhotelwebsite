@@ -23,6 +23,7 @@ import { OperationsModule } from './modules/operations/operations.module.js';
 import { HrModule } from './modules/hr/hr.module.js';
 import { PublicLifeModule } from './modules/public-life/public-life.module.js';
 import { ConciergeModule } from './modules/concierge/concierge.module.js';
+import { DevicesModule } from './modules/devices/devices.module.js';
 import { HealthController } from './modules/health.controller.js';
 
 @Module({
@@ -43,6 +44,7 @@ import { HealthController } from './modules/health.controller.js';
     OperationsModule,
     HrModule,
     ConciergeModule,
+    DevicesModule,
     PublicLifeModule,
   ],
   controllers: [HealthController, SyncController],

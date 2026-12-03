@@ -828,3 +828,63 @@ describe('POS: a bill is served by whoever is signed in (ADR-062)', () => {
     }
   });
 });
+
+describe('the hotel’s computers, managed from the House (ADR-063)', () => {
+  test('enrol, check in as the device, managed settings, commands and answers, walls', async () => {
+    const bar = await as('bar@reberonhotel.com');
+    const owner = await as('owner@reberonhotel.com');
+    const deviceId = crypto.randomUUID();
+    // Only The House Desktop enrols, and any signed-in person can.
+    assert.equal((await bar.post('/admin/computers/enroll', { deviceId, name: 'TEST Bar Till' })).status, 403);
+    const en = await bar.post('/admin/computers/enroll', { deviceId, name: 'TEST Bar Till', platform: 'windows', version: '1.0.8' }, { 'x-reberon-client': 'desktop' });
+    assert.equal(en.status, 200, JSON.stringify(en.body));
+    const token = en.body.token as string;
+    const checkin = (body: Record<string, unknown> = {}, t = token) =>
+      fetch(`${API}/v1/device/checkin`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-reberon-client': 'desktop', 'x-reberon-device-id': deviceId, authorization: `Device ${t}`, 'x-forwarded-for': RUN_IP },
+        body: JSON.stringify({ name: 'TEST Bar Till', version: '1.0.8', platform: 'windows', localIps: ['192.168.1.21'], state: { signedIn: null, kiosk: false, systemPrinters: ['XP-80C'] }, ...body }),
+      }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    try {
+      assert.equal((await checkin({}, 'wrong-token')).status, 401);
+      let r = await checkin();
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(r.body.commands, []);
+      // Cashiers can't see or manage the hotel's computers.
+      assert.equal((await bar.get('/admin/computers')).status, 403);
+      assert.equal((await bar.patch(`/admin/computers/${deviceId}`, { managed: { kiosk: true } })).status, 403);
+      const listed = (await owner.get('/admin/computers')).body.find((d: { id: string }) => d.id === deviceId);
+      assert.ok(listed?.online, 'the device shows online');
+      assert.deepEqual(listed.state.systemPrinters, ['XP-80C']);
+      // A manager sets its printers and till mode; a bad printer is refused.
+      assert.equal((await owner.patch(`/admin/computers/${deviceId}`, { managed: { printers: { printers: [{ id: 'p1', name: '', target: { kind: 'network', host: '192.168.1.50' } }] } } })).status, 422);
+      const managed = { till: { outlet: 'MAIN_BAR', screen: 'till' }, printers: { printers: [{ id: 'p1', name: 'Bar printer', target: { kind: 'network', host: '192.168.1.50', port: 9100 }, paper: 'mm80', receipts: true, drawer: true }] } };
+      const set = await owner.patch(`/admin/computers/${deviceId}`, { managed });
+      assert.equal(set.status, 200, JSON.stringify(set.body));
+      assert.equal(set.body.managedVersion, 1);
+      assert.equal(set.body.managed.printers.printers[0].ticketCopies, 1, 'defaults filled in');
+      // Commands are queued, handed over once, and answered.
+      assert.equal((await owner.post(`/admin/computers/${deviceId}/commands`, { kind: 'scan_printers' })).status, 201);
+      assert.equal((await owner.post(`/admin/computers/${deviceId}/commands`, { kind: 'reboot' })).status, 422);
+      r = await checkin();
+      assert.equal(r.body.managedVersion, 1);
+      assert.equal(r.body.managed.till.outlet, 'MAIN_BAR');
+      assert.equal(r.body.commands.length, 1);
+      assert.equal(r.body.next, 5, 'sooner while a manager is waiting');
+      const cmdId = r.body.commands[0].id;
+      assert.deepEqual((await checkin()).body.commands, [], 'a command is handed over once');
+      r = await checkin({ appliedVersion: 1, results: [{ id: cmdId, ok: true, result: [{ host: '192.168.1.50', port: 9100, model: 'XP-80C' }] }] });
+      assert.equal(r.status, 200);
+      const after = (await owner.get(`/admin/computers/${deviceId}`)).body;
+      assert.equal(after.appliedVersion, 1);
+      assert.equal(after.discovered[0].model, 'XP-80C');
+      assert.equal(after.commands[0].status, 'DONE');
+      // Removed: it can no longer check in, nor enrol again until let back in.
+      assert.equal((await owner.del(`/admin/computers/${deviceId}`)).status, 200);
+      assert.equal((await checkin()).status, 401);
+      assert.equal((await bar.post('/admin/computers/enroll', { deviceId, name: 'TEST Bar Till' }, { 'x-reberon-client': 'desktop' })).status, 403);
+    } finally {
+      // (removed devices stay listed, as a record; the test one is cleaned up by name in local runs)
+    }
+  });
+});
