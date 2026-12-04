@@ -58,6 +58,7 @@ export function KitchenBoard({
   now,
   targetOf,
   onAdvance,
+  onAddItems,
   busyId,
 }: {
   orders: PosOrderDTO[];
@@ -65,6 +66,8 @@ export function KitchenBoard({
   now: number;
   targetOf: (o: PosOrderDTO) => number;
   onAdvance: (id: string, status: PosOrderStatus) => void;
+  /** Add a round (a drink, a plate…) to this bill from this screen */
+  onAddItems: (o: PosOrderDTO) => void;
   busyId: string | null;
 }) {
   const [outletId, setOutletId] = useState('ALL');
@@ -137,6 +140,11 @@ export function KitchenBoard({
                               {it.notes && (
                                 <span className="mt-0.5 block pl-9 text-[11.5px] font-semibold text-warning">↳ {it.notes}</span>
                               )}
+                              {it.round > 1 && (
+                                <span className="mt-0.5 block pl-9 text-[10.5px] font-semibold text-accent">
+                                  Round {it.round}{it.addedAtOutlet && it.addedAtOutlet !== o.outletName ? ` · from ${it.addedAtOutlet}` : ''}{it.addedByName ? ` · ${it.addedByName}` : ''}
+                                </span>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -157,6 +165,9 @@ export function KitchenBoard({
                               {next.label}
                             </Button>
                           )}
+                          <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={() => onAddItems(o)} title="Add a drink or another item to this bill">
+                            Add
+                          </Button>
                           <Button
                             size="touch"
                             variant="secondary"
@@ -283,9 +294,14 @@ export function BillCard({
             </div>
           ) : (
             <div className="mt-2.5 space-y-1.5">
-              <Button size="touch" variant="primary" className="w-full" icon={<CreditCard className="size-3.5" />} onClick={onCharge}>
-                Charge
-              </Button>
+              <div className="grid grid-cols-[1fr_auto] gap-1.5">
+                <Button size="touch" variant="primary" icon={<CreditCard className="size-3.5" />} onClick={onCharge}>
+                  Charge
+                </Button>
+                <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={onRound} title="Add a round">
+                  Round
+                </Button>
+              </div>
               <p className="flex items-center gap-1 rounded-lg border border-line bg-surface-2/60 px-2 py-1 text-[10.5px] text-fg-muted">
                 <Lock className="size-3 shrink-0" />
                 <span className="truncate">Owned by {o.servedByName || 'another server'} · handover to edit</span>

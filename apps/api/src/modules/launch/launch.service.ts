@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Request } from 'express';
 import type { z } from 'zod';
 import { createStorage } from '@reberon/media';
-import { DOCUMENT_PREFIX, type LaunchBackupDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchResultDTO, type zLaunchClearInput } from '@reberon/contracts';
+import { DOCUMENT_PREFIX, type LaunchBackupDTO, type LaunchRecordDTO, type LaunchRecordsDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchResultDTO, type zLaunchClearInput } from '@reberon/contracts';
 import type { Prisma } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -80,9 +80,31 @@ export class LaunchService {
    * Exactly what each part deletes. Only records entered up to the cut-off. Kept: payments a guest
    * is still in the middle of making, and POS bills still open (unless asked).
    */
-  private scope(cutoff: Date, now: Date, includeOpenBills: boolean): Scope {
+  private scope(cutoff: Date, now: Date, includeOpenBills: boolean, picks?: Partial<Record<LaunchPart, string[]>>): Scope {
     const pending: Prisma.PaymentIntentWhereInput = { createdAt: { lte: cutoff }, status: 'PENDING', expiresAt: { gt: now } };
     const open: Prisma.PosOrderWhereInput = { createdAt: { lte: cutoff }, status: { not: 'CANCELLED' }, settledAt: null, documentId: null, folioLineId: null };
+    const base = this.baseScope(cutoff, now, includeOpenBills, pending, open);
+    if (!picks) return base;
+    // Hand-picked: only these records (the cut-off no longer applies to a part with picks), and a
+    // payment a guest is still making is still never deleted.
+    const ids = (part: LaunchPart) => picks[part];
+    const bare = (part: LaunchPart, prefix: string) => (picks[part] ?? []).filter((x) => x.startsWith(prefix)).map((x) => x.slice(prefix.length));
+    const only = (part: LaunchPart): { id: { in: string[] } } | null => (ids(part) ? { id: { in: ids(part)! } } : null);
+    const intentIds = bare('payments', 'intent:');
+    const lineIds = bare('payments', 'line:');
+    return {
+      ...base,
+      documents: only('receipts') ?? base.documents,
+      quotations: only('quotations') ?? base.quotations,
+      expenses: only('expenses') ?? base.expenses,
+      closings: only('dayclose') ?? base.closings,
+      orders: only('pos') ?? base.orders,
+      intents: picks.payments ? { AND: [{ id: { in: intentIds } }, { OR: [{ status: { not: 'PENDING' } }, { expiresAt: null }, { expiresAt: { lte: now } }] }] } : base.intents,
+      folioLines: picks.payments ? { kind: { in: ['PAYMENT', 'REFUND'] }, OR: [{ paymentId: { in: intentIds } }, { id: { in: lineIds } }] } : base.folioLines,
+    };
+  }
+
+  private baseScope(cutoff: Date, now: Date, includeOpenBills: boolean, pending: Prisma.PaymentIntentWhereInput, open: Prisma.PosOrderWhereInput): Scope {
     return {
       documents: { issuedAt: { lte: cutoff } },
       quotations: { createdAt: { lte: cutoff } },
@@ -99,11 +121,9 @@ export class LaunchService {
   }
 
   /** The stays whose paid amount depends on the payment lines about to go. */
-  private async affectedStays(cutoff: Date): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT DISTINCT f."reservationId"::text AS id FROM "FolioLine" fl JOIN "Folio" f ON f.id = fl."folioId"
-      WHERE fl.kind IN ('PAYMENT', 'REFUND') AND fl."createdAt" <= ${cutoff}`;
-    return rows.map((r) => r.id);
+  private async affectedStays(folioLines: Prisma.FolioLineWhereInput): Promise<string[]> {
+    const rows = await this.prisma.folioLine.findMany({ where: folioLines, select: { folio: { select: { reservationId: true } } } });
+    return [...new Set(rows.map((r) => r.folio.reservationId))];
   }
 
   // ───────── preview ─────────
@@ -127,7 +147,7 @@ export class LaunchService {
       this.prisma.paymentIntent.groupBy({ by: ['currency'], where: { AND: [w.intents, { status: 'SUCCEEDED' }] }, _sum: { amountMinor: true } }),
       this.prisma.paymentIntent.aggregate({ where: w.intents, _min: { createdAt: true }, _max: { createdAt: true } }),
       this.prisma.folioLine.count({ where: { AND: [w.folioLines, { kind: 'REFUND' }] } }),
-      this.affectedStays(cutoff),
+      this.affectedStays(w.folioLines),
       this.prisma.paymentIntent.count({ where: w.keptIntents }),
       this.prisma.expense.groupBy({ by: ['currency'], where: w.expenses, _sum: { amountMinor: true }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
       this.prisma.dayClose.count({ where: w.closings }),
@@ -159,6 +179,72 @@ export class LaunchService {
     return { cutoff: cutoff.toISOString(), parts, locked: state.lock, backups: state.backups.slice(0, 10) };
   }
 
+  // ───────── the records, to pick from ─────────
+
+  /** The records a part would delete, newest first (up to 300), so the owner can pick them one by one. */
+  async records(part: LaunchPart, includeOpenBills = false): Promise<LaunchRecordsDTO> {
+    const now = new Date();
+    const w = this.scope(now, now, includeOpenBills);
+    const TAKE = 300;
+    const date = (d: Date) => d.toISOString();
+    const items = async (): Promise<{ list: LaunchRecordDTO[]; total: number }> => {
+      switch (part) {
+        case 'receipts': {
+          const [rows, total] = await Promise.all([
+            this.prisma.issuedDocument.findMany({ where: w.documents, orderBy: { issuedAt: 'desc' }, take: TAKE }),
+            this.prisma.issuedDocument.count({ where: w.documents }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: r.number, sub: `${r.kind.toLowerCase()}${(r.issuedTo as { name?: string } | null)?.name ? ` · ${(r.issuedTo as { name?: string }).name}` : ''}${r.voidedAt ? ' · voided' : ''}`, amountMinor: r.amountMinor.toString(), currency: r.currency, at: date(r.issuedAt) })) };
+        }
+        case 'quotations': {
+          const [rows, total] = await Promise.all([
+            this.prisma.quotation.findMany({ where: w.quotations, orderBy: { createdAt: 'desc' }, take: TAKE }),
+            this.prisma.quotation.count({ where: w.quotations }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: r.number, sub: `${r.clientName} · ${r.eventTitle} · ${r.status.toLowerCase()}`, amountMinor: r.totalMinor.toString(), currency: r.currency, at: date(r.createdAt) })) };
+        }
+        case 'expenses': {
+          const [rows, total] = await Promise.all([
+            this.prisma.expense.findMany({ where: w.expenses, orderBy: { createdAt: 'desc' }, take: TAKE }),
+            this.prisma.expense.count({ where: w.expenses }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: `${r.number} · ${r.title}`, sub: `${r.category} · ${r.department}${r.vendor ? ` · ${r.vendor}` : ''}`, amountMinor: r.amountMinor.toString(), currency: r.currency, at: date(r.createdAt) })) };
+        }
+        case 'dayclose': {
+          const [rows, total] = await Promise.all([
+            this.prisma.dayClose.findMany({ where: w.closings, orderBy: { closedAt: 'desc' }, take: TAKE }),
+            this.prisma.dayClose.count({ where: w.closings }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: `Day closed: ${r.date.toISOString().slice(0, 10)}`, sub: `by ${r.closedByName}${r.overridden ? ' · overridden' : ''}`, amountMinor: null, currency: null, at: date(r.closedAt) })) };
+        }
+        case 'pos': {
+          const [rows, total] = await Promise.all([
+            this.prisma.posOrder.findMany({ where: w.orders, orderBy: { createdAt: 'desc' }, take: TAKE }),
+            this.prisma.posOrder.count({ where: w.orders }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: `${r.orderNumber}${r.tableOrRoom ? ` · ${r.tableOrRoom}` : ''}`, sub: `${r.status.toLowerCase()} · ${r.servedByName ?? 'unassigned'}`, amountMinor: r.totalMinor.toString(), currency: r.currency, at: date(r.createdAt) })) };
+        }
+        case 'payments': {
+          // A payment record, plus refunds and payments posted straight to a stay (with no payment record behind them).
+          const lineWhere: Prisma.FolioLineWhereInput = { AND: [w.folioLines, { OR: [{ kind: 'REFUND' }, { paymentId: null }] }] };
+          const [intents, lines, nIntents, nLines] = await Promise.all([
+            this.prisma.paymentIntent.findMany({ where: w.intents, orderBy: { createdAt: 'desc' }, take: TAKE, include: { reservation: { select: { code: true } } } }),
+            this.prisma.folioLine.findMany({ where: lineWhere, orderBy: { createdAt: 'desc' }, take: TAKE, include: { folio: { select: { reservation: { select: { code: true } } } } } }),
+            this.prisma.paymentIntent.count({ where: w.intents }),
+            this.prisma.folioLine.count({ where: lineWhere }),
+          ]);
+          const list: LaunchRecordDTO[] = [
+            ...intents.map((r) => ({ id: `intent:${r.id}`, title: r.merchantReference, sub: `${r.method.toLowerCase().replace('_', ' ')} · ${r.status.toLowerCase()} · stay ${r.reservation.code}`, amountMinor: r.amountMinor.toString(), currency: r.currency, at: date(r.createdAt) })),
+            ...lines.map((r) => ({ id: `line:${r.id}`, title: r.description, sub: `${r.kind.toLowerCase()} on stay ${r.folio.reservation.code}`, amountMinor: (r.amountMinor < 0n ? -r.amountMinor : r.amountMinor).toString(), currency: null, at: date(r.createdAt) })),
+          ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, TAKE);
+          return { total: nIntents + nLines, list };
+        }
+      }
+    };
+    const { list, total } = await items();
+    return { part, items: list, total };
+  }
+
   // ───────── the lock ─────────
 
   async setLock(locked: boolean, secret: string | undefined, actor: AuthUser, req: Request) {
@@ -184,11 +270,13 @@ export class LaunchService {
 
     const cutoff = this.cutoff(input.cutoff);
     const parts = new Set<LaunchPart>(input.parts);
-    const w = this.scope(cutoff, new Date(), input.includeOpenBills);
+    const picks = input.picks ? Object.fromEntries(Object.entries(input.picks).filter(([k]) => parts.has(k as LaunchPart))) as Partial<Record<LaunchPart, string[]>> : undefined;
+    const w = this.scope(cutoff, new Date(), input.includeOpenBills, picks && Object.keys(picks).length ? picks : undefined);
+    const picked = Boolean(picks && Object.keys(picks).length);
     const id = randomUUID();
 
     // 1. A safety copy of everything about to go. If it can't be written, nothing is deleted.
-    const stayIds = parts.has('payments') ? await this.affectedStays(cutoff) : [];
+    const stayIds = parts.has('payments') ? await this.affectedStays(w.folioLines) : [];
     const copy = await this.safetyCopy(id, parts, w, stayIds, cutoff, actor);
 
     // 2. The deletes, all or nothing.
@@ -203,7 +291,7 @@ export class LaunchService {
             // Payment records and refund lines go; each stay's paid amount is worked out again from
             // the lines that remain (a payment is a negative folio line, a refund a positive one).
             await tx.paymentEvent.deleteMany({ where: { paymentIntent: { is: w.intents } } });
-            await tx.paymentEvent.deleteMany({ where: { paymentIntentId: null, createdAt: { lte: cutoff } } });
+            if (!picks?.payments) await tx.paymentEvent.deleteMany({ where: { paymentIntentId: null, createdAt: { lte: cutoff } } });
             // The folio is an append-only ledger: the database refuses deletes unless a transaction says
             // this is a purge. `true` = for this transaction only; it switches itself off at commit or rollback.
             await tx.$queryRaw`SELECT set_config('reberon.allow_folio_purge', 'on', true)`;
@@ -267,7 +355,7 @@ export class LaunchService {
       action: 'launch.clear',
       entityType: 'Launch',
       entityId: id,
-      summary: `Launch: cleared test records up to ${cutoff.toISOString()} — ${summary}${result.staysReset ? `; ${result.staysReset} stays reset to unpaid` : ''}`,
+      summary: `Launch: ${picked ? 'deleted hand-picked records' : `cleared test records up to ${cutoff.toISOString()}`} — ${summary}${result.staysReset ? `; ${result.staysReset} stays reset to unpaid` : ''}`,
       before: { parts: input.parts, cutoff: cutoff.toISOString(), includeOpenBills: input.includeOpenBills, restartNumbers: input.restartNumbers },
       after: { ...result, safetyCopy: id },
       req,

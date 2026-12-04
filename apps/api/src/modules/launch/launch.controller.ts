@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { zLaunchClearInput, zLaunchLockInput, zLaunchPreviewQuery } from '@reberon/contracts';
+import { zLaunchClearInput, zLaunchLockInput, zLaunchPreviewQuery, zLaunchRecordsQuery } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { LaunchService } from './launch.service.js';
@@ -17,6 +17,13 @@ export class LaunchController {
   @Requires('launch:reset')
   preview(@Query(new ZodPipe(zLaunchPreviewQuery)) q: z.infer<typeof zLaunchPreviewQuery>) {
     return this.launch.preview(q.cutoff, q.includeOpenBills === '1');
+  }
+
+  /** The individual records of one kind, to tick the ones to delete. Changes nothing. */
+  @Get('records')
+  @Requires('launch:reset')
+  records(@Query(new ZodPipe(zLaunchRecordsQuery)) q: z.infer<typeof zLaunchRecordsQuery>) {
+    return this.launch.records(q.part, q.includeOpenBills === '1');
   }
 
   @Post('clear')

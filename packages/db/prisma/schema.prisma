@@ -1728,6 +1728,11 @@ model PosOrderItem {
   unitPriceMinor BigInt
   totalMinor     BigInt
   notes          String?
+  /// 1 for the first order; each later round added to the open bill counts up
+  round          Int     @default(1)
+  /// Who rang this line in, and at which till/outlet (a chef can add a drink from the bar menu)
+  addedByName    String?
+  addedAtOutlet  String?
 
   order PosOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
   item  PosItem  @relation(fields: [itemId], references: [id])

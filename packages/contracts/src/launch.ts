@@ -71,9 +71,21 @@ export const zLaunchClearInput = z.object({
   includeOpenBills: z.boolean().default(false),
   /** Start receipt/invoice/refund, quotation and POS numbering at 1 again, where none remain */
   restartNumbers: z.boolean().default(false),
+  /**
+   * Hand-picked records. For a part listed here only those records are deleted (the cut-off no
+   * longer applies to it). Ids: documents/quotations/expenses/closings/bills by id; payments as
+   * `intent:<id>` (a payment record) or `line:<id>` (a refund or a payment posted straight to a stay).
+   */
+  picks: z.partialRecord(zLaunchPart, z.array(z.string().min(1).max(80)).min(1, 'Pick at least one').max(2000)).optional(),
   phrase: z.literal(LAUNCH_PHRASE, { message: `Type ${LAUNCH_PHRASE} exactly` }),
   /** The owner's own password or PIN, checked again */
   secret: z.string().min(1, 'Enter your password or PIN').max(200),
+});
+
+export const zLaunchRecordsQuery = z.object({
+  part: zLaunchPart,
+  cutoff: z.string().datetime({ offset: true }).optional(),
+  includeOpenBills: z.enum(['0', '1']).optional(),
 });
 
 export const zLaunchLockInput = z.object({
@@ -95,6 +107,23 @@ export interface LaunchPartPreviewDTO {
   kept: number;
   /** Stays whose paid amount is set back (payments only) */
   staysAffected: number;
+}
+
+/** One deletable record, as the owner picks it */
+export interface LaunchRecordDTO {
+  id: string;
+  title: string;
+  sub: string;
+  amountMinor: string | null;
+  currency: string | null;
+  at: string;
+}
+
+export interface LaunchRecordsDTO {
+  part: LaunchPart;
+  /** Newest first, at most 300 */
+  items: LaunchRecordDTO[];
+  total: number;
 }
 
 export interface LaunchPreviewDTO {

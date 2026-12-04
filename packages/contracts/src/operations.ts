@@ -122,6 +122,11 @@ export interface PosOrderItemDTO {
   unitPriceMinor: string;
   totalMinor: string;
   notes: string | null;
+  /** 1 = the first order; 2, 3… = rounds added later */
+  round: number;
+  addedByName: string | null;
+  /** The till/outlet it was rung at (may differ from the bill's outlet) */
+  addedAtOutlet: string | null;
 }
 
 export interface PosOrderDTO {
@@ -223,6 +228,8 @@ export const zCreatePosOrderInput = z.object({
 
 export const zAppendPosOrderItemsInput = z.object({
   notes: z.string().trim().max(500).optional(),
+  /** The till/outlet the round is rung at (defaults to the bill's own) */
+  outletId: z.string().uuid().optional(),
   items: z.array(
     z.object({
       itemId: z.string().uuid(),

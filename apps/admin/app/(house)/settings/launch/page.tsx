@@ -3,8 +3,8 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Lock, LockOpen, Rocket, ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { LAUNCH_PART_INFO, LAUNCH_PARTS, LAUNCH_PHRASE, type LaunchBackupDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchResultDTO } from '@reberon/contracts';
+import { Download, ListChecks, Lock, LockOpen, Rocket, ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { LAUNCH_PART_INFO, LAUNCH_PARTS, LAUNCH_PHRASE, type LaunchBackupDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchRecordsDTO, type LaunchResultDTO } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { money } from '@/lib/money';
 import { ago, dateTime } from '@/lib/format';
@@ -43,6 +43,9 @@ export default function LaunchPage() {
   const [chosen, setChosen] = useState<Set<LaunchPart>>(new Set());
   const [includeOpen, setIncludeOpen] = useState(false);
   const [restart, setRestart] = useState(false);
+  /** Hand-picked records per kind (instead of everything up to the cut-off) */
+  const [picks, setPicks] = useState<Partial<Record<LaunchPart, Set<string>>>>({});
+  const [listOpen, setListOpen] = useState<LaunchPart | null>(null);
   const [phrase, setPhrase] = useState('');
   const [secret, setSecret] = useState('');
   const [unlockSecret, setUnlockSecret] = useState('');
@@ -55,15 +58,30 @@ export default function LaunchPage() {
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ['launch'] });
   const byPart = (p: LaunchPart) => data?.parts.find((x) => x.part === p);
-  const total = [...chosen].reduce((a, p) => a + (byPart(p)?.count ?? 0), 0);
+  const pickedParts = LAUNCH_PARTS.filter((p) => (picks[p]?.size ?? 0) > 0);
+  const activeParts = LAUNCH_PARTS.filter((p) => chosen.has(p) || pickedParts.includes(p));
+  const countOf = (p: LaunchPart) => (picks[p]?.size ? picks[p]!.size : chosen.has(p) ? (byPart(p)?.count ?? 0) : 0);
+  const total = activeParts.reduce((a, p) => a + countOf(p), 0);
   const ready = total > 0 && phrase === LAUNCH_PHRASE && secret.length > 0;
   const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'That did not work');
 
   const clear = useMutation({
-    mutationFn: () => post<LaunchResultDTO>('/launch/clear', { parts: [...chosen], cutoff: iso, includeOpenBills: includeOpen && chosen.has('pos'), restartNumbers: restart, phrase, secret }),
+    mutationFn: () =>
+      post<LaunchResultDTO>('/launch/clear', {
+        parts: activeParts,
+        // Hand-picked records are cleared exactly as picked, so the cut-off moves to "now" for them.
+        cutoff: pickedParts.length ? toIso(kampalaNow()) : iso,
+        includeOpenBills: includeOpen && chosen.has('pos'),
+        restartNumbers: restart,
+        picks: pickedParts.length ? Object.fromEntries(pickedParts.map((p) => [p, [...picks[p]!]])) : undefined,
+        phrase,
+        secret,
+      }),
     onSuccess: (r) => {
       setResult(r);
       setChosen(new Set());
+      setPicks({});
+      setListOpen(null);
       setPhrase('');
       setSecret('');
       qc.invalidateQueries(); // every screen: reports, desk, receipts…
@@ -81,7 +99,15 @@ export default function LaunchPage() {
     onError: fail,
   });
 
-  const toggle = (p: LaunchPart) => setChosen((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
+  // "All up to the cut-off" and "these ones" are alternatives for one kind: choosing one drops the other.
+  const toggle = (p: LaunchPart) => {
+    setPicks((x) => ({ ...x, [p]: undefined }));
+    setChosen((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n; });
+  };
+  const setPicked = (p: LaunchPart, next: Set<string>) => {
+    setChosen((s) => { const n = new Set(s); n.delete(p); return n; });
+    setPicks((x) => ({ ...x, [p]: next }));
+  };
 
   return (
     <div className="fade-in max-w-3xl">
@@ -132,7 +158,8 @@ export default function LaunchPage() {
             ) : (
               <ul className="grid gap-2.5">
                 {LAUNCH_PARTS.map((p) => (
-                  <PartRow key={p} part={byPart(p)!} on={chosen.has(p)} onToggle={() => toggle(p)}>
+                  <PartRow key={p} part={byPart(p)!} on={chosen.has(p)} picked={picks[p]?.size ?? 0} listOpen={listOpen === p} onList={() => setListOpen((o) => (o === p ? null : p))} onToggle={() => toggle(p)}>
+                    {listOpen === p && <RecordList part={p} includeOpen={includeOpen} picked={picks[p] ?? new Set()} onChange={(n) => setPicked(p, n)} />}
                     {p === 'pos' && chosen.has('pos') && (
                       <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12.5px]">
                         <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={includeOpen} onChange={(e) => setIncludeOpen(e.target.checked)} />
@@ -156,7 +183,7 @@ export default function LaunchPage() {
             <Step n={3} title="Confirm" />
             <p className="text-[13px]">
               {total > 0 ? (
-                <>You are about to permanently delete <b>{total.toLocaleString('en-GB')}</b> record{total === 1 ? '' : 's'}: {[...chosen].map((p) => LAUNCH_PART_INFO[p].label).join(', ')}.</>
+                <>You are about to permanently delete <b>{total.toLocaleString('en-GB')}</b> record{total === 1 ? '' : 's'}: {activeParts.map((p) => `${countOf(p).toLocaleString('en-GB')} ${LAUNCH_PART_INFO[p].label.toLowerCase()}${picks[p]?.size ? ' (picked)' : ''}`).join(', ')}.</>
               ) : (
                 <span className="text-fg-muted">Choose something in step 2 first.</span>
               )}
@@ -210,12 +237,12 @@ function Step({ n, title }: { n: number; title: string }) {
   );
 }
 
-function PartRow({ part, on, onToggle, children }: { part: LaunchPartPreviewDTO; on: boolean; onToggle: () => void; children?: React.ReactNode }) {
+function PartRow({ part, on, picked, listOpen, onList, onToggle, children }: { part: LaunchPartPreviewDTO; on: boolean; picked: number; listOpen: boolean; onList: () => void; onToggle: () => void; children?: React.ReactNode }) {
   const info = LAUNCH_PART_INFO[part.part];
   const empty = part.count === 0;
   const today = part.newest && Date.now() - Date.parse(part.newest) < DAY;
   return (
-    <li className={cn('rounded-xl border p-3.5 transition', on ? 'border-danger/50 bg-danger/[0.04]' : 'border-line', empty && 'opacity-60')}>
+    <li className={cn('rounded-xl border p-3.5 transition', on || picked > 0 ? 'border-danger/50 bg-danger/[0.04]' : 'border-line', empty && 'opacity-60')}>
       <label className={cn('flex gap-3', empty ? 'cursor-not-allowed' : 'cursor-pointer')}>
         <input type="checkbox" className="mt-1 size-4 accent-[var(--accent)]" checked={on && !empty} disabled={empty} onChange={onToggle} />
         <span className="min-w-0 flex-1">
@@ -241,6 +268,14 @@ function PartRow({ part, on, onToggle, children }: { part: LaunchPartPreviewDTO;
           {on && !empty && <span className="mt-1.5 block text-[12px]"><b>What changes:</b> {info.effect}{part.staysAffected > 0 && ` ${part.staysAffected.toLocaleString('en-GB')} stays are set back to unpaid.`}</span>}
         </span>
       </label>
+      {!empty && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 pl-7">
+          <Button size="sm" variant="secondary" icon={<ListChecks className="size-3.5" />} onClick={onList}>
+            {listOpen ? 'Hide the list' : 'Choose individually'}
+          </Button>
+          {picked > 0 && <span className="text-[12px] font-semibold text-danger">{picked.toLocaleString('en-GB')} picked</span>}
+        </div>
+      )}
       {children}
     </li>
   );
@@ -265,5 +300,41 @@ function Done({ r, onLock, locking }: { r: LaunchResultDTO; onLock: () => void; 
       </div>
       <p className="text-[12px] text-fg-muted">Keep the safety copy somewhere safe: it holds the guests’ names and payment details that were deleted.</p>
     </section>
+  );
+}
+
+/** The individual records of one kind, newest first, to tick the ones that should go. */
+function RecordList({ part, includeOpen, picked, onChange }: { part: LaunchPart; includeOpen: boolean; picked: Set<string>; onChange: (n: Set<string>) => void }) {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['launch', 'records', part, includeOpen],
+    queryFn: () => get<LaunchRecordsDTO>(`/launch/records?part=${part}&includeOpenBills=${includeOpen ? 1 : 0}`),
+  });
+  const items = data?.items ?? [];
+  const flip = (id: string) => { const n = new Set(picked); if (n.has(id)) n.delete(id); else n.add(id); onChange(n); };
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-[12px]">
+        <span className="text-fg-muted">{isLoading ? 'Loading…' : data ? `Showing the newest ${items.length.toLocaleString('en-GB')} of ${data.total.toLocaleString('en-GB')}` : ''}</span>
+        <span className="flex gap-3 font-semibold">
+          <button type="button" className="hover:underline" onClick={() => onChange(new Set(items.map((i) => i.id)))}>Pick all shown</button>
+          <button type="button" className="hover:underline" onClick={() => onChange(new Set())}>Pick none</button>
+        </span>
+      </div>
+      {error && <p className="p-3 text-[12.5px] text-danger">{error instanceof ApiError ? error.message : 'Could not load'}</p>}
+      <ul className="max-h-80 divide-y divide-line overflow-y-auto">
+        {items.map((r) => (
+          <li key={r.id}>
+            <label className={cn('flex cursor-pointer items-start gap-2.5 px-3 py-2 text-[12.5px]', picked.has(r.id) && 'bg-danger/[0.05]')}>
+              <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={picked.has(r.id)} onChange={() => flip(r.id)} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{r.title}</span>
+                <span className="block truncate text-fg-muted">{r.sub} · {dateTime(r.at)}</span>
+              </span>
+              {r.amountMinor && r.currency && <b className="shrink-0 tabular">{money(r.amountMinor, r.currency)}</b>}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

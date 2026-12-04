@@ -392,6 +392,9 @@ export class OperationsService {
         unitPriceMinor: i.unitPriceMinor.toString(),
         totalMinor: i.totalMinor.toString(),
         notes: i.notes,
+        round: i.round ?? 1,
+        addedByName: i.addedByName ?? null,
+        addedAtOutlet: i.addedAtOutlet ?? null,
       })),
       createdAt: r.createdAt.toISOString(),
       settledAt: r.settledAt ? r.settledAt.toISOString() : null,
@@ -579,6 +582,8 @@ export class OperationsService {
             unitPriceMinor: l.unitPriceMinor,
             totalMinor: l.totalMinor,
             notes: l.notes,
+            addedByName: actor.name,
+            addedAtOutlet: outlet.name,
           })),
         },
       },
@@ -658,10 +663,14 @@ export class OperationsService {
     if (existing.documentId || existing.folioLineId) {
       throw badRequest('This order is already settled. Create a new order instead.');
     }
-    this.assertCanModifyBill(existing, actor, 'add items to');
+    // Rounds are additive and open to every till: the kitchen can add a drink to a bar bill and the
+    // bar a plate to a dining bill. Editing, voiding and settling stay with whoever serves the bill.
+    const addingOutlet = input.outletId ? await this.prisma.posOutlet.findUnique({ where: { id: input.outletId } }) : null;
+    const round = existing.items.reduce((m, i) => Math.max(m, i.round ?? 1), 1) + 1;
 
     const dbItems = await this.prisma.posItem.findMany({
       where: { id: { in: input.items.map((x) => x.itemId) } },
+      include: { category: { include: { outlet: true } } },
     });
     const itemMap = new Map(dbItems.map((x) => [x.id, x]));
 
@@ -681,6 +690,7 @@ export class OperationsService {
         totalMinor: lineTotal,
         notes: reqItem.notes ?? null,
         inventoryItemId: dbIt.inventoryItemId,
+        stockDepartment: dbIt.category.outlet.type,
       };
     });
 
@@ -707,6 +717,9 @@ export class OperationsService {
             unitPriceMinor: l.unitPriceMinor,
             totalMinor: l.totalMinor,
             notes: l.notes,
+            round,
+            addedByName: actor.name,
+            addedAtOutlet: addingOutlet?.name ?? existing.outlet.name,
           })),
         },
       },
@@ -728,7 +741,7 @@ export class OperationsService {
               type: 'STOCK_OUT',
               quantity: l.quantity,
               balanceAfter: nextOnHand,
-              department: existing.outlet.type,
+              department: l.stockDepartment,
               reference: existing.orderNumber,
               notes: `POS Tab Add: ${l.quantity}× ${l.itemName}`,
               recordedById: actor.id,
@@ -744,7 +757,7 @@ export class OperationsService {
       action: 'pos.order.append',
       entityType: 'PosOrder',
       entityId: orderId,
-      summary: `Added ${newLines.length} item(s) to ${existing.orderNumber}`,
+      summary: `Round ${round}: ${actor.name} added ${newLines.length} item(s) to ${existing.orderNumber} (${existing.servedByName ?? 'unassigned'}'s bill) from ${addingOutlet?.name ?? existing.outlet.name}`,
     });
 
     return this.mapOrder(updated);
@@ -957,6 +970,12 @@ export class OperationsService {
       input.discountMinor !== undefined ? BigInt(input.discountMinor) : existing.discountMinor;
     const nextTotal = nextSubtotal > nextDiscount ? nextSubtotal - nextDiscount : 0n;
 
+    const attribution = new Map<string, { round: number; addedByName: string | null; addedAtOutlet: string | null }[]>();
+    for (const i of existing.items) {
+      const q = attribution.get(i.itemId) ?? [];
+      q.push({ round: i.round ?? 1, addedByName: i.addedByName ?? null, addedAtOutlet: i.addedAtOutlet ?? null });
+      attribution.set(i.itemId, q);
+    }
     const updated = await this.prisma.$transaction(async (tx) => {
       if (replacementLines) {
         await tx.posOrderItem.deleteMany({ where: { orderId } });
@@ -975,14 +994,21 @@ export class OperationsService {
           ...(replacementLines
             ? {
                 items: {
-                  create: replacementLines.map((l) => ({
-                    itemId: l.itemId,
-                    itemName: l.itemName,
-                    quantity: l.quantity,
-                    unitPriceMinor: l.unitPriceMinor,
-                    totalMinor: l.totalMinor,
-                    notes: l.notes,
-                  })),
+                  create: replacementLines.map((l) => {
+                    // An edit keeps each line's round and who added it; a brand-new line is the editor's.
+                    const was = attribution.get(l.itemId)?.shift();
+                    return {
+                      itemId: l.itemId,
+                      itemName: l.itemName,
+                      quantity: l.quantity,
+                      unitPriceMinor: l.unitPriceMinor,
+                      totalMinor: l.totalMinor,
+                      notes: l.notes,
+                      round: was?.round ?? 1,
+                      addedByName: was ? was.addedByName : actor.name,
+                      addedAtOutlet: was ? was.addedAtOutlet : existing.outlet.name,
+                    };
+                  }),
                 },
               }
             : {}),

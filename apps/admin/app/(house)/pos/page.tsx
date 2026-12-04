@@ -208,8 +208,9 @@ export default function PosPage() {
   const categories = currentOutlet?.categories ?? [];
   // Till mode keeps the till on the outlet it was opened for.
   useEffect(() => {
-    if (till && outlets?.some((o) => o.code === till.outlet) && outletCode !== till.outlet) setOutletCode(till.outlet);
-  }, [till, outlets, outletCode]);
+    // …except while adding a round to someone's bill: then any outlet's menu may be used.
+    if (till && !targetOpenOrder && outlets?.some((o) => o.code === till.outlet) && outletCode !== till.outlet) setOutletCode(till.outlet);
+  }, [till, outlets, outletCode, targetOpenOrder]);
   useEffect(() => {
     if (till) setManage(false);
   }, [till]);
@@ -540,6 +541,7 @@ export default function PosPage() {
   };
 
   const resetTicket = () => {
+    if (kitchenScreen) setView('KITCHEN'); // a round sent (or dropped) from the kitchen screen returns to its orders
     setCart([]);
     setTargetOpenOrder(null);
     setEditingOpenOrder(null);
@@ -565,19 +567,21 @@ export default function PosPage() {
     setView('SELL');
   };
 
+  // A round is open to every till: the kitchen adds a drink, the bar a plate. The menu stays on this
+  // till's own outlet (switchable above the menu); only editing, voiding and moving a bill stay owned.
   const startRound = (o: PosOrderDTO) => {
-    if (!canModifyBill(o)) {
-      toast.error(`Only ${o.servedByName || 'the server'} or a manager can add items to ${o.orderNumber}. Ask them to hand it over first.`);
-      return;
-    }
     resetTicket();
     setTargetOpenOrder(o);
     setCurrency(o.currency);
     setTableOrRoom(o.tableOrRoom ?? '');
     setTableId(o.tableId);
     setCustomerName(o.customerName ?? '');
-    focusOutletOf(o);
-    toast.info(`Adding a round to ${o.tableOrRoom || o.orderNumber}`);
+    if (!till) focusOutletOf(o);
+    else {
+      setSelectedCat('ALL');
+      setView('SELL');
+    }
+    toast.info(`Adding a round to ${o.tableOrRoom || o.orderNumber}${isMyBill(o) ? '' : ` (${o.servedByName || 'another server'}'s bill)`}`);
   };
 
   const editBill = (o: PosOrderDTO) => {
@@ -634,6 +638,7 @@ export default function PosPage() {
       }
       if (targetOpenOrder) {
         return post<PosOrderDTO>(`/pos/orders/${targetOpenOrder.id}/items`, {
+          outletId: currentOutlet?.id,
           notes: orderNotes.trim() || undefined,
           items: lines(),
         });
@@ -956,6 +961,7 @@ export default function PosPage() {
             targetOf={prepTarget}
             busyId={updateStatus.isPending ? (updateStatus.variables?.id ?? null) : null}
             onAdvance={(id, status) => updateStatus.mutate({ id, status })}
+            onAddItems={startRound}
           />
           </div>
         )
@@ -1228,7 +1234,7 @@ export default function PosPage() {
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
           {/* ── Menu ── */}
           <div className="min-w-0 space-y-2">
-            <div className={cn('flex items-center justify-between gap-2', till && 'hidden')}>
+            <div className={cn('flex items-center justify-between gap-2', till && !targetOpenOrder && 'hidden')}>
               <div className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1">
                 {(outlets ?? []).map((o) => {
                   const Icon = OUTLET_ICON[o.type] ?? Coffee;
@@ -1237,7 +1243,7 @@ export default function PosPage() {
                     <button
                       key={o.id}
                       type="button"
-                      disabled={ticketLocked && !active}
+                      disabled={!!editingOpenOrder && !active}
                       onClick={() => {
                         setOutletCode(o.code);
                         setSelectedCat('ALL');
@@ -1517,20 +1523,20 @@ export default function PosPage() {
 
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5">
                 {/* Open bills: compact wrapped chips (only your own bills unless manager) */}
-                {!ticketLocked && editableOpenTabs.length > 0 && (
+                {!ticketLocked && openTabs.length > 0 && (
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <p className="text-[11px] font-semibold text-fg-muted">
-                        {canManageTables ? 'Add to open bill' : 'My open bills'}
+                        Add to an open bill
                       </p>
-                      {editableOpenTabs.length > 4 && (
+                      {openTabs.length > 4 && (
                         <button type="button" onClick={() => { setView(canManageTables ? 'BILLS' : 'MY_SALES'); if (canManageTables) setBillFilter('OPEN'); else setMyFilter('OPEN'); }} className="text-[10.5px] font-semibold text-accent hover:underline">
-                          All {editableOpenTabs.length} →
+                          All {openTabs.length} →
                         </button>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {editableOpenTabs.slice(0, 4).map((o) => (
+                      {openTabs.slice(0, 4).map((o) => (
                         <div key={o.id} className="flex items-stretch overflow-hidden rounded-lg border border-amber-500/40 bg-amber-500/8">
                           <button type="button" onClick={() => startRound(o)} className="px-2 py-1 text-left hover:bg-amber-500/15">
                             <span className="block text-[11.5px] font-bold leading-tight">{o.tableOrRoom || o.orderNumber}</span>

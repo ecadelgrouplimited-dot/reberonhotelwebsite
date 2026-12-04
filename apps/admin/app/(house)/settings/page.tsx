@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Building2, CircleAlert, CircleCheck, FileText, KeyRound, Lock,
-  Mail, PlugZap, Send, Settings2, Share2, ShieldCheck,
+  Mail, PlugZap, Rocket, Send, Settings2, Share2, ShieldCheck,
 } from 'lucide-react';
 import { INTEGRATIONS, type IntegrationDTO } from '@reberon/contracts';
 import { ApiError, get, patch, post, put } from '@/lib/api';
@@ -131,6 +131,7 @@ export default function SettingsPage() {
             <Link href="/settings/users"><Button size="sm" variant="secondary">People & Access</Button></Link>
             <Link href="/settings/messages"><Button size="sm" variant="secondary">Email Templates</Button></Link>
             <Link href="/settings/integrations"><Button size="sm" variant="secondary"><PlugZap className="size-3.5" /> All Integrations</Button></Link>
+            {can('launch:reset') && <Link href="/settings/launch"><Button size="sm" variant="secondary"><Rocket className="size-3.5" /> Launch</Button></Link>}
             {editable && (
               <Button variant="primary" size="sm" disabled={!n} loading={save.isPending} onClick={() => save.mutate()}>
                 {n ? `Save ${n} change${n > 1 ? 's' : ''}` : 'All changes saved'}
