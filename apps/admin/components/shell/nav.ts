@@ -21,6 +21,7 @@ import {
   Gift,
   Globe,
   Hammer,
+  HandCoins,
   Home,
   Image,
   Inbox,
@@ -141,6 +142,7 @@ export const NAV: NavGroup[] = [
       { label: 'Calendar & Rates', href: '/calendar', icon: CalendarRange, perm: 'rates:read' },
       { label: 'Extras & Packages', href: '/sellables', icon: Gift, perm: 'rates:read' },
       { label: 'Financial Reports', href: '/reports', icon: ChartColumnBig, perm: 'reports:read' },
+      { label: 'Expenses & Suppliers', href: '/expenses', icon: HandCoins, perm: 'expenses:manage' },
       { label: 'Close the Day', href: '/day-close', icon: MoonStar, perm: 'day:close', badge: 'dayclose' },
     ],
   },
@@ -207,6 +209,7 @@ export const NAV: NavGroup[] = [
       { label: 'People & Access', href: '/settings/users', icon: Users, perm: 'users:manage' },
       { label: 'Roles & Permissions', href: '/settings/users?view=roles', icon: ShieldCheck, perm: 'users:manage' },
       { label: 'Audit Log', href: '/settings/audit', icon: ScrollText, perm: 'audit:read' },
+      { label: 'Launch · Start Fresh', href: '/settings/launch', icon: Rocket, perm: 'launch:reset' },
     ],
   },
 ];

@@ -129,7 +129,17 @@ export class FinanceService {
       this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' }, paymentMethod: { not: 'ROOM_FOLIO' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, amountPaidMinor: { gt: 0 } }, select: { amountPaidMinor: true, currency: true, paymentMethod: true, checkedInAt: true } }),
       this.prisma.healthClubMembership.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd } }, select: { amountMinor: true, currency: true, createdAt: true } }),
-      this.prisma.expense.findMany({ where: { date: { gte: day(from), lte: day(to) } }, select: { amountMinor: true, currency: true, paymentMethod: true, date: true } }),
+      // Only money that actually left: paid expenses, dated by when they were paid (unpaid supplier bills are payables, not cash).
+      this.prisma.expense.findMany({
+        where: {
+          paymentStatus: { not: 'UNPAID' },
+          OR: [
+            { paidAt: { gte: tsStart, lt: tsEnd } },
+            { paidAt: null, date: { gte: day(from), lt: new Date(day(to).getTime() + 86_400_000) } },
+          ],
+        },
+        select: { amountMinor: true, currency: true, paymentMethod: true, date: true, paidAt: true },
+      }),
       this.prisma.requisition.findMany({ where: { status: 'DISBURSED', updatedAt: { gte: tsStart, lt: tsEnd } }, select: { totalEstimatedMinor: true, currency: true, updatedAt: true } }),
     ]);
     const rails = new Map(RAILS.map((r) => [r.method, { ...r, inCount: 0, inflow: zero(), refunds: zero(), outflow: zero(), missingRefs: 0, rooms: zero(), pos: zero(), hc: zero() }]));
@@ -158,7 +168,7 @@ export class FinanceService {
     }
     for (const e of expenses) {
       rails.get(railOf(e.paymentMethod))!.outflow[e.currency as Cur] += e.amountMinor;
-      if (e.currency === 'UGX') bump(iso(e.date), 'expenses', e.amountMinor);
+      if (e.currency === 'UGX') bump(e.paidAt ? kDate(e.paidAt) : iso(e.date), 'expenses', e.amountMinor);
     }
     for (const q of reqs) {
       rails.get('UNKNOWN')!.outflow[q.currency as Cur] += q.totalEstimatedMinor;
@@ -457,12 +467,156 @@ export class FinanceService {
     }
 
     const { overdue: _o, overdueCount: _c, ...rec } = receivables;
+    const staffPerformance = await this.staffPerformance(from, to);
     return {
       from, to, compareMode: compare, compareFrom: cmpFrom, compareTo: cmpTo, generatedAt: new Date().toISOString(),
       kpis, compare: cmp, house, daily, roomTypes, ratePlans, channels,
       lengthOfStay: los.map(({ bucket, bookings }) => ({ bucket, bookings })),
-      dayOfWeek, pos, cash: { rails: cash.rails, totals: cash.totals }, receivables: rec, adjustments, onTheBooks, topGuests, tax: taxOut,
+      dayOfWeek, pos, cash: { rails: cash.rails, totals: cash.totals }, receivables: rec, adjustments, onTheBooks, topGuests, staffPerformance, tax: taxOut,
       insights: this.insights(kpis, cmp, compare, cash.totals, receivables, adjustments, channels, onTheBooks.months[0]),
+    };
+  }
+
+  /* ───────── staff & performance ───────── */
+
+  /**
+   * What each person did in the period, from the records they leave behind:
+   * bills served (POS), check-ins/outs and bookings (desk), receipts issued and
+   * money collected, rooms cleaned and inspected, faults fixed, gym visits logged
+   * and shifts attended. Money stays per currency.
+   */
+  async staffPerformance(from: string, to: string): Promise<FinanceReportDTO['staffPerformance']> {
+    const tsStart = kStart(from);
+    const tsEnd = kStart(plus(to, 1));
+    const [users, profiles, depts, posCreated, posSettled, audits, bookings, docs, hkDone, hkInspected, workOrders, gym, shifts] = await Promise.all([
+      this.prisma.user.findMany({ where: { deletedAt: null }, select: { id: true, name: true, jobTitle: true, role: true, status: true, customRoleName: true } }),
+      this.prisma.staffProfile.findMany({ select: { id: true, userId: true, firstName: true, lastName: true, jobTitle: true, departmentCode: true, status: true } }),
+      this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
+      this.prisma.posOrder.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, servedById: { not: null } }, select: { servedById: true, servedByName: true, status: true, settledAt: true } }),
+      this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' }, servedById: { not: null } }, select: { servedById: true, servedByName: true, totalMinor: true, currency: true } }),
+      this.prisma.auditLog.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, actorId: { not: null }, action: { in: ['desk.check_in', 'desk.check_out'] } }, select: { actorId: true, action: true } }),
+      this.prisma.reservation.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, createdById: { not: null }, status: { notIn: ['HELD', 'EXPIRED'] } }, select: { createdById: true, totalMinor: true, currency: true } }),
+      this.prisma.issuedDocument.findMany({ where: { issuedAt: { gte: tsStart, lt: tsEnd }, issuedById: { not: null }, kind: 'RECEIPT', voidedAt: null }, select: { issuedById: true, amountMinor: true, currency: true } }),
+      this.prisma.housekeepingTask.findMany({ where: { completedAt: { gte: tsStart, lt: tsEnd }, completedById: { not: null } }, select: { completedById: true } }),
+      this.prisma.housekeepingTask.findMany({ where: { inspectedAt: { gte: tsStart, lt: tsEnd }, inspectedById: { not: null } }, select: { inspectedById: true } }),
+      this.prisma.workOrder.findMany({ where: { status: 'DONE', completedAt: { gte: tsStart, lt: tsEnd }, assignedToId: { not: null } }, select: { assignedToId: true, assignedToName: true } }),
+      this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, attendantId: { not: null } }, select: { attendantId: true, attendantName: true } }),
+      this.prisma.staffShift.findMany({ where: { date: { gte: day(from), lte: day(to) } }, select: { staffId: true, attendanceStatus: true, departmentCode: true } }),
+    ]);
+
+    const deptName = new Map(depts.map((d) => [d.code, d.name]));
+    const ROLE_DEPT: Record<string, string> = { OWNER: 'ADMIN_GENERAL', MANAGER: 'ADMIN_GENERAL', HR: 'ADMIN_GENERAL', ACCOUNTANT: 'ADMIN_GENERAL', DESK: 'FRONT_DESK', KITCHEN: 'KITCHEN', BAR: 'BAR', GYM: 'HEALTH_CLUB', HOUSEKEEPING: 'HOUSEKEEPING' };
+    const DEPT_FALLBACK: Record<string, string> = { ADMIN_GENERAL: 'Management & Admin', FRONT_DESK: 'Front Desk', KITCHEN: 'Kitchen', BAR: 'Bar', HEALTH_CLUB: 'Health Club', HOUSEKEEPING: 'Housekeeping', MAINTENANCE: 'Maintenance' };
+    const profileByUser = new Map(profiles.filter((p) => p.userId).map((p) => [p.userId!, p]));
+
+    type Row = FinanceReportDTO['staffPerformance']['rows'][number] & { _pos: M; _book: M; _coll: M };
+    const rows = new Map<string, Row>();
+    const blank = (id: string, name: string, jobTitle: string, role: string | null, dept: string, userId: string | null, staffId: string | null): Row => ({
+      id, userId, staffId, name, jobTitle, role, department: dept, departmentLabel: deptName.get(dept) ?? DEPT_FALLBACK[dept] ?? dept,
+      posOrders: 0, posRevenue: out(zero()), posAvgCheck: out(zero()), posOpenOrders: 0, posCancelledOrders: 0,
+      bookingsCreated: 0, bookingsRevenue: out(zero()), checkIns: 0, checkOuts: 0, receiptsIssued: 0, collected: out(zero()),
+      gymCheckIns: 0, roomsCleaned: 0, roomsInspected: 0, workOrdersResolved: 0, shiftsScheduled: 0, shiftsPresent: 0, attendancePercent: null, totalActions: 0,
+      _pos: zero(), _book: zero(), _coll: zero(),
+    });
+    for (const u of users) {
+      const p = profileByUser.get(u.id);
+      const dept = p?.departmentCode ?? ROLE_DEPT[u.role] ?? 'ADMIN_GENERAL';
+      rows.set(u.id, blank(u.id, u.name, p?.jobTitle ?? u.jobTitle ?? u.customRoleName ?? u.role, u.role, dept, u.id, p?.id ?? null));
+    }
+    // Staff on the roster who never sign in still show up (shifts, assignments by name).
+    for (const p of profiles) {
+      if (p.userId && rows.has(p.userId)) continue;
+      rows.set(`staff:${p.id}`, blank(`staff:${p.id}`, `${p.firstName} ${p.lastName}`.trim(), p.jobTitle, null, p.departmentCode, null, p.id));
+    }
+    const rowOf = (id: string | null | undefined, name?: string | null) => {
+      if (!id) return null;
+      let r = rows.get(id);
+      if (!r && name) { r = blank(id, name, 'Staff', null, 'ADMIN_GENERAL', id, null); rows.set(id, r); }
+      return r ?? null;
+    };
+    const staffRow = new Map<string, Row>();
+    for (const r of rows.values()) if (r.staffId) staffRow.set(r.staffId, r);
+
+    for (const o of posCreated) {
+      const r = rowOf(o.servedById, o.servedByName);
+      if (!r) continue;
+      if (o.status === 'CANCELLED') r.posCancelledOrders += 1;
+      else if (!o.settledAt) r.posOpenOrders += 1;
+    }
+    for (const o of posSettled) {
+      const r = rowOf(o.servedById, o.servedByName);
+      if (!r) continue;
+      r.posOrders += 1;
+      r._pos[o.currency as Cur] += o.totalMinor;
+    }
+    for (const a of audits) {
+      const r = rowOf(a.actorId);
+      if (!r) continue;
+      if (a.action === 'desk.check_in') r.checkIns += 1; else r.checkOuts += 1;
+    }
+    for (const b of bookings) {
+      const r = rowOf(b.createdById);
+      if (!r) continue;
+      r.bookingsCreated += 1;
+      r._book[b.currency as Cur] += b.totalMinor;
+    }
+    for (const d of docs) {
+      const r = rowOf(d.issuedById);
+      if (!r) continue;
+      r.receiptsIssued += 1;
+      r._coll[d.currency as Cur] += d.amountMinor;
+    }
+    for (const t of hkDone) { const r = rowOf(t.completedById); if (r) r.roomsCleaned += 1; }
+    for (const t of hkInspected) { const r = rowOf(t.inspectedById); if (r) r.roomsInspected += 1; }
+    for (const w of workOrders) { const r = rowOf(w.assignedToId, w.assignedToName); if (r) r.workOrdersResolved += 1; }
+    for (const g of gym) { const r = rowOf(g.attendantId, g.attendantName); if (r) r.gymCheckIns += 1; }
+    for (const s of shifts) {
+      const r = staffRow.get(s.staffId);
+      if (!r || ['ON_LEAVE', 'EXCUSED'].includes(s.attendanceStatus)) continue;
+      r.shiftsScheduled += 1;
+      if (['PRESENT', 'LATE', 'CHECKED_IN', 'COMPLETED'].includes(s.attendanceStatus)) r.shiftsPresent += 1;
+    }
+
+    const list = [...rows.values()].map(({ _pos, _book, _coll, ...r }) => {
+      r.posRevenue = out(_pos);
+      r.posAvgCheck = out({ UGX: r.posOrders ? _pos.UGX / BigInt(r.posOrders) : 0n, USD: r.posOrders ? _pos.USD / BigInt(r.posOrders) : 0n });
+      r.bookingsRevenue = out(_book);
+      r.collected = out(_coll);
+      r.attendancePercent = r.shiftsScheduled ? pct(r.shiftsPresent, r.shiftsScheduled) : null;
+      r.totalActions = r.posOrders + r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued + r.roomsCleaned + r.roomsInspected + r.workOrdersResolved + r.gymCheckIns;
+      return r;
+    });
+    const contributing = list.filter((r) => r.totalActions > 0 || r.shiftsScheduled > 0 || r.posOpenOrders > 0 || r.posCancelledOrders > 0);
+    contributing.sort((a, b) => Number(BigInt(b.posRevenue.UGX) - BigInt(a.posRevenue.UGX)) || b.totalActions - a.totalActions || a.name.localeCompare(b.name));
+
+    type NumKey = 'posOrders' | 'checkIns' | 'checkOuts' | 'bookingsCreated' | 'receiptsIssued' | 'roomsCleaned' | 'roomsInspected' | 'workOrdersResolved' | 'gymCheckIns' | 'shiftsScheduled' | 'shiftsPresent';
+    const sum = (k: NumKey) => contributing.reduce((a, r) => a + r[k], 0);
+    const topBy = <T,>(score: (r: (typeof list)[number]) => number, pick: (r: (typeof list)[number]) => T) => {
+      const best = [...contributing].sort((a, b) => score(b) - score(a))[0];
+      return best && score(best) > 0 ? pick(best) : null;
+    };
+    const activeStaff = users.filter((u) => u.status === 'ACTIVE').length + profiles.filter((p) => !p.userId && p.status === 'ACTIVE').length;
+
+    return {
+      activeStaffCount: activeStaff,
+      contributingStaffCount: contributing.filter((r) => r.totalActions > 0).length,
+      posOrders: sum('posOrders'),
+      posRevenue: addM(...contributing.map((r) => r.posRevenue)),
+      checkIns: sum('checkIns'),
+      checkOuts: sum('checkOuts'),
+      bookingsCreated: sum('bookingsCreated'),
+      receiptsIssued: sum('receiptsIssued'),
+      collected: addM(...contributing.map((r) => r.collected)),
+      roomsCleaned: sum('roomsCleaned'),
+      roomsInspected: sum('roomsInspected'),
+      workOrdersResolved: sum('workOrdersResolved'),
+      gymCheckIns: sum('gymCheckIns'),
+      shiftsScheduled: sum('shiftsScheduled'),
+      shiftsPresent: sum('shiftsPresent'),
+      topSalesStaff: topBy((r) => Number(BigInt(r.posRevenue.UGX)) + Number(BigInt(r.posRevenue.USD)) * 1000 + r.posOrders, (r) => ({ name: r.name, jobTitle: r.jobTitle, revenue: r.posRevenue, orders: r.posOrders })),
+      topDeskStaff: topBy((r) => r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued, (r) => ({ name: r.name, jobTitle: r.jobTitle, actions: r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued, collected: r.collected })),
+      topHousekeepingStaff: topBy((r) => r.roomsCleaned + r.roomsInspected, (r) => ({ name: r.name, jobTitle: r.jobTitle, roomsCleaned: r.roomsCleaned, roomsInspected: r.roomsInspected })),
+      rows: contributing,
     };
   }
 

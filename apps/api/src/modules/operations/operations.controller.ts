@@ -11,6 +11,7 @@ import {
   zCreateAnnouncementInput,
   zCreateCategoryInput,
   zCreateDepartmentInput,
+  zCreateExpenseCategoryInput,
   zCreateExpenseInput,
   zCreateInventoryItemInput,
   zCreateMembershipInput,
@@ -19,6 +20,7 @@ import {
   zCreatePosOrderInput,
   zCreateQuotationInput,
   zCreateRequisitionInput,
+  zCreateSupplierInput,
   zHandoverPosShiftInput,
   zRecordStockMovementInput,
   zReceiveStockInput,
@@ -28,14 +30,18 @@ import {
   zTogglePosItemInput,
   zUpdateCategoryInput,
   zUpdateDepartmentInput,
+  zUpdateExpenseCategoryInput,
+  zUpdateExpenseInput,
   zUpdateInventoryItemInput,
   zUpdatePosOrderInput,
   zUpdatePosOrderStatusInput,
   zUpdateQuotationStatusInput,
+  zUpdateSupplierInput,
   zPosTableInput,
   zPosTablePatch,
 } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
+import { forbidden } from '../../common/errors.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { env } from '../../config.js';
 import { DocumentsService } from '../documents/documents.service.js';
@@ -580,12 +586,92 @@ export class OperationsController {
     return this.ops.devices();
   }
 
-  /* ───── Expenses & Cost Drivers ───── */
+  /* ───── Expenses, Categories & Suppliers ───── */
+
+  private assertCanReadExpenses(user: AuthUser) {
+    const perms = user.perms ?? [];
+    if (!perms.includes('reports:read') && !perms.includes('expenses:manage')) {
+      throw forbidden('You do not have access to hotel expenses.');
+    }
+  }
+
+  @Get('expenses/categories')
+  @Requires('dashboard:view')
+  listExpenseCategories(@CurrentUser() user: AuthUser) {
+    this.assertCanReadExpenses(user);
+    return this.ops.listExpenseCategories();
+  }
+
+  @Post('expenses/categories')
+  @Requires('expenses:manage')
+  createExpenseCategory(
+    @Body(new ZodPipe(zCreateExpenseCategoryInput)) body: z.infer<typeof zCreateExpenseCategoryInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.createExpenseCategory(body, user);
+  }
+
+  @Patch('expenses/categories/:id')
+  @Requires('expenses:manage')
+  updateExpenseCategory(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(zUpdateExpenseCategoryInput)) body: z.infer<typeof zUpdateExpenseCategoryInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.updateExpenseCategory(id, body, user);
+  }
+
+  @Delete('expenses/categories/:id')
+  @Requires('expenses:manage')
+  deleteExpenseCategory(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteExpenseCategory(id, user);
+  }
+
+  @Get('expenses/suppliers')
+  @Requires('dashboard:view')
+  listSuppliers(@CurrentUser() user: AuthUser) {
+    this.assertCanReadExpenses(user);
+    return this.ops.listSuppliers();
+  }
+
+  @Post('expenses/suppliers')
+  @Requires('expenses:manage')
+  createSupplier(
+    @Body(new ZodPipe(zCreateSupplierInput)) body: z.infer<typeof zCreateSupplierInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.createSupplier(body, user);
+  }
+
+  @Patch('expenses/suppliers/:id')
+  @Requires('expenses:manage')
+  updateSupplier(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(zUpdateSupplierInput)) body: z.infer<typeof zUpdateSupplierInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.updateSupplier(id, body, user);
+  }
+
+  @Delete('expenses/suppliers/:id')
+  @Requires('expenses:manage')
+  deleteSupplier(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteSupplier(id, user);
+  }
 
   @Get('expenses')
-  @Requires('reports:read')
-  expenses(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.ops.expenses(from, to);
+  @Requires('dashboard:view')
+  expenses(
+    @CurrentUser() user: AuthUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('department') department?: string,
+    @Query('category') category?: string,
+    @Query('supplierId') supplierId?: string,
+    @Query('paymentStatus') paymentStatus?: string,
+  ) {
+    this.assertCanReadExpenses(user);
+    return this.ops.expenses({ from, to, department, category, supplierId, paymentStatus });
   }
 
   @Post('expenses')
@@ -597,9 +683,19 @@ export class OperationsController {
     return this.ops.createExpense(body, user);
   }
 
+  @Patch('expenses/:id')
+  @Requires('expenses:manage')
+  updateExpense(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(zUpdateExpenseInput)) body: z.infer<typeof zUpdateExpenseInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.updateExpense(id, body, user);
+  }
+
   @Delete('expenses/:id')
   @Requires('expenses:manage')
-  deleteExpense(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+  deleteExpense(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
     return this.ops.deleteExpense(id, user);
   }
 }

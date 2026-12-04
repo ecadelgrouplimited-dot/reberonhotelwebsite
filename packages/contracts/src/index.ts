@@ -21,3 +21,4 @@ export * from './public-life.js';
 export * from './slip.js';
 export * from './barcode.js';
 export * from './devices.js';
+export * from './launch.js';

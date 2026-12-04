@@ -24,6 +24,7 @@ import { HrModule } from './modules/hr/hr.module.js';
 import { PublicLifeModule } from './modules/public-life/public-life.module.js';
 import { ConciergeModule } from './modules/concierge/concierge.module.js';
 import { DevicesModule } from './modules/devices/devices.module.js';
+import { LaunchModule } from './modules/launch/launch.module.js';
 import { HealthController } from './modules/health.controller.js';
 
 @Module({
@@ -45,6 +46,7 @@ import { HealthController } from './modules/health.controller.js';
     HrModule,
     ConciergeModule,
     DevicesModule,
+    LaunchModule,
     PublicLifeModule,
   ],
   controllers: [HealthController, SyncController],

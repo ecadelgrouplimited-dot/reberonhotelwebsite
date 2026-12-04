@@ -72,6 +72,7 @@ const SHORT: Record<string, string> = {
   '/settings/users': 'People',
   '/settings/users?view=roles': 'Roles',
   '/settings/audit': 'Audit Log',
+  '/settings/launch': 'Launch',
 };
 
 const TINT: Record<string, [string, string]> = {

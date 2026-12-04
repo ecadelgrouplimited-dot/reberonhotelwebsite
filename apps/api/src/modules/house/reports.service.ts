@@ -296,56 +296,73 @@ export class ReportsService {
       },
     ];
 
-    /* ───── Expense Management & Cost Drivers ───── */
-    const CATEGORY_NAMES: Record<string, { label: string; isDirectCost: boolean }> = {
-      COGS_FOOD: { label: 'Kitchen Food Supplies & Produce (COGS)', isDirectCost: true },
-      COGS_BEVERAGE: { label: 'Bar Beverage Stock & Bottles (COGS)', isDirectCost: true },
-      UTILITIES_ELECTRICITY: { label: 'Electricity Bills (Umeme)', isDirectCost: false },
-      UTILITIES_DIESEL_FUEL: { label: 'Diesel Fuel (Backup Generator)', isDirectCost: false },
-      UTILITIES_WATER_GAS: { label: 'Water & Gas Cylinders', isDirectCost: false },
-      MAINTENANCE_REPAIRS: { label: 'Property Repairs & Maintenance', isDirectCost: false },
-      HOUSEKEEPING_AMENITIES: { label: 'Linen, Cleaning & Room Amenities', isDirectCost: false },
-      STAFF_PAYROLL_WELFARE: { label: 'Staff Payroll, Wages & Welfare', isDirectCost: false },
-      MARKETING_COMMISSIONS: { label: 'Marketing, Advertising & OTA Fees', isDirectCost: false },
-      ADMIN_GENERAL: { label: 'General Administration & IT Licensing', isDirectCost: false },
-    };
+    /* ───── Expense Management & Cost Drivers (categories, budgets and suppliers live in the database) ───── */
+    const [catRows, deptRows, supplierRows] = await Promise.all([
+      this.prisma.expenseCategoryItem.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.hotelDepartment.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.supplier.findMany({ select: { id: true, name: true, categoryCode: true } }),
+    ]);
+    const catMeta = new Map(catRows.map((c) => [c.code, c]));
+    const isCogs = (code: string) => (catMeta.get(code)?.costType ?? (code.startsWith('COGS_') ? 'COGS' : 'OPEX')) === 'COGS';
+    // A budget is monthly; scale it to the number of days in the report.
+    const budgetFor = (monthly: bigint | null | undefined) => ((monthly ?? 0n) * BigInt(dates.length)) / 30n;
 
     const expMap = new Map<string, { amount: Record<Cur, bigint>; count: number; department: string }>();
     const totalExpenses = zero();
+    const paidTotal = zero();
+    const unpaidTotal = zero();
+    let unpaidCount = 0;
     const cogsTotal = zero();
     const opexTotal = zero();
+    const supMap = new Map<string, { supplierId: string | null; name: string; categoryCode: string | null; count: number; amount: Record<Cur, bigint>; unpaid: Record<Cur, bigint> }>();
+    const supName = new Map(supplierRows.map((s) => [s.id, s]));
 
     for (const e of expensesList) {
       const cur = (e.currency ?? 'UGX') as Cur;
       totalExpenses[cur] += e.amountMinor;
-      const meta = CATEGORY_NAMES[e.category] ?? { label: e.category, isDirectCost: false };
-      if (meta.isDirectCost) {
-        cogsTotal[cur] += e.amountMinor;
-      } else {
-        opexTotal[cur] += e.amountMinor;
-      }
+      if (e.paymentStatus === 'UNPAID') { unpaidTotal[cur] += e.amountMinor; unpaidCount += 1; } else paidTotal[cur] += e.amountMinor;
+      if (isCogs(e.category)) cogsTotal[cur] += e.amountMinor;
+      else opexTotal[cur] += e.amountMinor;
       const existing = expMap.get(e.category) ?? { amount: zero(), count: 0, department: e.department };
       existing.amount[cur] += e.amountMinor;
       existing.count += 1;
       expMap.set(e.category, existing);
+
+      const sup = e.supplierId ? supName.get(e.supplierId) : undefined;
+      const vendor = sup?.name ?? e.vendor?.trim();
+      if (vendor) {
+        const key = sup ? `id:${sup.id}` : `name:${vendor.toLowerCase()}`;
+        const s = supMap.get(key) ?? { supplierId: sup?.id ?? null, name: vendor, categoryCode: sup?.categoryCode ?? e.category, count: 0, amount: zero(), unpaid: zero() };
+        s.count += 1;
+        s.amount[cur] += e.amountMinor;
+        if (e.paymentStatus === 'UNPAID') s.unpaid[cur] += e.amountMinor;
+        supMap.set(key, s);
+      }
     }
 
-    // Include disbursed requisitions in OPEX
+    // Disbursed requisitions are operating costs too (paid out of the store).
     for (const r of disbursedReqs) {
       const cur = (r.currency ?? 'UGX') as Cur;
       totalExpenses[cur] += r.totalEstimatedMinor;
+      paidTotal[cur] += r.totalEstimatedMinor;
       opexTotal[cur] += r.totalEstimatedMinor;
     }
 
-    const expensesByCategory = Object.entries(CATEGORY_NAMES).map(([cat, meta]) => {
-      const data = expMap.get(cat) ?? { amount: zero(), count: 0, department: 'GENERAL_ADMIN' };
+    const knownCodes = new Set(catRows.map((c) => c.code));
+    const expensesByCategory = [
+      ...catRows.filter((c) => c.isActive || expMap.has(c.code)).map((c) => ({ code: c.code, label: c.name, budget: c.monthlyBudgetMinor, budgetCurrency: c.currency, dept: c.defaultDepartment })),
+      ...[...expMap.keys()].filter((k) => !knownCodes.has(k)).map((k) => ({ code: k, label: k.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (x) => x.toUpperCase()), budget: 0n, budgetCurrency: 'UGX' as const, dept: null })),
+    ].map((c) => {
+      const data = expMap.get(c.code) ?? { amount: zero(), count: 0, department: c.dept ?? 'ADMIN_GENERAL' };
       return {
-        category: cat,
-        label: meta.label,
+        category: c.code,
+        label: c.label,
         department: data.department,
-        isDirectCost: meta.isDirectCost,
+        isDirectCost: isCogs(c.code),
         amount: out(data.amount),
         count: data.count,
+        monthlyBudgetMinor: budgetFor(c.budget).toString(),
+        budgetCurrency: c.budgetCurrency as 'UGX' | 'USD',
       };
     });
 
@@ -360,6 +377,8 @@ export class ReportsService {
       ENERGY_UTILITIES: 'Energy & Utilities',
       ADMIN_GENERAL: 'General & Administrative',
     };
+    for (const d of deptRows) DEPT_NAMES[d.code] = d.name;
+    const deptBudget = new Map(deptRows.map((d) => [d.code, d]));
 
     const deptExpMap = new Map<string, { amount: Record<Cur, bigint>; count: number }>();
     for (const e of expensesList) {
@@ -377,15 +396,24 @@ export class ReportsService {
       deptExpMap.set(r.department, d);
     }
 
-    const expensesByDepartment = Object.entries(DEPT_NAMES).map(([deptKey, label]) => {
+    const deptKeys = [...new Set([...Object.keys(DEPT_NAMES), ...deptExpMap.keys()])];
+    const expensesByDepartment = deptKeys.map((deptKey) => {
       const d = deptExpMap.get(deptKey) ?? { amount: zero(), count: 0 };
+      const b = deptBudget.get(deptKey);
       return {
         department: deptKey,
-        label,
+        label: DEPT_NAMES[deptKey] ?? deptKey,
         amount: out(d.amount),
         count: d.count,
+        monthlyBudgetMinor: budgetFor(b?.monthlyBudgetMinor).toString(),
+        budgetCurrency: (b?.currency ?? 'UGX') as 'UGX' | 'USD',
       };
     });
+
+    const topSuppliers = [...supMap.values()]
+      .sort((a, b) => Number(b.amount.UGX - a.amount.UGX) || Number(b.amount.USD - a.amount.USD) || b.count - a.count)
+      .slice(0, 12)
+      .map((s) => ({ supplierId: s.supplierId, name: s.name, categoryLabel: s.categoryCode ? (catMeta.get(s.categoryCode)?.name ?? null) : null, count: s.count, amount: out(s.amount), unpaid: out(s.unpaid) }));
 
     /* ───── Financial P&L Summary ───── */
     const grossProfit = zero();
@@ -483,8 +511,13 @@ export class ReportsService {
       departments: depList,
       expenses: {
         total: out(totalExpenses),
+        paidTotal: out(paidTotal),
+        unpaidTotal: out(unpaidTotal),
+        unpaidCount,
+        vouchersCount: expensesList.length + disbursedReqs.length,
         byCategory: expensesByCategory,
         byDepartment: expensesByDepartment,
+        topSuppliers,
       },
       paymentReconciliation,
       sourceMix: [...source.entries()].map(([s, v]) => ({ source: s, ...v })).sort((a, b) => b.roomNights - a.roomNights),

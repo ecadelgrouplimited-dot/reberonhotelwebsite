@@ -59,7 +59,13 @@ export const EXPENSE_CATEGORIES = [
   'MARKETING_COMMISSIONS',
   'ADMIN_GENERAL',
 ] as const;
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number] | (string & {});
+
+export const EXPENSE_COST_TYPES = ['COGS', 'OPEX'] as const;
+export type ExpenseCostType = (typeof EXPENSE_COST_TYPES)[number];
+
+export const EXPENSE_PAYMENT_STATUSES = ['PAID', 'UNPAID'] as const;
+export type ExpensePaymentStatus = (typeof EXPENSE_PAYMENT_STATUSES)[number];
 
 export const EXPENSE_PAYMENT_METHODS = [
   'CASH',
@@ -663,20 +669,28 @@ export interface TerminalDeviceDTO {
   lastSeenAt: string;
 }
 
-// ───────────────────────── Expenses & Cost Drivers ─────────────────────────
+// ───────────────────────── Expenses, Categories & Suppliers ─────────────────────────
 
 export interface ExpenseDTO {
   id: string;
   number: string;
   date: string;
   department: Department;
+  departmentName?: string | null;
   category: ExpenseCategory;
+  categoryName?: string | null;
+  costType?: ExpenseCostType;
   title: string;
   description: string | null;
   vendor: string | null;
+  supplierId: string | null;
+  supplierName?: string | null;
   amountMinor: string;
   currency: CurrencyCode;
   paymentMethod: ExpensePaymentMethod;
+  paymentStatus: ExpensePaymentStatus;
+  dueDate: string | null;
+  paidAt: string | null;
   referenceNumber: string | null;
   receiptUrl: string | null;
   recordedByName: string;
@@ -691,11 +705,133 @@ export const zCreateExpenseInput = z.object({
   title: z.string().trim().min(2).max(180),
   description: z.string().trim().max(1000).optional().nullable(),
   vendor: z.string().trim().max(120).optional().nullable(),
+  supplierId: z.string().uuid().optional().nullable(),
   amountMinor: z.string().regex(/^\d+$/),
   currency: z.enum(['UGX', 'USD']).default('UGX'),
   paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS).default('CASH'),
+  paymentStatus: z.enum(EXPENSE_PAYMENT_STATUSES).default('PAID'),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional().nullable(),
   referenceNumber: z.string().trim().max(80).optional().nullable(),
-  receiptUrl: z.string().url().optional().nullable(),
+  receiptUrl: z.string().url().optional().nullable().or(z.literal('')),
+});
+
+export const zUpdateExpenseInput = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional(),
+  department: z.string().trim().min(2).max(60).optional(),
+  category: z.string().trim().min(2).max(60).optional(),
+  title: z.string().trim().min(2).max(180).optional(),
+  description: z.string().trim().max(1000).optional().nullable(),
+  vendor: z.string().trim().max(120).optional().nullable(),
+  supplierId: z.string().uuid().optional().nullable(),
+  amountMinor: z.string().regex(/^\d+$/).optional(),
+  currency: z.enum(['UGX', 'USD']).optional(),
+  paymentMethod: z.enum(EXPENSE_PAYMENT_METHODS).optional(),
+  paymentStatus: z.enum(EXPENSE_PAYMENT_STATUSES).optional(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional().nullable(),
+  referenceNumber: z.string().trim().max(80).optional().nullable(),
+  receiptUrl: z.string().url().optional().nullable().or(z.literal('')),
+});
+
+export interface ExpenseCategoryItemDTO {
+  id: string;
+  code: string;
+  name: string;
+  slug: string | null;
+  costType: ExpenseCostType;
+  defaultDepartment: string | null;
+  departmentName: string | null;
+  description: string | null;
+  monthlyBudgetMinor: string;
+  currency: CurrencyCode;
+  isActive: boolean;
+  sortOrder: number;
+  isSeed: boolean;
+  expenseCount: number;
+  monthSpendUGX: string;
+  monthSpendUSD: string;
+  totalSpendUGX: string;
+  totalSpendUSD: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const zCreateExpenseCategoryInput = z.object({
+  code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/, 'Code can only contain letters, numbers, hyphens, and underscores'),
+  name: z.string().trim().min(2).max(120),
+  costType: z.enum(EXPENSE_COST_TYPES).default('OPEX'),
+  defaultDepartment: z.string().trim().max(60).optional().nullable(),
+  description: z.string().trim().max(500).optional().nullable(),
+  monthlyBudgetMinor: z.string().regex(/^\d+$/).default('0'),
+  currency: z.enum(['UGX', 'USD']).default('UGX'),
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+});
+
+export const zUpdateExpenseCategoryInput = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  costType: z.enum(EXPENSE_COST_TYPES).optional(),
+  defaultDepartment: z.string().trim().max(60).optional().nullable(),
+  description: z.string().trim().max(500).optional().nullable(),
+  monthlyBudgetMinor: z.string().regex(/^\d+$/).optional(),
+  currency: z.enum(['UGX', 'USD']).optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
+
+export interface SupplierDTO {
+  id: string;
+  code: string;
+  name: string;
+  categoryCode: string | null;
+  categoryName: string | null;
+  department: string | null;
+  departmentName: string | null;
+  contactPerson: string | null;
+  phone: string | null;
+  email: string | null;
+  tin: string | null;
+  address: string | null;
+  paymentDetails: string | null;
+  notes: string | null;
+  isActive: boolean;
+  isSeed: boolean;
+  expenseCount: number;
+  totalSpendUGX: string;
+  totalSpendUSD: string;
+  unpaidUGX: string;
+  unpaidUSD: string;
+  lastExpenseDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const zCreateSupplierInput = z.object({
+  code: z.string().trim().max(40).optional(),
+  name: z.string().trim().min(2).max(140),
+  categoryCode: z.string().trim().max(60).optional().nullable(),
+  department: z.string().trim().max(60).optional().nullable(),
+  contactPerson: z.string().trim().max(120).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
+  email: z.string().email().optional().nullable().or(z.literal('')),
+  tin: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(240).optional().nullable(),
+  paymentDetails: z.string().trim().max(240).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  isActive: z.boolean().default(true),
+});
+
+export const zUpdateSupplierInput = z.object({
+  name: z.string().trim().min(2).max(140).optional(),
+  categoryCode: z.string().trim().max(60).optional().nullable(),
+  department: z.string().trim().max(60).optional().nullable(),
+  contactPerson: z.string().trim().max(120).optional().nullable(),
+  phone: z.string().trim().max(40).optional().nullable(),
+  email: z.string().email().optional().nullable().or(z.literal('')),
+  tin: z.string().trim().max(40).optional().nullable(),
+  address: z.string().trim().max(240).optional().nullable(),
+  paymentDetails: z.string().trim().max(240).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  isActive: z.boolean().optional(),
 });
 
 // ───────────────────────── Hotel Departments ─────────────────────────

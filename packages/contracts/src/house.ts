@@ -280,6 +280,69 @@ export interface ExpenseSummaryDTO {
   isDirectCost: boolean;
   amount: MoneyByCurrency;
   count: number;
+  monthlyBudgetMinor?: string;
+  budgetCurrency?: CurrencyCode;
+}
+
+export interface ExpenseSupplierSummaryDTO {
+  supplierId: string | null;
+  name: string;
+  categoryLabel: string | null;
+  count: number;
+  amount: MoneyByCurrency;
+  unpaid: MoneyByCurrency;
+}
+
+export interface StaffPerformanceRowDTO {
+  id: string;
+  userId: string | null;
+  staffId: string | null;
+  name: string;
+  jobTitle: string;
+  role: string | null;
+  department: string;
+  departmentLabel: string;
+  posOrders: number;
+  posRevenue: MoneyByCurrency;
+  posAvgCheck: MoneyByCurrency;
+  posOpenOrders: number;
+  posCancelledOrders: number;
+  bookingsCreated: number;
+  bookingsRevenue: MoneyByCurrency;
+  checkIns: number;
+  checkOuts: number;
+  receiptsIssued: number;
+  collected: MoneyByCurrency;
+  gymCheckIns: number;
+  roomsCleaned: number;
+  roomsInspected: number;
+  workOrdersResolved: number;
+  shiftsScheduled: number;
+  shiftsPresent: number;
+  attendancePercent: number | null;
+  totalActions: number;
+}
+
+export interface StaffPerformanceSummaryDTO {
+  activeStaffCount: number;
+  contributingStaffCount: number;
+  posOrders: number;
+  posRevenue: MoneyByCurrency;
+  checkIns: number;
+  checkOuts: number;
+  bookingsCreated: number;
+  receiptsIssued: number;
+  collected: MoneyByCurrency;
+  roomsCleaned: number;
+  roomsInspected: number;
+  workOrdersResolved: number;
+  gymCheckIns: number;
+  shiftsScheduled: number;
+  shiftsPresent: number;
+  topSalesStaff: { name: string; jobTitle: string; revenue: MoneyByCurrency; orders: number } | null;
+  topDeskStaff: { name: string; jobTitle: string; actions: number; collected: MoneyByCurrency } | null;
+  topHousekeepingStaff: { name: string; jobTitle: string; roomsCleaned: number; roomsInspected: number } | null;
+  rows: StaffPerformanceRowDTO[];
 }
 
 export interface PaymentSettlementDTO {
@@ -328,8 +391,13 @@ export interface HouseReportDTO {
   /** Breakdown of expenses and cost drivers */
   expenses?: {
     total: MoneyByCurrency;
+    paidTotal?: MoneyByCurrency;
+    unpaidTotal?: MoneyByCurrency;
+    unpaidCount?: number;
+    vouchersCount?: number;
     byCategory: ExpenseSummaryDTO[];
-    byDepartment: { department: string; label: string; amount: MoneyByCurrency; count: number }[];
+    byDepartment: { department: string; label: string; amount: MoneyByCurrency; count: number; monthlyBudgetMinor?: string; budgetCurrency?: CurrencyCode }[];
+    topSuppliers?: ExpenseSupplierSummaryDTO[];
   };
   /** Inflow settlement reconciliation by payment rail */
   paymentReconciliation?: PaymentSettlementDTO[];
@@ -428,6 +496,7 @@ export interface FinanceReportDTO {
     pickup7d: { bookings: number; roomNights: number; revenue: MoneyByCurrency };
   };
   topGuests: { contactId: string; name: string; stays: number; nights: number; revenue: MoneyByCurrency }[];
+  staffPerformance: StaffPerformanceSummaryDTO;
   tax: { label: string; ratePercent: number; inclusive: boolean; vat: MoneyByCurrency } | null;
   insights: { tone: 'good' | 'warn' | 'bad' | 'info'; title: string; detail: string }[];
 }

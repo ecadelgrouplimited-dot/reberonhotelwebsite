@@ -1983,19 +1983,6 @@ model TerminalDevice {
   isSeed     Boolean    @default(false)
 }
 
-enum ExpenseCategory {
-  COGS_FOOD
-  COGS_BEVERAGE
-  UTILITIES_ELECTRICITY
-  UTILITIES_DIESEL_FUEL
-  UTILITIES_WATER_GAS
-  MAINTENANCE_REPAIRS
-  HOUSEKEEPING_AMENITIES
-  STAFF_PAYROLL_WELFARE
-  MARKETING_COMMISSIONS
-  ADMIN_GENERAL
-}
-
 enum ExpensePaymentMethod {
   CASH
   MOMO_MTN
@@ -2005,18 +1992,66 @@ enum ExpensePaymentMethod {
   CARD
 }
 
+model ExpenseCategoryItem {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  code               String    @unique
+  name               String
+  slug               String?   @unique
+  /// 'COGS' (Direct Cost of Sales) or 'OPEX' (Operating Expense)
+  costType           String    @default("OPEX")
+  defaultDepartment  String?
+  description        String?
+  monthlyBudgetMinor BigInt?   @default(0)
+  currency           Currency  @default(UGX)
+  isActive           Boolean   @default(true)
+  sortOrder          Int       @default(0)
+  isSeed             Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model Supplier {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  code                String    @unique
+  name                String
+  categoryCode        String?
+  department          String?
+  contactPerson       String?
+  phone               String?
+  email               String?
+  tin                 String?
+  address             String?
+  paymentDetails      String?
+  notes               String?
+  isActive            Boolean   @default(true)
+  isSeed              Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  expenses            Expense[]
+
+  @@index([isActive, name])
+}
+
 model Expense {
   id              String               @id @default(uuid(7)) @db.Uuid
   number          String               @unique
   date            DateTime             @default(now())
-  department      Department
-  category        ExpenseCategory
+  department      String
+  category        String
   title           String
   description     String?
   vendor          String?
+  supplierId      String?              @db.Uuid
   amountMinor     BigInt
   currency        Currency             @default(UGX)
   paymentMethod   ExpensePaymentMethod @default(CASH)
+  /// 'PAID' or 'UNPAID' (credit / payable to supplier)
+  paymentStatus   String               @default("PAID")
+  dueDate         DateTime?            @db.Date
+  paidAt          DateTime?
   referenceNumber String?
   receiptUrl      String?
   recordedById    String?              @db.Uuid
@@ -2026,8 +2061,12 @@ model Expense {
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
 
+  supplier        Supplier?            @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
   @@index([department, date])
   @@index([category, date])
+  @@index([supplierId, date])
+  @@index([paymentStatus, date])
 }
 
 model HotelDepartment {

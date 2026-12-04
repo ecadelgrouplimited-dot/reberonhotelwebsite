@@ -3,7 +3,10 @@ import { Injectable } from '@nestjs/common';
 import type {
   CurrencyCode,
   Department,
+  ExpenseCategoryItemDTO,
+  ExpenseCostType,
   ExpenseDTO,
+  ExpensePaymentStatus,
   HealthClubAccessLogDTO,
   HealthClubDashboardDTO,
   HealthClubMembershipDTO,
@@ -20,6 +23,7 @@ import type {
   RequisitionDTO,
   StaffAnnouncementDTO,
   StockMovementDTO,
+  SupplierDTO,
   TerminalDeviceDTO,
 } from '@reberon/contracts';
 import { z } from 'zod';
@@ -35,6 +39,7 @@ import {
   zCreateAnnouncementInput,
   zCreateCategoryInput,
   zCreateDepartmentInput,
+  zCreateExpenseCategoryInput,
   zCreateExpenseInput,
   zCreateInventoryItemInput,
   zCreateMembershipInput,
@@ -43,6 +48,7 @@ import {
   zCreatePosOrderInput,
   zCreateQuotationInput,
   zCreateRequisitionInput,
+  zCreateSupplierInput,
   zHandoverPosShiftInput,
   zPosTableInput,
   zPosTablePatch,
@@ -52,8 +58,11 @@ import {
   zTogglePosItemInput,
   zUpdateCategoryInput,
   zUpdateDepartmentInput,
+  zUpdateExpenseCategoryInput,
+  zUpdateExpenseInput,
   zUpdateInventoryItemInput,
   zUpdatePosOrderInput,
+  zUpdateSupplierInput,
   zReceiveStockInput,
   zStockCountBatchInput,
   type StockBatchResultDTO,
@@ -2860,64 +2869,164 @@ export class OperationsService {
     }));
   }
 
-  /* ───── Expenses & Cost Drivers ───── */
+  /* ───── Expenses, Categories & Suppliers ───── */
 
-  async expenses(from?: string, to?: string): Promise<ExpenseDTO[]> {
-    const where: any = {};
-    if (from || to) {
-      where.date = {};
-      if (from) where.date.gte = new Date(`${from}T00:00:00.000Z`);
-      if (to) where.date.lt = new Date(new Date(`${to}T00:00:00.000Z`).getTime() + 86_400_000);
+  private async ensureDefaultExpenseCategories(): Promise<void> {
+    const count = await this.prisma.expenseCategoryItem.count();
+    if (count > 0) return;
+
+    const defaults: { code: string; name: string; costType: ExpenseCostType; defaultDepartment: string; description: string; sortOrder: number }[] = [
+      { code: 'COGS_FOOD', name: 'Kitchen Food Supplies & Produce', costType: 'COGS', defaultDepartment: 'KITCHEN', description: 'Fresh produce, meat, poultry, dry goods, cooking oil, and kitchen ingredients.', sortOrder: 1 },
+      { code: 'COGS_BEVERAGE', name: 'Bar Beverage Stock & Bottles', costType: 'COGS', defaultDepartment: 'BAR', description: 'Soft drinks, beers, wines, spirits, coffee beans, and bar garnishes.', sortOrder: 2 },
+      { code: 'UTILITIES_ELECTRICITY', name: 'Electricity Bills (Umeme / UEDCL)', costType: 'OPEX', defaultDepartment: 'ENERGY_UTILITIES', description: 'Grid power tokens, meter charges, and electricity bills.', sortOrder: 3 },
+      { code: 'UTILITIES_DIESEL_FUEL', name: 'Diesel & Fuel (Generator & Vehicles)', costType: 'OPEX', defaultDepartment: 'ENERGY_UTILITIES', description: 'Backup generator diesel, hotel vehicle fuel, and lubricants.', sortOrder: 4 },
+      { code: 'UTILITIES_WATER_GAS', name: 'Water & Cooking Gas (NWSC & LPG)', costType: 'OPEX', defaultDepartment: 'ENERGY_UTILITIES', description: 'National Water bills, bulk water delivery, and kitchen LPG gas cylinders.', sortOrder: 5 },
+      { code: 'MAINTENANCE_REPAIRS', name: 'Property Repairs & Maintenance', costType: 'OPEX', defaultDepartment: 'MAINTENANCE', description: 'Plumbing, electrical, carpentry, painting, spare parts, and grounds upkeep.', sortOrder: 6 },
+      { code: 'HOUSEKEEPING_AMENITIES', name: 'Linen, Laundry & Guest Amenities', costType: 'OPEX', defaultDepartment: 'HOUSEKEEPING', description: 'Detergents, soaps, guest toiletries, cleaning chemicals, and room supplies.', sortOrder: 7 },
+      { code: 'STAFF_PAYROLL_WELFARE', name: 'Staff Payroll, Wages & Welfare', costType: 'OPEX', defaultDepartment: 'ADMIN_GENERAL', description: 'Salaries, casual wages, staff meals, uniforms, medical, and NSSF.', sortOrder: 8 },
+      { code: 'MARKETING_COMMISSIONS', name: 'Marketing, Advertising & OTA Commissions', costType: 'OPEX', defaultDepartment: 'FRONT_DESK', description: 'Digital ads, signage, photography, partner commissions, and promotions.', sortOrder: 9 },
+      { code: 'ADMIN_GENERAL', name: 'General Administration, Internet & Licensing', costType: 'OPEX', defaultDepartment: 'ADMIN_GENERAL', description: 'Internet links, stationery, municipal permits, bank charges, and software.', sortOrder: 10 },
+    ];
+
+    for (const c of defaults) {
+      await this.prisma.expenseCategoryItem.upsert({
+        where: { code: c.code },
+        update: {},
+        create: {
+          code: c.code,
+          name: c.name,
+          slug: c.code.toLowerCase().replace(/_/g, '-'),
+          costType: c.costType,
+          defaultDepartment: c.defaultDepartment,
+          description: c.description,
+          monthlyBudgetMinor: 0n,
+          currency: 'UGX',
+          isActive: true,
+          sortOrder: c.sortOrder,
+          isSeed: true,
+        },
+      });
     }
-    const rows = await this.prisma.expense.findMany({
-      where,
-      orderBy: { date: 'desc' },
-      take: 200,
+  }
+
+  private async nextExpenseNumber(year: number): Promise<string> {
+    const prefix = `EXP-${year}-`;
+    const latest = await this.prisma.expense.findFirst({
+      where: { number: { startsWith: prefix } },
+      orderBy: { number: 'desc' },
+      select: { number: true },
     });
-    return rows.map((e) => ({
-      id: e.id,
-      number: e.number,
-      date: e.date.toISOString().slice(0, 10),
-      department: e.department,
-      category: e.category,
-      title: e.title,
-      description: e.description,
-      vendor: e.vendor,
-      amountMinor: e.amountMinor.toString(),
-      currency: e.currency as 'UGX' | 'USD',
-      paymentMethod: e.paymentMethod,
-      referenceNumber: e.referenceNumber,
-      receiptUrl: e.receiptUrl,
-      recordedByName: e.recordedByName,
-      status: e.status,
-      createdAt: e.createdAt.toISOString(),
-    }));
+    const lastSeq = latest ? Number.parseInt(latest.number.slice(prefix.length), 10) || 0 : 0;
+    return `${prefix}${String(lastSeq + 1).padStart(4, '0')}`;
+  }
+
+  async expenses(filters: {
+    from?: string;
+    to?: string;
+    department?: string;
+    category?: string;
+    supplierId?: string;
+    paymentStatus?: string;
+  } = {}): Promise<ExpenseDTO[]> {
+    await Promise.all([this.ensureDefaultExpenseCategories(), this.ensureDefaultDepartments()]);
+    const where: Prisma.ExpenseWhereInput = {};
+    if (filters.from || filters.to) {
+      where.date = {};
+      if (filters.from) where.date.gte = new Date(`${filters.from}T00:00:00.000Z`);
+      if (filters.to) where.date.lt = new Date(new Date(`${filters.to}T00:00:00.000Z`).getTime() + 86_400_000);
+    }
+    if (filters.department) where.department = filters.department;
+    if (filters.category) where.category = filters.category;
+    if (filters.supplierId) where.supplierId = filters.supplierId;
+    if (filters.paymentStatus) where.paymentStatus = filters.paymentStatus;
+
+    const [rows, cats, depts] = await Promise.all([
+      this.prisma.expense.findMany({
+        where,
+        include: { supplier: { select: { id: true, name: true } } },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+        take: 500,
+      }),
+      this.prisma.expenseCategoryItem.findMany({ select: { code: true, name: true, costType: true } }),
+      this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
+    ]);
+
+    const catMap = new Map(cats.map((c) => [c.code, c]));
+    const deptMap = new Map(depts.map((d) => [d.code, d.name]));
+
+    return rows.map((e) => {
+      const cat = catMap.get(e.category);
+      const costType: ExpenseCostType = cat?.costType === 'COGS' || e.category.startsWith('COGS_') ? 'COGS' : 'OPEX';
+      return {
+        id: e.id,
+        number: e.number,
+        date: e.date.toISOString().slice(0, 10),
+        department: e.department,
+        departmentName: deptMap.get(e.department) ?? e.department,
+        category: e.category,
+        categoryName: cat?.name ?? e.category,
+        costType,
+        title: e.title,
+        description: e.description,
+        vendor: e.supplier?.name ?? e.vendor,
+        supplierId: e.supplierId,
+        supplierName: e.supplier?.name ?? null,
+        amountMinor: e.amountMinor.toString(),
+        currency: e.currency as 'UGX' | 'USD',
+        paymentMethod: e.paymentMethod,
+        paymentStatus: (e.paymentStatus === 'UNPAID' ? 'UNPAID' : 'PAID') as ExpensePaymentStatus,
+        dueDate: e.dueDate ? e.dueDate.toISOString().slice(0, 10) : null,
+        paidAt: e.paidAt ? e.paidAt.toISOString() : null,
+        referenceNumber: e.referenceNumber,
+        receiptUrl: e.receiptUrl,
+        recordedByName: e.recordedByName,
+        status: e.status,
+        createdAt: e.createdAt.toISOString(),
+      };
+    });
   }
 
   async createExpense(
     input: z.infer<typeof zCreateExpenseInput>,
     actor: AuthUser,
   ): Promise<ExpenseDTO> {
-    const count = await this.prisma.expense.count();
+    await this.ensureDefaultExpenseCategories();
     const dateObj = input.date ? new Date(`${input.date}T12:00:00.000Z`) : new Date();
-    const num = `EXP-${dateObj.getFullYear()}-${String(count + 1).padStart(4, '0')}`;
+    const num = await this.nextExpenseNumber(dateObj.getUTCFullYear());
+
+    let vendorName = input.vendor?.trim() || null;
+    let supplierId = input.supplierId || null;
+    if (supplierId) {
+      const sup = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
+      if (!sup) throw notFound('Supplier');
+      if (!vendorName) vendorName = sup.name;
+    }
+
+    const paymentStatus = input.paymentStatus === 'UNPAID' ? 'UNPAID' : 'PAID';
+    const dueDate = input.dueDate ? new Date(`${input.dueDate}T00:00:00.000Z`) : null;
+
     const exp = await this.prisma.expense.create({
       data: {
         number: num,
         date: dateObj,
-        department: input.department as any,
-        category: input.category as any,
-        title: input.title,
-        description: input.description ?? null,
-        vendor: input.vendor ?? null,
+        department: input.department.trim().toUpperCase(),
+        category: input.category.trim().toUpperCase(),
+        title: input.title.trim(),
+        description: input.description?.trim() || null,
+        vendor: vendorName,
+        supplierId,
         amountMinor: BigInt(input.amountMinor),
-        currency: input.currency as any,
-        paymentMethod: input.paymentMethod as any,
-        referenceNumber: input.referenceNumber ?? null,
-        receiptUrl: input.receiptUrl ?? null,
+        currency: input.currency,
+        paymentMethod: input.paymentMethod,
+        paymentStatus,
+        dueDate,
+        paidAt: paymentStatus === 'PAID' ? dateObj : null,
+        referenceNumber: input.referenceNumber?.trim() || null,
+        receiptUrl: input.receiptUrl?.trim() || null,
         recordedById: actor.id,
         recordedByName: actor.name,
       },
+      include: { supplier: { select: { id: true, name: true } } },
     });
 
     await this.audit.record({
@@ -2925,21 +3034,122 @@ export class OperationsService {
       action: 'expense.create',
       entityType: 'Expense',
       entityId: exp.id,
-      summary: `Recorded expense ${exp.number} · ${exp.title} (${exp.amountMinor.toString()} ${exp.currency})`,
+      summary: `Recorded expense ${exp.number} · ${exp.title} (${exp.amountMinor.toString()} ${exp.currency}, ${exp.paymentStatus})`,
     });
+
+    const [cat, dept] = await Promise.all([
+      this.prisma.expenseCategoryItem.findUnique({ where: { code: exp.category } }),
+      this.prisma.hotelDepartment.findUnique({ where: { code: exp.department } }),
+    ]);
 
     return {
       id: exp.id,
       number: exp.number,
       date: exp.date.toISOString().slice(0, 10),
       department: exp.department,
+      departmentName: dept?.name ?? exp.department,
       category: exp.category,
+      categoryName: cat?.name ?? exp.category,
+      costType: cat?.costType === 'COGS' || exp.category.startsWith('COGS_') ? 'COGS' : 'OPEX',
       title: exp.title,
       description: exp.description,
-      vendor: exp.vendor,
+      vendor: exp.supplier?.name ?? exp.vendor,
+      supplierId: exp.supplierId,
+      supplierName: exp.supplier?.name ?? null,
       amountMinor: exp.amountMinor.toString(),
       currency: exp.currency as 'UGX' | 'USD',
       paymentMethod: exp.paymentMethod,
+      paymentStatus: exp.paymentStatus as ExpensePaymentStatus,
+      dueDate: exp.dueDate ? exp.dueDate.toISOString().slice(0, 10) : null,
+      paidAt: exp.paidAt ? exp.paidAt.toISOString() : null,
+      referenceNumber: exp.referenceNumber,
+      receiptUrl: exp.receiptUrl,
+      recordedByName: exp.recordedByName,
+      status: exp.status,
+      createdAt: exp.createdAt.toISOString(),
+    };
+  }
+
+  async updateExpense(
+    id: string,
+    input: z.infer<typeof zUpdateExpenseInput>,
+    actor: AuthUser,
+  ): Promise<ExpenseDTO> {
+    const existing = await this.prisma.expense.findUnique({ where: { id } });
+    if (!existing) throw notFound('Expense');
+
+    let supplierId: string | null | undefined = input.supplierId;
+    let vendorName: string | null | undefined = input.vendor !== undefined ? (input.vendor?.trim() || null) : undefined;
+    if (supplierId) {
+      const sup = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
+      if (!sup) throw notFound('Supplier');
+      if (!vendorName) vendorName = sup.name;
+    }
+
+    let paidAtUpdate: Date | null | undefined;
+    if (input.paymentStatus !== undefined) {
+      if (input.paymentStatus === 'PAID' && existing.paymentStatus !== 'PAID') {
+        paidAtUpdate = new Date();
+      } else if (input.paymentStatus === 'UNPAID') {
+        paidAtUpdate = null;
+      }
+    }
+
+    const exp = await this.prisma.expense.update({
+      where: { id },
+      data: {
+        ...(input.date !== undefined ? { date: new Date(`${input.date}T12:00:00.000Z`) } : {}),
+        ...(input.department !== undefined ? { department: input.department.trim().toUpperCase() } : {}),
+        ...(input.category !== undefined ? { category: input.category.trim().toUpperCase() } : {}),
+        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+        ...(supplierId !== undefined ? { supplierId } : {}),
+        ...(vendorName !== undefined ? { vendor: vendorName } : {}),
+        ...(input.amountMinor !== undefined ? { amountMinor: BigInt(input.amountMinor) } : {}),
+        ...(input.currency !== undefined ? { currency: input.currency } : {}),
+        ...(input.paymentMethod !== undefined ? { paymentMethod: input.paymentMethod } : {}),
+        ...(input.paymentStatus !== undefined ? { paymentStatus: input.paymentStatus } : {}),
+        ...(paidAtUpdate !== undefined ? { paidAt: paidAtUpdate } : {}),
+        ...(input.dueDate !== undefined ? { dueDate: input.dueDate ? new Date(`${input.dueDate}T00:00:00.000Z`) : null } : {}),
+        ...(input.referenceNumber !== undefined ? { referenceNumber: input.referenceNumber?.trim() || null } : {}),
+        ...(input.receiptUrl !== undefined ? { receiptUrl: input.receiptUrl?.trim() || null } : {}),
+      },
+      include: { supplier: { select: { id: true, name: true } } },
+    });
+
+    await this.audit.record({
+      actor,
+      action: 'expense.update',
+      entityType: 'Expense',
+      entityId: exp.id,
+      summary: `Updated expense ${exp.number} · ${exp.title} (${exp.amountMinor.toString()} ${exp.currency}, ${exp.paymentStatus})`,
+    });
+
+    const [cat, dept] = await Promise.all([
+      this.prisma.expenseCategoryItem.findUnique({ where: { code: exp.category } }),
+      this.prisma.hotelDepartment.findUnique({ where: { code: exp.department } }),
+    ]);
+
+    return {
+      id: exp.id,
+      number: exp.number,
+      date: exp.date.toISOString().slice(0, 10),
+      department: exp.department,
+      departmentName: dept?.name ?? exp.department,
+      category: exp.category,
+      categoryName: cat?.name ?? exp.category,
+      costType: cat?.costType === 'COGS' || exp.category.startsWith('COGS_') ? 'COGS' : 'OPEX',
+      title: exp.title,
+      description: exp.description,
+      vendor: exp.supplier?.name ?? exp.vendor,
+      supplierId: exp.supplierId,
+      supplierName: exp.supplier?.name ?? null,
+      amountMinor: exp.amountMinor.toString(),
+      currency: exp.currency as 'UGX' | 'USD',
+      paymentMethod: exp.paymentMethod,
+      paymentStatus: exp.paymentStatus as ExpensePaymentStatus,
+      dueDate: exp.dueDate ? exp.dueDate.toISOString().slice(0, 10) : null,
+      paidAt: exp.paidAt ? exp.paidAt.toISOString() : null,
       referenceNumber: exp.referenceNumber,
       receiptUrl: exp.receiptUrl,
       recordedByName: exp.recordedByName,
@@ -2960,6 +3170,364 @@ export class OperationsService {
       summary: `Deleted expense ${exp.number} · ${exp.title}`,
     });
     return { ok: true };
+  }
+
+  /* ───── Expense Categories ───── */
+
+  async listExpenseCategories(): Promise<ExpenseCategoryItemDTO[]> {
+    await Promise.all([this.ensureDefaultExpenseCategories(), this.ensureDefaultDepartments()]);
+    const today = hotelToday();
+    const monthStart = new Date(`${today.slice(0, 8)}01T00:00:00.000Z`);
+
+    const [cats, depts, expenses] = await Promise.all([
+      this.prisma.expenseCategoryItem.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
+      this.prisma.expense.findMany({ select: { category: true, amountMinor: true, currency: true, date: true } }),
+    ]);
+
+    const deptMap = new Map(depts.map((d) => [d.code, d.name]));
+    const stats = new Map<string, { count: number; totalUGX: bigint; totalUSD: bigint; monthUGX: bigint; monthUSD: bigint }>();
+    for (const e of expenses) {
+      const s = stats.get(e.category) ?? { count: 0, totalUGX: 0n, totalUSD: 0n, monthUGX: 0n, monthUSD: 0n };
+      s.count += 1;
+      if (e.currency === 'USD') {
+        s.totalUSD += e.amountMinor;
+        if (e.date >= monthStart) s.monthUSD += e.amountMinor;
+      } else {
+        s.totalUGX += e.amountMinor;
+        if (e.date >= monthStart) s.monthUGX += e.amountMinor;
+      }
+      stats.set(e.category, s);
+    }
+
+    return cats.map((c) => {
+      const s = stats.get(c.code);
+      return {
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        slug: c.slug,
+        costType: (c.costType === 'COGS' ? 'COGS' : 'OPEX') as ExpenseCostType,
+        defaultDepartment: c.defaultDepartment,
+        departmentName: c.defaultDepartment ? (deptMap.get(c.defaultDepartment) ?? c.defaultDepartment) : null,
+        description: c.description,
+        monthlyBudgetMinor: (c.monthlyBudgetMinor ?? 0n).toString(),
+        currency: c.currency as 'UGX' | 'USD',
+        isActive: c.isActive,
+        sortOrder: c.sortOrder,
+        isSeed: c.isSeed,
+        expenseCount: s?.count ?? 0,
+        monthSpendUGX: (s?.monthUGX ?? 0n).toString(),
+        monthSpendUSD: (s?.monthUSD ?? 0n).toString(),
+        totalSpendUGX: (s?.totalUGX ?? 0n).toString(),
+        totalSpendUSD: (s?.totalUSD ?? 0n).toString(),
+        createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+      };
+    });
+  }
+
+  async createExpenseCategory(
+    input: z.infer<typeof zCreateExpenseCategoryInput>,
+    actor: AuthUser,
+  ): Promise<ExpenseCategoryItemDTO> {
+    await this.ensureDefaultExpenseCategories();
+    const code = input.code.trim().toUpperCase().replace(/[\s-]+/g, '_');
+    const existing = await this.prisma.expenseCategoryItem.findUnique({ where: { code } });
+    if (existing) throw badRequest(`An expense category with code "${code}" already exists.`);
+
+    const slugBase = code.toLowerCase().replace(/_/g, '-');
+    const cat = await this.prisma.expenseCategoryItem.create({
+      data: {
+        code,
+        name: input.name.trim(),
+        slug: `${slugBase}-${randomBytes(2).toString('hex')}`,
+        costType: input.costType,
+        defaultDepartment: input.defaultDepartment?.trim().toUpperCase() || null,
+        description: input.description?.trim() || null,
+        monthlyBudgetMinor: BigInt(input.monthlyBudgetMinor || '0'),
+        currency: input.currency,
+        isActive: input.isActive ?? true,
+        sortOrder: input.sortOrder ?? 20,
+        isSeed: false,
+      },
+    });
+
+    await this.audit.record({
+      actor,
+      action: 'expense_category.create',
+      entityType: 'ExpenseCategoryItem',
+      entityId: cat.id,
+      summary: `Created expense category ${cat.name} (${cat.code} · ${cat.costType})`,
+    });
+
+    const dept = cat.defaultDepartment
+      ? await this.prisma.hotelDepartment.findUnique({ where: { code: cat.defaultDepartment } })
+      : null;
+
+    return {
+      id: cat.id,
+      code: cat.code,
+      name: cat.name,
+      slug: cat.slug,
+      costType: cat.costType as ExpenseCostType,
+      defaultDepartment: cat.defaultDepartment,
+      departmentName: dept?.name ?? cat.defaultDepartment,
+      description: cat.description,
+      monthlyBudgetMinor: (cat.monthlyBudgetMinor ?? 0n).toString(),
+      currency: cat.currency as 'UGX' | 'USD',
+      isActive: cat.isActive,
+      sortOrder: cat.sortOrder,
+      isSeed: cat.isSeed,
+      expenseCount: 0,
+      monthSpendUGX: '0',
+      monthSpendUSD: '0',
+      totalSpendUGX: '0',
+      totalSpendUSD: '0',
+      createdAt: cat.createdAt.toISOString(),
+      updatedAt: cat.updatedAt.toISOString(),
+    };
+  }
+
+  async updateExpenseCategory(
+    id: string,
+    input: z.infer<typeof zUpdateExpenseCategoryInput>,
+    actor: AuthUser,
+  ): Promise<ExpenseCategoryItemDTO> {
+    const existing = await this.prisma.expenseCategoryItem.findUnique({ where: { id } });
+    if (!existing) throw notFound('ExpenseCategoryItem');
+
+    const cat = await this.prisma.expenseCategoryItem.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.costType !== undefined ? { costType: input.costType } : {}),
+        ...(input.defaultDepartment !== undefined ? { defaultDepartment: input.defaultDepartment?.trim().toUpperCase() || null } : {}),
+        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
+        ...(input.monthlyBudgetMinor !== undefined ? { monthlyBudgetMinor: BigInt(input.monthlyBudgetMinor) } : {}),
+        ...(input.currency !== undefined ? { currency: input.currency } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      },
+    });
+
+    await this.audit.record({
+      actor,
+      action: 'expense_category.update',
+      entityType: 'ExpenseCategoryItem',
+      entityId: cat.id,
+      summary: `Updated expense category ${cat.name} (${cat.code})`,
+    });
+
+    const all = await this.listExpenseCategories();
+    return all.find((x) => x.id === cat.id)!;
+  }
+
+  async deleteExpenseCategory(id: string, actor: AuthUser): Promise<{ ok: boolean; archived: boolean }> {
+    const existing = await this.prisma.expenseCategoryItem.findUnique({ where: { id } });
+    if (!existing) throw notFound('ExpenseCategoryItem');
+
+    const usageCount = await this.prisma.expense.count({ where: { category: existing.code } });
+    if (usageCount > 0) {
+      await this.prisma.expenseCategoryItem.update({ where: { id }, data: { isActive: false } });
+      await this.audit.record({
+        actor,
+        action: 'expense_category.archive',
+        entityType: 'ExpenseCategoryItem',
+        entityId: id,
+        summary: `Archived expense category ${existing.name} (${usageCount} historical expenses linked)`,
+      });
+      return { ok: true, archived: true };
+    }
+
+    await this.prisma.expenseCategoryItem.delete({ where: { id } });
+    await this.audit.record({
+      actor,
+      action: 'expense_category.delete',
+      entityType: 'ExpenseCategoryItem',
+      entityId: id,
+      summary: `Deleted expense category ${existing.name} (${existing.code})`,
+    });
+    return { ok: true, archived: false };
+  }
+
+  /* ───── Suppliers & Vendors ───── */
+
+  private async nextSupplierCode(): Promise<string> {
+    const latest = await this.prisma.supplier.findFirst({
+      where: { code: { startsWith: 'SUP-' } },
+      orderBy: { code: 'desc' },
+      select: { code: true },
+    });
+    const lastSeq = latest ? Number.parseInt(latest.code.slice(4), 10) || 0 : 0;
+    return `SUP-${String(lastSeq + 1).padStart(3, '0')}`;
+  }
+
+  async listSuppliers(): Promise<SupplierDTO[]> {
+    await Promise.all([this.ensureDefaultExpenseCategories(), this.ensureDefaultDepartments()]);
+    const [suppliers, cats, depts, expenses] = await Promise.all([
+      this.prisma.supplier.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }] }),
+      this.prisma.expenseCategoryItem.findMany({ select: { code: true, name: true } }),
+      this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
+      this.prisma.expense.findMany({
+        where: { supplierId: { not: null } },
+        select: { supplierId: true, amountMinor: true, currency: true, paymentStatus: true, date: true },
+      }),
+    ]);
+
+    const catMap = new Map(cats.map((c) => [c.code, c.name]));
+    const deptMap = new Map(depts.map((d) => [d.code, d.name]));
+    const stats = new Map<string, { count: number; ugx: bigint; usd: bigint; unpaidUGX: bigint; unpaidUSD: bigint; lastDate: string | null }>();
+
+    for (const e of expenses) {
+      if (!e.supplierId) continue;
+      const s = stats.get(e.supplierId) ?? { count: 0, ugx: 0n, usd: 0n, unpaidUGX: 0n, unpaidUSD: 0n, lastDate: null };
+      s.count += 1;
+      const d = e.date.toISOString().slice(0, 10);
+      if (!s.lastDate || d > s.lastDate) s.lastDate = d;
+      if (e.currency === 'USD') {
+        s.usd += e.amountMinor;
+        if (e.paymentStatus === 'UNPAID') s.unpaidUSD += e.amountMinor;
+      } else {
+        s.ugx += e.amountMinor;
+        if (e.paymentStatus === 'UNPAID') s.unpaidUGX += e.amountMinor;
+      }
+      stats.set(e.supplierId, s);
+    }
+
+    return suppliers.map((sup) => {
+      const s = stats.get(sup.id);
+      return {
+        id: sup.id,
+        code: sup.code,
+        name: sup.name,
+        categoryCode: sup.categoryCode,
+        categoryName: sup.categoryCode ? (catMap.get(sup.categoryCode) ?? sup.categoryCode) : null,
+        department: sup.department,
+        departmentName: sup.department ? (deptMap.get(sup.department) ?? sup.department) : null,
+        contactPerson: sup.contactPerson,
+        phone: sup.phone,
+        email: sup.email,
+        tin: sup.tin,
+        address: sup.address,
+        paymentDetails: sup.paymentDetails,
+        notes: sup.notes,
+        isActive: sup.isActive,
+        isSeed: sup.isSeed,
+        expenseCount: s?.count ?? 0,
+        totalSpendUGX: (s?.ugx ?? 0n).toString(),
+        totalSpendUSD: (s?.usd ?? 0n).toString(),
+        unpaidUGX: (s?.unpaidUGX ?? 0n).toString(),
+        unpaidUSD: (s?.unpaidUSD ?? 0n).toString(),
+        lastExpenseDate: s?.lastDate ?? null,
+        createdAt: sup.createdAt.toISOString(),
+        updatedAt: sup.updatedAt.toISOString(),
+      };
+    });
+  }
+
+  async createSupplier(
+    input: z.infer<typeof zCreateSupplierInput>,
+    actor: AuthUser,
+  ): Promise<SupplierDTO> {
+    const code = input.code?.trim()
+      ? input.code.trim().toUpperCase().replace(/\s+/g, '-')
+      : await this.nextSupplierCode();
+    const existing = await this.prisma.supplier.findUnique({ where: { code } });
+    if (existing) throw badRequest(`A supplier with code "${code}" already exists.`);
+
+    const sup = await this.prisma.supplier.create({
+      data: {
+        code,
+        name: input.name.trim(),
+        categoryCode: input.categoryCode?.trim().toUpperCase() || null,
+        department: input.department?.trim().toUpperCase() || null,
+        contactPerson: input.contactPerson?.trim() || null,
+        phone: input.phone?.trim() || null,
+        email: input.email?.trim() || null,
+        tin: input.tin?.trim() || null,
+        address: input.address?.trim() || null,
+        paymentDetails: input.paymentDetails?.trim() || null,
+        notes: input.notes?.trim() || null,
+        isActive: input.isActive ?? true,
+      },
+    });
+
+    await this.audit.record({
+      actor,
+      action: 'supplier.create',
+      entityType: 'Supplier',
+      entityId: sup.id,
+      summary: `Registered supplier ${sup.name} (${sup.code})`,
+    });
+
+    const list = await this.listSuppliers();
+    return list.find((s) => s.id === sup.id)!;
+  }
+
+  async updateSupplier(
+    id: string,
+    input: z.infer<typeof zUpdateSupplierInput>,
+    actor: AuthUser,
+  ): Promise<SupplierDTO> {
+    const existing = await this.prisma.supplier.findUnique({ where: { id } });
+    if (!existing) throw notFound('Supplier');
+
+    const sup = await this.prisma.supplier.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.categoryCode !== undefined ? { categoryCode: input.categoryCode?.trim().toUpperCase() || null } : {}),
+        ...(input.department !== undefined ? { department: input.department?.trim().toUpperCase() || null } : {}),
+        ...(input.contactPerson !== undefined ? { contactPerson: input.contactPerson?.trim() || null } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
+        ...(input.email !== undefined ? { email: input.email?.trim() || null } : {}),
+        ...(input.tin !== undefined ? { tin: input.tin?.trim() || null } : {}),
+        ...(input.address !== undefined ? { address: input.address?.trim() || null } : {}),
+        ...(input.paymentDetails !== undefined ? { paymentDetails: input.paymentDetails?.trim() || null } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+
+    await this.audit.record({
+      actor,
+      action: 'supplier.update',
+      entityType: 'Supplier',
+      entityId: sup.id,
+      summary: `Updated supplier ${sup.name} (${sup.code})`,
+    });
+
+    const list = await this.listSuppliers();
+    return list.find((s) => s.id === sup.id)!;
+  }
+
+  async deleteSupplier(id: string, actor: AuthUser): Promise<{ ok: boolean; archived: boolean }> {
+    const existing = await this.prisma.supplier.findUnique({ where: { id } });
+    if (!existing) throw notFound('Supplier');
+
+    const count = await this.prisma.expense.count({ where: { supplierId: id } });
+    if (count > 0) {
+      await this.prisma.supplier.update({ where: { id }, data: { isActive: false } });
+      await this.audit.record({
+        actor,
+        action: 'supplier.archive',
+        entityType: 'Supplier',
+        entityId: id,
+        summary: `Archived supplier ${existing.name} (${count} historical expenses linked)`,
+      });
+      return { ok: true, archived: true };
+    }
+
+    await this.prisma.supplier.delete({ where: { id } });
+    await this.audit.record({
+      actor,
+      action: 'supplier.delete',
+      entityType: 'Supplier',
+      entityId: id,
+      summary: `Deleted supplier ${existing.name} (${existing.code})`,
+    });
+    return { ok: true, archived: false };
   }
 
   /* ───────────────────────── Hotel Departments & Cost Centers ───────────────────────── */
