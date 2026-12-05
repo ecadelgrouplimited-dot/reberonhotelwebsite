@@ -23,6 +23,7 @@ import {
   Hammer,
   HandCoins,
   Home,
+  TrendingUp,
   Image,
   Inbox,
   LayoutGrid,
@@ -110,6 +111,7 @@ export const NAV: NavGroup[] = [
     items: [
       { label: 'Home', href: '/', icon: Home },
       { label: 'Today Board', href: '/today', icon: Radio, badge: 'today' },
+      { label: 'My Performance', href: '/account/performance', icon: TrendingUp },
       { label: 'Inbox & Enquiries', href: '/inbox', icon: Inbox, perm: 'inbox:read', badge: 'inbox' },
       { label: 'First-Stay Waitlist', href: '/waitlist', icon: ListChecks, perm: 'waitlist:read', badge: 'waitlist' },
       { label: 'Sent Messages', href: '/messages', icon: Send, perm: 'messages:read', badge: 'messages' },

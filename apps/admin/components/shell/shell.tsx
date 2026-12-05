@@ -20,6 +20,7 @@ import {
   Sparkles,
   Sun,
   UserRound,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { ROLE_LABELS, type AdminPulseDTO } from '@reberon/contracts';
@@ -498,6 +499,9 @@ function AccountMenu() {
               </div>
               <Link href="/account" onClick={() => setOpen(false)} className="mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium hover:bg-surface-2">
                 <UserRound className="size-4" /> Your account
+              </Link>
+              <Link href="/account/performance" onClick={() => setOpen(false)} className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium hover:bg-surface-2">
+                <TrendingUp className="size-4" /> My performance
               </Link>
               <button
                 type="button"

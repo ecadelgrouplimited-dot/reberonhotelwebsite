@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import type { BriefInsightsDTO, CashRailDTO, FinanceKpisDTO, FinanceReportDTO, HouseReportDTO, MoneyByCurrency } from '@reberon/contracts';
+import type { BriefInsightsDTO, CashRailDTO, FinanceKpisDTO, FinanceReportDTO, HouseReportDTO, MoneyByCurrency, MyPerformanceDTO, StaffPerformanceRowDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { hotelToday } from '@reberon/utils';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -489,10 +489,10 @@ export class FinanceService {
    * money collected, rooms cleaned and inspected, faults fixed, gym visits logged
    * and shifts attended. Money stays per currency.
    */
-  async staffPerformance(from: string, to: string): Promise<FinanceReportDTO['staffPerformance']> {
+  async staffPerformance(from: string, to: string, keepUserId?: string): Promise<FinanceReportDTO['staffPerformance']> {
     const tsStart = kStart(from);
     const tsEnd = kStart(plus(to, 1));
-    const [users, profiles, depts, posCreated, posSettled, audits, bookings, docs, hkDone, hkInspected, workOrders, gym, shifts] = await Promise.all([
+    const [users, profiles, depts, posCreated, posSettled, audits, bookings, docs, hkDone, hkInspected, workOrders, gym, shifts, tickets] = await Promise.all([
       this.prisma.user.findMany({ where: { deletedAt: null }, select: { id: true, name: true, jobTitle: true, role: true, status: true, customRoleName: true } }),
       this.prisma.staffProfile.findMany({ select: { id: true, userId: true, firstName: true, lastName: true, jobTitle: true, departmentCode: true, status: true } }),
       this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
@@ -506,6 +506,7 @@ export class FinanceService {
       this.prisma.workOrder.findMany({ where: { status: 'DONE', completedAt: { gte: tsStart, lt: tsEnd }, assignedToId: { not: null } }, select: { assignedToId: true, assignedToName: true } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, attendantId: { not: null } }, select: { attendantId: true, attendantName: true } }),
       this.prisma.staffShift.findMany({ where: { date: { gte: day(from), lte: day(to) } }, select: { staffId: true, attendanceStatus: true, departmentCode: true } }),
+      this.prisma.posTicket.findMany({ where: { startedAt: { gte: tsStart, lt: tsEnd }, startedById: { not: null } }, select: { startedById: true, startedByName: true, startedAt: true, readyAt: true } }),
     ]);
 
     const deptName = new Map(depts.map((d) => [d.code, d.name]));
@@ -513,14 +514,14 @@ export class FinanceService {
     const DEPT_FALLBACK: Record<string, string> = { ADMIN_GENERAL: 'Management & Admin', FRONT_DESK: 'Front Desk', KITCHEN: 'Kitchen', BAR: 'Bar', HEALTH_CLUB: 'Health Club', HOUSEKEEPING: 'Housekeeping', MAINTENANCE: 'Maintenance' };
     const profileByUser = new Map(profiles.filter((p) => p.userId).map((p) => [p.userId!, p]));
 
-    type Row = FinanceReportDTO['staffPerformance']['rows'][number] & { _pos: M; _book: M; _coll: M };
+    type Row = FinanceReportDTO['staffPerformance']['rows'][number] & { _pos: M; _book: M; _coll: M; _prepMs: number; _prepN: number };
     const rows = new Map<string, Row>();
     const blank = (id: string, name: string, jobTitle: string, role: string | null, dept: string, userId: string | null, staffId: string | null): Row => ({
       id, userId, staffId, name, jobTitle, role, department: dept, departmentLabel: deptName.get(dept) ?? DEPT_FALLBACK[dept] ?? dept,
       posOrders: 0, posRevenue: out(zero()), posAvgCheck: out(zero()), posOpenOrders: 0, posCancelledOrders: 0,
       bookingsCreated: 0, bookingsRevenue: out(zero()), checkIns: 0, checkOuts: 0, receiptsIssued: 0, collected: out(zero()),
-      gymCheckIns: 0, roomsCleaned: 0, roomsInspected: 0, workOrdersResolved: 0, shiftsScheduled: 0, shiftsPresent: 0, attendancePercent: null, totalActions: 0,
-      _pos: zero(), _book: zero(), _coll: zero(),
+      gymCheckIns: 0, roomsCleaned: 0, roomsInspected: 0, workOrdersResolved: 0, kotTickets: 0, avgPrepMinutes: null, shiftsScheduled: 0, shiftsPresent: 0, attendancePercent: null, totalActions: 0,
+      _pos: zero(), _book: zero(), _coll: zero(), _prepMs: 0, _prepN: 0,
     });
     for (const u of users) {
       const p = profileByUser.get(u.id);
@@ -574,6 +575,12 @@ export class FinanceService {
     for (const t of hkInspected) { const r = rowOf(t.inspectedById); if (r) r.roomsInspected += 1; }
     for (const w of workOrders) { const r = rowOf(w.assignedToId, w.assignedToName); if (r) r.workOrdersResolved += 1; }
     for (const g of gym) { const r = rowOf(g.attendantId, g.attendantName); if (r) r.gymCheckIns += 1; }
+    for (const t of tickets) {
+      const r = rowOf(t.startedById, t.startedByName);
+      if (!r) continue;
+      r.kotTickets += 1;
+      if (t.startedAt && t.readyAt && t.readyAt > t.startedAt) { r._prepMs += t.readyAt.getTime() - t.startedAt.getTime(); r._prepN += 1; }
+    }
     for (const s of shifts) {
       const r = staffRow.get(s.staffId);
       if (!r || ['ON_LEAVE', 'EXCUSED'].includes(s.attendanceStatus)) continue;
@@ -581,19 +588,20 @@ export class FinanceService {
       if (['PRESENT', 'LATE', 'CHECKED_IN', 'COMPLETED'].includes(s.attendanceStatus)) r.shiftsPresent += 1;
     }
 
-    const list = [...rows.values()].map(({ _pos, _book, _coll, ...r }) => {
+    const list = [...rows.values()].map(({ _pos, _book, _coll, _prepMs, _prepN, ...r }) => {
       r.posRevenue = out(_pos);
       r.posAvgCheck = out({ UGX: r.posOrders ? _pos.UGX / BigInt(r.posOrders) : 0n, USD: r.posOrders ? _pos.USD / BigInt(r.posOrders) : 0n });
       r.bookingsRevenue = out(_book);
       r.collected = out(_coll);
       r.attendancePercent = r.shiftsScheduled ? pct(r.shiftsPresent, r.shiftsScheduled) : null;
-      r.totalActions = r.posOrders + r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued + r.roomsCleaned + r.roomsInspected + r.workOrdersResolved + r.gymCheckIns;
+      r.avgPrepMinutes = _prepN ? Math.round(_prepMs / _prepN / 6000) / 10 : null;
+      r.totalActions = r.posOrders + r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued + r.roomsCleaned + r.roomsInspected + r.workOrdersResolved + r.gymCheckIns + r.kotTickets;
       return r;
     });
-    const contributing = list.filter((r) => r.totalActions > 0 || r.shiftsScheduled > 0 || r.posOpenOrders > 0 || r.posCancelledOrders > 0);
+    const contributing = list.filter((r) => r.totalActions > 0 || r.shiftsScheduled > 0 || r.posOpenOrders > 0 || r.posCancelledOrders > 0 || (keepUserId && r.userId === keepUserId));
     contributing.sort((a, b) => Number(BigInt(b.posRevenue.UGX) - BigInt(a.posRevenue.UGX)) || b.totalActions - a.totalActions || a.name.localeCompare(b.name));
 
-    type NumKey = 'posOrders' | 'checkIns' | 'checkOuts' | 'bookingsCreated' | 'receiptsIssued' | 'roomsCleaned' | 'roomsInspected' | 'workOrdersResolved' | 'gymCheckIns' | 'shiftsScheduled' | 'shiftsPresent';
+    type NumKey = 'posOrders' | 'checkIns' | 'checkOuts' | 'bookingsCreated' | 'receiptsIssued' | 'roomsCleaned' | 'roomsInspected' | 'workOrdersResolved' | 'gymCheckIns' | 'kotTickets' | 'shiftsScheduled' | 'shiftsPresent';
     const sum = (k: NumKey) => contributing.reduce((a, r) => a + r[k], 0);
     const topBy = <T,>(score: (r: (typeof list)[number]) => number, pick: (r: (typeof list)[number]) => T) => {
       const best = [...contributing].sort((a, b) => score(b) - score(a))[0];
@@ -615,12 +623,96 @@ export class FinanceService {
       roomsInspected: sum('roomsInspected'),
       workOrdersResolved: sum('workOrdersResolved'),
       gymCheckIns: sum('gymCheckIns'),
+      kotTickets: sum('kotTickets'),
       shiftsScheduled: sum('shiftsScheduled'),
       shiftsPresent: sum('shiftsPresent'),
       topSalesStaff: topBy((r) => Number(BigInt(r.posRevenue.UGX)) + Number(BigInt(r.posRevenue.USD)) * 1000 + r.posOrders, (r) => ({ name: r.name, jobTitle: r.jobTitle, revenue: r.posRevenue, orders: r.posOrders })),
       topDeskStaff: topBy((r) => r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued, (r) => ({ name: r.name, jobTitle: r.jobTitle, actions: r.checkIns + r.checkOuts + r.bookingsCreated + r.receiptsIssued, collected: r.collected })),
       topHousekeepingStaff: topBy((r) => r.roomsCleaned + r.roomsInspected, (r) => ({ name: r.name, jobTitle: r.jobTitle, roomsCleaned: r.roomsCleaned, roomsInspected: r.roomsInspected })),
       rows: contributing,
+    };
+  }
+
+  /**
+   * The caller's own performance — always and only the signed-in user. Others
+   * appear only as anonymous team figures (size, average, your rank).
+   */
+  async myPerformance(userId: string, from: string, to: string): Promise<MyPerformanceDTO> {
+    const tsStart = kStart(from);
+    const tsEnd = kStart(plus(to, 1));
+    const team = await this.staffPerformance(from, to, userId);
+    const me = team.rows.find((r) => r.userId === userId);
+    if (!me) throw badRequest('No staff record for this account');
+    const active = team.rows.filter((r) => r.totalActions > 0);
+    const rankBy = (score: (r: StaffPerformanceRowDTO) => number) => {
+      if (score(me) <= 0) return null;
+      return active.filter((r) => score(r) > score(me)).length + 1;
+    };
+    const salesScore = (r: StaffPerformanceRowDTO) => Number(BigInt(r.posRevenue.UGX)) + Number(BigInt(r.posRevenue.USD)) * 3700;
+    const n = Math.max(1, active.length);
+    const teamRev = addM(...active.map((r) => r.posRevenue));
+
+    const profile = await this.prisma.staffProfile.findFirst({ where: { userId }, select: { id: true } });
+    const [bills, tickets, audits, bookings, docs, hkDone, hkInsp, works, gym, shifts, depts] = await Promise.all([
+      this.prisma.posOrder.findMany({ where: { servedById: userId, settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, orderBy: { settledAt: 'desc' }, select: { id: true, orderNumber: true, tableOrRoom: true, settledAt: true, totalMinor: true, currency: true, outlet: { select: { name: true } }, items: { select: { itemName: true, quantity: true, totalMinor: true } } } }),
+      this.prisma.posTicket.findMany({ where: { startedById: userId, startedAt: { gte: tsStart, lt: tsEnd } }, orderBy: { startedAt: 'desc' }, take: 30, select: { id: true, seq: true, startedAt: true, readyAt: true, outlet: { select: { name: true } }, order: { select: { orderNumber: true } }, items: { select: { itemName: true, quantity: true } } } }),
+      this.prisma.auditLog.findMany({ where: { actorId: userId, createdAt: { gte: tsStart, lt: tsEnd }, action: { in: ['desk.check_in', 'desk.check_out'] } }, select: { createdAt: true } }),
+      this.prisma.reservation.findMany({ where: { createdById: userId, createdAt: { gte: tsStart, lt: tsEnd }, status: { notIn: ['HELD', 'EXPIRED'] } }, select: { createdAt: true } }),
+      this.prisma.issuedDocument.findMany({ where: { issuedById: userId, issuedAt: { gte: tsStart, lt: tsEnd }, kind: 'RECEIPT', voidedAt: null }, select: { issuedAt: true } }),
+      this.prisma.housekeepingTask.findMany({ where: { completedById: userId, completedAt: { gte: tsStart, lt: tsEnd } }, select: { completedAt: true } }),
+      this.prisma.housekeepingTask.findMany({ where: { inspectedById: userId, inspectedAt: { gte: tsStart, lt: tsEnd } }, select: { inspectedAt: true } }),
+      this.prisma.workOrder.findMany({ where: { assignedToId: userId, status: 'DONE', completedAt: { gte: tsStart, lt: tsEnd } }, select: { completedAt: true } }),
+      this.prisma.healthClubAccessLog.findMany({ where: { attendantId: userId, checkedInAt: { gte: tsStart, lt: tsEnd } }, select: { checkedInAt: true } }),
+      profile ? this.prisma.staffShift.findMany({ where: { staffId: profile.id, date: { gte: day(from), lte: day(to) } }, orderBy: { date: 'desc' } }) : Promise.resolve([]),
+      this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
+    ]);
+    const ticketsInRange = await this.prisma.posTicket.findMany({ where: { startedById: userId, startedAt: { gte: tsStart, lt: tsEnd } }, select: { startedAt: true } });
+
+    // Day by day (Kampala dates)
+    const days = new Map<string, MyPerformanceDTO['daily'][number]>();
+    for (let d = from; d <= to; d = plus(d, 1)) days.set(d, { date: d, actions: 0, posOrders: 0, posRevenueUGX: '0', posRevenueUSD: '0' });
+    const bump = (at: Date | null | undefined) => { if (!at) return; const x = days.get(kDate(at)); if (x) x.actions += 1; };
+    for (const b of bills) {
+      const x = days.get(kDate(b.settledAt!));
+      if (!x) continue;
+      x.actions += 1; x.posOrders += 1;
+      if (b.currency === 'USD') x.posRevenueUSD = (BigInt(x.posRevenueUSD) + b.totalMinor).toString();
+      else x.posRevenueUGX = (BigInt(x.posRevenueUGX) + b.totalMinor).toString();
+    }
+    for (const a of audits) bump(a.createdAt);
+    for (const a of bookings) bump(a.createdAt);
+    for (const a of docs) bump(a.issuedAt);
+    for (const a of hkDone) bump(a.completedAt);
+    for (const a of hkInsp) bump(a.inspectedAt);
+    for (const a of works) bump(a.completedAt);
+    for (const a of gym) bump(a.checkedInAt);
+    for (const a of ticketsInRange) bump(a.startedAt);
+
+    // What I sold most
+    const items = new Map<string, { quantity: number; rev: M }>();
+    for (const b of bills) for (const it of b.items) {
+      const x = items.get(it.itemName) ?? { quantity: 0, rev: zero() };
+      x.quantity += it.quantity;
+      x.rev[b.currency as Cur] += it.totalMinor;
+      items.set(it.itemName, x);
+    }
+    const deptName = new Map(depts.map((d) => [d.code, d.name]));
+
+    return {
+      from, to, generatedAt: new Date().toISOString(),
+      me,
+      teamSize: active.length,
+      rank: { actions: rankBy((r) => r.totalActions), sales: rankBy(salesScore) },
+      teamAverage: {
+        actions: Math.round((active.reduce((a, r) => a + r.totalActions, 0) / n) * 10) / 10,
+        posOrders: Math.round((active.reduce((a, r) => a + r.posOrders, 0) / n) * 10) / 10,
+        posRevenue: { UGX: (BigInt(teamRev.UGX) / BigInt(n)).toString(), USD: (BigInt(teamRev.USD) / BigInt(n)).toString() },
+      },
+      daily: [...days.values()],
+      topItems: [...items.entries()].sort((a, b) => b[1].quantity - a[1].quantity).slice(0, 8).map(([name, v]) => ({ name, quantity: v.quantity, revenue: out(v.rev) })),
+      recentBills: bills.slice(0, 25).map((b) => ({ id: b.id, orderNumber: b.orderNumber, outlet: b.outlet.name, tableOrRoom: b.tableOrRoom, settledAt: b.settledAt!.toISOString(), totalMinor: b.totalMinor.toString(), currency: b.currency as Cur, items: b.items.reduce((a, i) => a + i.quantity, 0) })),
+      recentTickets: tickets.map((t) => ({ id: t.id, orderNumber: t.order.orderNumber, outlet: t.outlet.name, seq: t.seq, items: t.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', '), startedAt: t.startedAt!.toISOString(), readyAt: t.readyAt?.toISOString() ?? null, minutes: t.startedAt && t.readyAt ? Math.round((t.readyAt.getTime() - t.startedAt.getTime()) / 6000) / 10 : null })),
+      shifts: shifts.map((s) => ({ date: iso(s.date), shiftType: s.shiftType, department: deptName.get(s.departmentCode) ?? s.departmentCode, start: s.scheduledStartTime, end: s.scheduledEndTime, status: s.attendanceStatus })),
     };
   }
 

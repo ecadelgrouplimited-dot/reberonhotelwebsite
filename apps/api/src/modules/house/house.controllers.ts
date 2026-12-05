@@ -4,7 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import {
   zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
-  zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zReportQuery, zFinanceQuery, zBriefQuery, zRoomBlockInput,
+  zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
   zRoomCreateInput, zRoomUpdateInput, zDayCloseInput,
   zLostItemCreate, zLostItemDispose, zLostItemPatch, zLostItemReturn,
   zWorkOrderCreate, zWorkOrderNote, zWorkOrderOutOfService, zWorkOrderPatch, zWorkOrderStatus,
@@ -289,6 +289,12 @@ export class GuestsController {
   @Requires('reports:read')
   financeReport(@Query(new ZodPipe(zFinanceQuery)) q: z.infer<typeof zFinanceQuery>) {
     return this.finance.finance(q.from, q.to, q.compare);
+  }
+
+  /** Everyone signed in sees their own performance — only their own: the id comes from the session, never the request. */
+  @Get('me/performance')
+  myPerformance(@Query(new ZodPipe(zMyPerformanceQuery)) q: z.infer<typeof zMyPerformanceQuery>, @CurrentUser() user: AuthUser) {
+    return this.finance.myPerformance(user.id, q.from, q.to);
   }
 
   @Post('owner/brief/send')

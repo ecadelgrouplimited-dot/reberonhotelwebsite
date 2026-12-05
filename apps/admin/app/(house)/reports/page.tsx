@@ -4,8 +4,8 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Info, Plus, TrendingDown, XCircle } from 'lucide-react';
-import type { FinanceReportDTO, MoneyByCurrency } from '@reberon/contracts';
+import { AlertTriangle, Award, CheckCircle2, ChefHat, ConciergeBell, Info, Sparkles, TrendingDown, XCircle } from 'lucide-react';
+import type { FinanceReportDTO, MoneyByCurrency, StaffPerformanceRowDTO } from '@reberon/contracts';
 import { get } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { money } from '@/lib/money';
@@ -13,11 +13,9 @@ import { cn } from '@/lib/cn';
 import { m, type Cell, type ExportSpec } from '@/lib/export';
 import { fileSlug } from '@/lib/print';
 import { ExportMenu, PrintButton } from '@/components/ui/export-menu';
-import { Button } from '@/components/ui/button';
 import { PageHeader, Pill, Section, Skeleton } from '@/components/ui/bits';
 import { TextInput } from '@/components/ui/field';
 import { BarList, ColumnChart } from '@/components/charts/charts';
-import { ExpensesPanel } from '@/components/reports/expenses-panel';
 import { useRouter as useNavRouter } from 'next/navigation';
 import * as SI from 'lucide-react';
 import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
@@ -43,13 +41,14 @@ const PERIODS = {
 type Period = keyof typeof PERIODS | 'custom';
 
 const TABS = [
-  { id: 'OVERVIEW', label: 'Overview & P&L' },
-  { id: 'ROOMS', label: 'Rooms' },
-  { id: 'OUTLETS', label: 'Departments & POS' },
-  { id: 'CASH', label: 'Cash & rails' },
-  { id: 'RECEIVABLES', label: 'Owed & deposits' },
-  { id: 'ADJUSTMENTS', label: 'Discounts & refunds' },
-  { id: 'EXPENSES', label: 'Expenses' },
+  { id: 'OVERVIEW', label: 'Overview & P&L', hint: 'How the hotel is doing: revenue, profit and what changed against the comparison period.' },
+  { id: 'ROOMS', label: 'Rooms', hint: 'Occupancy, rates and where the room nights came from.' },
+  { id: 'OUTLETS', label: 'Departments & POS', hint: 'What each revenue centre earned, the best sellers and the busiest hours.' },
+  { id: 'CASH', label: 'Cash & rails', hint: 'What each till, phone and account should hold — count and match against statements.' },
+  { id: 'RECEIVABLES', label: 'Owed & deposits', hint: 'Who still owes the hotel money and the deposits held for future stays.' },
+  { id: 'ADJUSTMENTS', label: 'Discounts & refunds', hint: 'Every discount, credit, write-off, refund and fee kept.' },
+  { id: 'EXPENSES', label: 'Costs', hint: 'Where the money went: by category, department and supplier, against budget.' },
+  { id: 'STAFF', label: 'Team performance', hint: 'What each person did in the period, from the records they leave behind.' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 
@@ -72,17 +71,15 @@ function Reports() {
   const [period, setPeriod] = useState<Period>('month');
   const [custom, setCustom] = useState({ from: plus(today(), -30), to: today() });
   const [compare, setCompare] = useState<'prev' | 'yoy'>('prev');
-  const [expenseOpen, setExpenseOpen] = useState(false);
   useScreenActions('Financial reports', [
-    ...(can('expenses:manage') || can('requisitions:approve') ? [{ label: 'Record an expense', icon: SI.Plus, key: 'n', onSelect: () => { setTab('EXPENSES'); setExpenseOpen(true); } }] : []),
-    { kind: 'separator' },
     { label: 'Overview & P&L', icon: SI.ChartColumnBig, key: '1', onSelect: () => setTab('OVERVIEW') },
     { label: 'Rooms', icon: SI.BedDouble, key: '2', onSelect: () => setTab('ROOMS') },
     { label: 'Departments & POS', icon: SI.UtensilsCrossed, key: '3', onSelect: () => setTab('OUTLETS') },
     { label: 'Cash & rails', icon: SI.Wallet, key: '4', onSelect: () => setTab('CASH') },
     { label: 'Owed & deposits', icon: SI.HandCoins, key: '5', onSelect: () => setTab('RECEIVABLES') },
     { label: 'Discounts & refunds', icon: SI.Percent, key: '6', onSelect: () => setTab('ADJUSTMENTS') },
-    { label: 'Expenses', icon: SI.Receipt, key: '7', onSelect: () => setTab('EXPENSES') },
+    { label: 'Costs', icon: SI.Receipt, key: '7', onSelect: () => setTab('EXPENSES') },
+    { label: 'Team performance', icon: SI.Users, key: '8', onSelect: () => setTab('STAFF') },
     { kind: 'separator' },
     { label: 'Today', icon: SI.CalendarCheck, key: 't', onSelect: () => setPeriod('today') },
     { label: 'Month to date', icon: SI.CalendarRange, key: 'm', onSelect: () => setPeriod('month') },
@@ -91,7 +88,7 @@ function Reports() {
     { label: compare === 'prev' ? 'Compare with last year' : 'Compare with the previous period', icon: SI.ArrowLeftRight, key: 'c', onSelect: () => setCompare(compare === 'prev' ? 'yoy' : 'prev') },
   ]);
   const [from, to] = period === 'custom' ? [custom.from, custom.to] : PERIODS[period].range();
-  const canManageExpenses = can('expenses:manage') || can('requisitions:approve');
+  const canManageExpenses = can('expenses:manage');
 
   const { data: r, isLoading, isFetching, error } = useQuery({
     queryKey: ['finance', from, to, compare],
@@ -133,6 +130,8 @@ function Reports() {
       ...r.cash.rails.map((x) => ['Cash rail', x.label, u(x.net), d(x.net), '', `in ${money(x.inflow.UGX, 'UGX')} · refunds ${money(x.refunds.UGX, 'UGX')} · out ${money(x.outflow.UGX, 'UGX')} · ${x.inCount} payments`]),
       ...r.receivables.debtors.map((x) => ['Owed', `${x.code} ${x.name}`, cur(x.balanceMinor, x.currency, 'UGX'), cur(x.balanceMinor, x.currency, 'USD'), '', `${x.status} · ${x.daysPastDeparture} days after departure`]),
       ...r.adjustments.lines.map((x) => ['Adjustment', `${x.date} ${x.code} ${x.guest}`, cur(x.amountMinor, x.currency, 'UGX'), cur(x.amountMinor, x.currency, 'USD'), '', x.description]),
+      ...r.staffPerformance.rows.map((x) => ['Staff', `${x.name} (${x.jobTitle})`, u(x.posRevenue), d(x.posRevenue), '', `${x.totalActions} actions · ${x.posOrders} bills · ${x.kotTickets} tickets · ${x.checkIns} in / ${x.checkOuts} out · ${x.receiptsIssued} receipts · ${x.roomsCleaned} rooms cleaned${x.attendancePercent !== null ? ` · ${x.attendancePercent}% attendance` : ''}`]),
+      ...(r.house.expenses?.byCategory ?? []).map((x) => ['Cost', x.label, u(x.amount), d(x.amount), '', `${x.count} expense${x.count === 1 ? '' : 's'} · ${x.isDirectCost ? 'cost of sales' : 'operating'}`]),
       ...r.daily.map((x) => ['Daily', x.date, m((big(x.roomUGX) + big(x.fnbUGX) + big(x.otherUGX)).toString(), 'UGX'), '', '', `collected ${money(x.collectedUGX, 'UGX')} · spent ${money(x.expensesUGX, 'UGX')} · ${x.occupancy}%`]),
     ];
     return {
@@ -155,7 +154,6 @@ function Reports() {
         description={r ? `${fmtDay(r.from)} – ${fmtDay(r.to)} ${r.from.slice(0, 4)} · compared with ${fmtDay(r.compareFrom)} – ${fmtDay(r.compareTo)} ${r.compareFrom.slice(0, 4)} · UGX and USD never mixed` : 'Revenue, profit, cash, receivables and costs across the hotel'}
         actions={
           <div className="no-print flex flex-wrap items-center gap-2">
-            {canManageExpenses && <Button variant="primary" size="sm" icon={<Plus className="size-3.5" />} onClick={() => { setTab('EXPENSES'); setExpenseOpen(true); }}>Record expense</Button>}
             <PrintButton options={() => ({ title: `Financial report · ${tabLabel}`, subtitle: periodLabel, meta: compareLabel ? [['Compared with', compareLabel]] : [], filename: `reberon-${fileSlug(tabLabel)}-${from}-to-${to}` })} />
             <ExportMenu spec={exportSpec} disabled={!r} />
           </div>
@@ -194,6 +192,7 @@ function Reports() {
             </button>
           ))}
         </div>
+        <p className="text-[12px] text-fg-muted">{TABS.find((t) => t.id === tab)?.hint}</p>
       </div>
 
       {error && <p className="mb-4 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-[13px] text-danger">{(error as Error).message}</p>}
@@ -205,7 +204,8 @@ function Reports() {
           {tab === 'CASH' && <Cash r={r} vs={vs} />}
           {tab === 'RECEIVABLES' && <Receivables r={r} />}
           {tab === 'ADJUSTMENTS' && <Adjustments r={r} />}
-          {tab === 'EXPENSES' && <ExpensesPanel from={from} to={to} r={r.house} canManageExpenses={canManageExpenses} modalOpen={expenseOpen} setModalOpen={setExpenseOpen} />}
+          {tab === 'EXPENSES' && <Costs r={r} vs={vs} canManage={canManageExpenses} />}
+          {tab === 'STAFF' && <Team r={r} />}
           <p className="text-[11px] text-fg-subtle">{r.house.currencyNote} Generated {new Date(r.generatedAt).toLocaleString('en-GB', { timeZone: 'Africa/Kampala' })} (Kampala).</p>
         </div>
       )}
@@ -503,6 +503,154 @@ function Adjustments({ r }: { r: FinanceReportDTO }) {
         />
       </Section>
     </>
+  );
+}
+
+/* ───────────────────────── Costs (read-only) ───────────────────────── */
+
+function Costs({ r, vs, canManage }: { r: FinanceReportDTO; vs: string; canManage: boolean }) {
+  const ex = r.house.expenses;
+  const fs = r.house.financialSummary;
+  const total = ex?.total ?? r.kpis.expenses;
+  const net = big(r.kpis.netRevenue.UGX);
+  const costRatio = net ? `${Math.round((Number(big(total.UGX)) / Number(net)) * 1000) / 10}% of net revenue` : 'no revenue in the period';
+  const spent = (a: MoneyByCurrency) => big(a.UGX) > 0n || big(a.USD) > 0n;
+  const cats = [...(ex?.byCategory ?? [])].filter((c) => spent(c.amount)).sort((a, b) => Number(big(b.amount.UGX) - big(a.amount.UGX)));
+  const deps = [...(ex?.byDepartment ?? [])].filter((d) => spent(d.amount)).sort((a, b) => Number(big(b.amount.UGX) - big(a.amount.UGX)));
+  const budgetBar = (amount: MoneyByCurrency, budget?: string, cur?: string) => {
+    const b = big(budget);
+    if (!b) return undefined;
+    const spent = big(cur === 'USD' ? amount.USD : amount.UGX);
+    const p = Math.round(Number((spent * 1000n) / b)) / 10;
+    return <span className={cn(p > 100 ? 'font-medium text-danger' : 'text-fg-subtle')}>{p}% of {money(b, cur ?? 'UGX')} monthly budget</span>;
+  };
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="Total costs" value={mm(total)} delta={<Delta now={big(r.kpis.expenses.UGX)} before={big(r.compare.expenses.UGX)} invert label={vs} />} sub={costRatio} />
+        <Kpi label="Cost of sales" value={mm(fs?.costOfSales)} sub="food & drink stock sold on" />
+        <Kpi label="Operating expenses" value={mm(fs?.operatingExpenses)} sub="running the hotel" />
+        <Kpi label="Unpaid to suppliers" value={mm(ex?.unpaidTotal)} tone={big(ex?.unpaidTotal?.UGX) > 0n ? 'bad' : 'good'} sub={`${ex?.unpaidCount ?? 0} bill${ex?.unpaidCount === 1 ? '' : 's'} in the period`} href={canManage ? '/expenses?tab=PAYABLES' : undefined} />
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Section title="By category" description="What the money was spent on" actions={canManage ? <Link href="/expenses?tab=CATEGORIES" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage categories →</Link> : undefined}>
+          {cats.length ? <ShareBars rows={cats.map((c) => ({ label: <>{c.label} {c.isDirectCost && <span className="text-[10.5px] text-fg-subtle">· cost of sales</span>}</>, value: Number(big(c.amount.UGX)), display: mm(c.amount), sub: <>{c.count} expense{c.count === 1 ? '' : 's'}{c.monthlyBudgetMinor && big(c.monthlyBudgetMinor) ? <> · {budgetBar(c.amount, c.monthlyBudgetMinor, c.budgetCurrency)}</> : null}</> }))} /> : <p className="text-[12.5px] text-fg-muted">No costs recorded in this period.</p>}
+        </Section>
+        <Section title="By department" description="Which part of the hotel spent it">
+          {deps.length ? <ShareBars rows={deps.map((d) => ({ label: d.label, value: Number(big(d.amount.UGX)), display: mm(d.amount), sub: <>{d.count} expense{d.count === 1 ? '' : 's'}{d.monthlyBudgetMinor && big(d.monthlyBudgetMinor) ? <> · {budgetBar(d.amount, d.monthlyBudgetMinor, d.budgetCurrency)}</> : null}</> }))} /> : <p className="text-[12.5px] text-fg-muted">No costs recorded in this period.</p>}
+        </Section>
+      </div>
+      <Section title="Top suppliers" description="Who the hotel bought the most from in the period" actions={canManage ? <Link href="/expenses?tab=SUPPLIERS" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage suppliers →</Link> : undefined}>
+        <DataTable head={['Supplier', 'Supplies', 'Bills', 'Spent', 'Still owed']} rows={(ex?.topSuppliers ?? []).map((s) => [<b key={s.name}>{s.name}</b>, s.categoryLabel ?? '—', s.count, mm(s.amount), big(s.unpaid.UGX) || big(s.unpaid.USD) ? <span key="o" className="font-medium text-danger">{mm(s.unpaid)}</span> : '—'])} empty="No supplier bills in this period." />
+      </Section>
+      <Section title="Spending by day" description="Costs recorded each day (UGX)">
+        <ColumnChart data={r.daily.map((d) => ({ date: d.date, count: Number(d.expensesUGX) }))} label="Spent" endLabel="last" format={(n) => money(Math.round(n), 'UGX')} height={150} caption={<>Spent · <b className="text-fg">{mm(total)}</b> in the period</>} />
+      </Section>
+      {canManage && <p className="no-print text-[12px] text-fg-muted">To record, correct or pay an expense, go to <Link href="/expenses" className="font-medium text-fg hover:underline">Expenses & suppliers</Link>.</p>}
+    </>
+  );
+}
+
+/* ───────────────────────── Team performance ───────────────────────── */
+
+type StaffSort = 'actions' | 'sales' | 'desk' | 'kitchen' | 'rooms' | 'attendance';
+const STAFF_SORT: Record<StaffSort, { label: string; score: (x: StaffPerformanceRowDTO) => number }> = {
+  actions: { label: 'Most work done', score: (x) => x.totalActions },
+  sales: { label: 'POS sales', score: (x) => Number(big(x.posRevenue.UGX)) + x.posOrders },
+  desk: { label: 'Front desk', score: (x) => x.checkIns + x.checkOuts + x.bookingsCreated + x.receiptsIssued },
+  kitchen: { label: 'Kitchen tickets', score: (x) => x.kotTickets },
+  rooms: { label: 'Rooms', score: (x) => x.roomsCleaned + x.roomsInspected },
+  attendance: { label: 'Attendance', score: (x) => x.attendancePercent ?? -1 },
+};
+
+function Team({ r }: { r: FinanceReportDTO }) {
+  const sp = r.staffPerformance;
+  const [dept, setDept] = useState('');
+  const [sort, setSort] = useState<StaffSort>('actions');
+  const depts = [...new Map(sp.rows.map((x) => [x.department, x.departmentLabel])).entries()];
+  const rows = sp.rows.filter((x) => !dept || x.department === dept).sort((a, b) => STAFF_SORT[sort].score(b) - STAFF_SORT[sort].score(a) || a.name.localeCompare(b.name));
+  const att = sp.shiftsScheduled ? Math.round((sp.shiftsPresent / sp.shiftsScheduled) * 1000) / 10 : null;
+  const what = (x: StaffPerformanceRowDTO) => {
+    const parts: string[] = [];
+    if (x.posOrders) parts.push(`${x.posOrders} bill${x.posOrders === 1 ? '' : 's'} · ${mm(x.posRevenue, { compact: true })}`);
+    if (x.kotTickets) parts.push(`${x.kotTickets} ticket${x.kotTickets === 1 ? '' : 's'} cooked${x.avgPrepMinutes !== null ? ` · ${x.avgPrepMinutes} min avg` : ''}`);
+    if (x.checkIns || x.checkOuts) parts.push(`${x.checkIns} check-in${x.checkIns === 1 ? '' : 's'}, ${x.checkOuts} out`);
+    if (x.bookingsCreated) parts.push(`${x.bookingsCreated} booking${x.bookingsCreated === 1 ? '' : 's'}`);
+    if (x.receiptsIssued) parts.push(`${x.receiptsIssued} receipt${x.receiptsIssued === 1 ? '' : 's'} · ${mm(x.collected, { compact: true })}`);
+    if (x.roomsCleaned || x.roomsInspected) parts.push(`${x.roomsCleaned} cleaned, ${x.roomsInspected} inspected`);
+    if (x.workOrdersResolved) parts.push(`${x.workOrdersResolved} fault${x.workOrdersResolved === 1 ? '' : 's'} fixed`);
+    if (x.gymCheckIns) parts.push(`${x.gymCheckIns} gym visit${x.gymCheckIns === 1 ? '' : 's'}`);
+    return parts;
+  };
+  const best = Math.max(1, ...rows.map((x) => x.totalActions));
+  const chef = [...sp.rows].filter((x) => x.kotTickets > 0).sort((a, b) => b.kotTickets - a.kotTickets)[0];
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="People who did measurable work" value={`${sp.contributingStaffCount} of ${sp.activeStaffCount}`} sub="active staff accounts and roster" />
+        <Kpi label="POS bills served" value={sp.posOrders} sub={mm(sp.posRevenue)} />
+        <Kpi label="Guests checked in / out" value={`${sp.checkIns} / ${sp.checkOuts}`} sub={`${sp.bookingsCreated} bookings taken · ${sp.receiptsIssued} receipts`} />
+        <Kpi label="Shift attendance" value={att === null ? '—' : `${att}%`} tone={att !== null && att < 85 ? 'bad' : undefined} sub={sp.shiftsScheduled ? `${sp.shiftsPresent} of ${sp.shiftsScheduled} shifts worked` : 'no rostered shifts'} />
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Star icon={Award} title="Top seller" who={sp.topSalesStaff?.name} detail={sp.topSalesStaff ? `${sp.topSalesStaff.orders} bills · ${mm(sp.topSalesStaff.revenue)}` : undefined} />
+        <Star icon={ConciergeBell} title="Front desk" who={sp.topDeskStaff?.name} detail={sp.topDeskStaff ? `${sp.topDeskStaff.actions} desk actions · ${mm(sp.topDeskStaff.collected)} collected` : undefined} />
+        <Star icon={ChefHat} title="Kitchen" who={chef?.name} detail={chef ? `${chef.kotTickets} ticket${chef.kotTickets === 1 ? '' : 's'} cooked${chef.avgPrepMinutes !== null ? ` · ${chef.avgPrepMinutes} min avg` : ''}` : undefined} />
+        <Star icon={Sparkles} title="Housekeeping" who={sp.topHousekeepingStaff?.name} detail={sp.topHousekeepingStaff ? `${sp.topHousekeepingStaff.roomsCleaned} cleaned · ${sp.topHousekeepingStaff.roomsInspected} inspected` : undefined} />
+      </div>
+
+      <Section
+        title="Everyone"
+        description="Counted from bills, tickets, check-ins, receipts, cleaning, repairs and the roster — nothing typed in by hand"
+        actions={
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <select aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)} className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium">
+              <option value="">All departments</option>
+              {depts.map(([c, l]) => <option key={c} value={c}>{l}</option>)}
+            </select>
+            <select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as StaffSort)} className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium">
+              {(Object.keys(STAFF_SORT) as StaffSort[]).map((k) => <option key={k} value={k}>Sort: {STAFF_SORT[k].label}</option>)}
+            </select>
+          </div>
+        }
+      >
+        {rows.length === 0 ? <p className="text-[12.5px] text-fg-muted">Nobody recorded any work in this period.</p> : (
+          <ul className="divide-y divide-line">
+            {rows.map((x, i) => {
+              const parts = what(x);
+              return (
+                <li key={x.id} className="grid gap-2 py-2.5 sm:grid-cols-[2rem_minmax(12rem,16rem)_1fr_9rem] sm:items-center">
+                  <span className="text-[12px] font-semibold tabular text-fg-subtle">{i + 1}</span>
+                  <span><b className="text-[13px] text-fg">{x.name}</b><span className="block text-[11px] text-fg-subtle">{x.jobTitle} · {x.departmentLabel}</span></span>
+                  <span className="text-[12px] text-fg-muted">
+                    {parts.length ? parts.join(' · ') : <span className="text-fg-subtle">No recorded work</span>}
+                    {(x.posOpenOrders > 0 || x.posCancelledOrders > 0) && <span className="ml-1 text-warning">· {x.posOpenOrders ? `${x.posOpenOrders} open` : ''}{x.posOpenOrders && x.posCancelledOrders ? ', ' : ''}{x.posCancelledOrders ? `${x.posCancelledOrders} cancelled` : ''}</span>}
+                  </span>
+                  <span className="grid gap-1">
+                    <span className="flex justify-between text-[11px] tabular"><b className="text-fg">{x.totalActions} actions</b><span className={cn(x.attendancePercent !== null && x.attendancePercent < 85 ? 'text-danger' : 'text-fg-subtle')}>{x.attendancePercent === null ? '' : `${x.attendancePercent}% shifts`}</span></span>
+                    <span className="h-1.5 overflow-hidden rounded-full bg-surface-2"><span className="block h-full rounded-full" style={{ width: `${(x.totalActions / best) * 100}%`, minWidth: x.totalActions ? 3 : 0, background: 'var(--series)' }} /></span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
+      <p className="text-[11.5px] text-fg-muted">Each person can see their own detailed report under <Link href="/account/performance" className="font-medium text-fg hover:underline">My performance</Link>.</p>
+    </>
+  );
+}
+
+function Star({ icon: Icon, title, who, detail }: { icon: typeof Award; title: string; who?: string; detail?: string }) {
+  return (
+    <div className="card flex gap-3 p-3.5">
+      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-2"><Icon className="size-4 text-fg-muted" aria-hidden /></span>
+      <span className="min-w-0">
+        <span className="block text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle">{title}</span>
+        {who ? <><b className="block truncate text-[13.5px] text-fg">{who}</b><span className="text-[11.5px] text-fg-muted">{detail}</span></> : <span className="text-[12px] text-fg-subtle">No activity yet</span>}
+      </span>
+    </div>
   );
 }
 

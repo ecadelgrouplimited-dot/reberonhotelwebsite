@@ -124,6 +124,10 @@ export const zReportQuery = z.object({ from: isoDate, to: isoDate }).refine((v) 
 export const zFinanceQuery = z
   .object({ from: isoDate, to: isoDate, compare: z.enum(['prev', 'yoy']).default('prev') })
   .refine((v) => v.from <= v.to, { path: ['to'], message: 'After the start' });
+export const zMyPerformanceQuery = z
+  .object({ from: isoDate, to: isoDate })
+  .refine((v) => v.from <= v.to, { path: ['to'], message: 'After the start' })
+  .refine((v) => Date.parse(v.to) - Date.parse(v.from) <= 366 * 86_400_000, { path: ['from'], message: 'At most a year at a time' });
 export const zBriefQuery = z.object({ date: isoDate.optional() });
 
 /* ───────── DTOs ───────── */
@@ -317,6 +321,10 @@ export interface StaffPerformanceRowDTO {
   roomsCleaned: number;
   roomsInspected: number;
   workOrdersResolved: number;
+  /** Kitchen/bar tickets (KOTs) this person started preparing */
+  kotTickets: number;
+  /** Average minutes from "started" to "ready" on those tickets */
+  avgPrepMinutes: number | null;
   shiftsScheduled: number;
   shiftsPresent: number;
   attendancePercent: number | null;
@@ -337,6 +345,7 @@ export interface StaffPerformanceSummaryDTO {
   roomsInspected: number;
   workOrdersResolved: number;
   gymCheckIns: number;
+  kotTickets: number;
   shiftsScheduled: number;
   shiftsPresent: number;
   topSalesStaff: { name: string; jobTitle: string; revenue: MoneyByCurrency; orders: number } | null;
@@ -682,4 +691,22 @@ export interface GuestRegisterRowDTO {
   adults: number;
   children: number;
   status: string;
+}
+
+/** One person's own performance: GET /v1/admin/me/performance — always the caller, never anyone else. */
+export interface MyPerformanceDTO {
+  from: string;
+  to: string;
+  generatedAt: string;
+  me: StaffPerformanceRowDTO;
+  /** Colleagues who did measurable work in the period (including you) */
+  teamSize: number;
+  /** Your position among them (1 = first); null when you did nothing measurable */
+  rank: { actions: number | null; sales: number | null };
+  teamAverage: { actions: number; posOrders: number; posRevenue: MoneyByCurrency };
+  daily: { date: string; actions: number; posOrders: number; posRevenueUGX: string; posRevenueUSD: string }[];
+  topItems: { name: string; quantity: number; revenue: MoneyByCurrency }[];
+  recentBills: { id: string; orderNumber: string; outlet: string; tableOrRoom: string | null; settledAt: string; totalMinor: string; currency: CurrencyCode; items: number }[];
+  recentTickets: { id: string; orderNumber: string; outlet: string; seq: number; items: string; startedAt: string; readyAt: string | null; minutes: number | null }[];
+  shifts: { date: string; shiftType: string; department: string; start: string | null; end: string | null; status: string }[];
 }
