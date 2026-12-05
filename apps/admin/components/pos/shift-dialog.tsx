@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { printScreen } from '@/lib/print';
 import { PAYMENT_LABELS, StaffPicker } from './pos-kit';
+import { paymentParts } from './split-pay';
 
 interface WaiterStat {
   openCount: number;
@@ -68,7 +69,7 @@ export function ShiftDialog({
     const byMethod = new Map<PosPaymentMethod, bigint>();
     const items = new Map<string, { qty: number; total: bigint }>();
     for (const o of ugxPaid) {
-      byMethod.set(o.paymentMethod, (byMethod.get(o.paymentMethod) ?? 0n) + BigInt(o.totalMinor));
+      for (const p of paymentParts(o)) byMethod.set(p.method, (byMethod.get(p.method) ?? 0n) + BigInt(p.amountMinor));
       for (const it of o.items) {
         const prev = items.get(it.itemName) ?? { qty: 0, total: 0n };
         items.set(it.itemName, { qty: prev.qty + it.quantity, total: prev.total + BigInt(it.totalMinor) });

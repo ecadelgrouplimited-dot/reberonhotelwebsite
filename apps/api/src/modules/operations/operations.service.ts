@@ -27,6 +27,7 @@ import type {
   TerminalDeviceDTO,
 } from '@reberon/contracts';
 import { z } from 'zod';
+import { formatMoney } from '@reberon/utils';
 import type { Request } from 'express';
 import type { Prisma } from '@reberon/db';
 import type { zDrawerOpenInput } from '@reberon/contracts';
@@ -163,7 +164,7 @@ export class OperationsService {
           { settledAt: { gte: since } },
         ],
       },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
       orderBy: { createdAt: 'desc' },
       take: 400,
     });
@@ -384,6 +385,10 @@ export class OperationsService {
       servedById: r.servedById ?? null,
       servedByName: r.servedByName,
       tableId: r.tableId ?? null,
+      payments: (r.payments ?? [])
+        .slice()
+        .sort((a: any, b: any) => +a.createdAt - +b.createdAt)
+        .map((p: any) => ({ method: p.method, amountMinor: p.amountMinor.toString(), reference: p.reference ?? null })),
       items: r.items.map((i: any) => ({
         id: i.id,
         itemId: i.itemId,
@@ -452,6 +457,24 @@ export class OperationsService {
   }
 
   async createOrder(input: z.infer<typeof zCreatePosOrderInput>, actor: AuthUser): Promise<PosOrderDTO> {
+    // Paid now but in parts: ring it up as an open bill, then settle it with the split (one path for
+    // receipts and room charges), keeping the status a paid order gets (the kitchen still cooks it).
+    if (input.settleNow && input.split?.length) {
+      const { split, ...rest } = input;
+      const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId }, select: { type: true } });
+      // Check the split against the bill before anything is rung up or taken from stock.
+      const menu = await this.prisma.posItem.findMany({ where: { id: { in: input.items.map((x) => x.itemId) } } });
+      const byId = new Map(menu.map((m) => [m.id, m]));
+      const subtotal = input.items.reduce((a, x) => {
+        const m = byId.get(x.itemId);
+        return m ? a + this.posUnitPrice(m, input.currency) * BigInt(x.quantity) : a;
+      }, 0n);
+      const disc = BigInt(input.discountMinor ?? '0');
+      this.splitParts({ paymentMethod: input.paymentMethod, split }, subtotal > disc ? subtotal - disc : 0n, input.currency);
+      if (split.some((p) => p.method === 'ROOM_FOLIO') && !input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
+      const open = await this.createOrder({ ...rest, settleNow: false, status: input.status ?? (outlet?.type === 'KITCHEN' ? 'PREPARING' : 'COMPLETED') }, actor);
+      return this.settleOrder(open.id, { paymentMethod: input.paymentMethod, reservationId: input.reservationId ?? null, split }, actor, { keepStatus: true });
+    }
     const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId } });
     if (!outlet) throw notFound('POS Outlet');
 
@@ -587,7 +610,7 @@ export class OperationsService {
           })),
         },
       },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
 
     // Auto-decrement inventory for items linked to stock SKUs
@@ -656,7 +679,7 @@ export class OperationsService {
   ): Promise<PosOrderDTO> {
     const existing = await this.prisma.posOrder.findUnique({
       where: { id: orderId },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
     if (!existing) throw notFound('POS Order');
     if (existing.status === 'CANCELLED') throw badRequest('Cannot add items to a cancelled order');
@@ -723,7 +746,7 @@ export class OperationsService {
           })),
         },
       },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
 
     for (const l of newLines) {
@@ -767,10 +790,12 @@ export class OperationsService {
     orderId: string,
     input: z.infer<typeof zSettlePosOrderInput>,
     actor: AuthUser,
+    /** Paid at the moment of ordering: keep the kitchen status the new order was given */
+    opts: { keepStatus?: boolean } = {},
   ): Promise<PosOrderDTO> {
     const order = await this.prisma.posOrder.findUnique({
       where: { id: orderId },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
     if (!order) throw notFound('POS Order');
     if (order.status === 'CANCELLED') throw badRequest('Cannot settle a cancelled order');
@@ -786,7 +811,16 @@ export class OperationsService {
     let folioLineId: string | null = null;
     let documentId: string | null = null;
 
-    if (input.paymentMethod === 'ROOM_FOLIO') {
+    // The parts it is paid in: one method for the whole bill, or a split (cash + Mobile Money…).
+    const parts = this.splitParts(input, total, order.currency as 'UGX' | 'USD');
+    const folioPart = parts.find((p) => p.method === 'ROOM_FOLIO');
+    const takenParts = parts.filter((p) => p.method !== 'ROOM_FOLIO');
+    const taken = takenParts.reduce((a, p) => a + p.amountMinor, 0n);
+    const isSplit = parts.length > 1;
+    const say = (p: { method: string; amountMinor: bigint }) => `${p.method.replace('_', ' ').toLowerCase()} ${formatMoney(p.amountMinor, order.currency)}`;
+
+    let roomNote: string | null = null;
+    if (folioPart && folioPart.amountMinor > 0n) {
       if (!reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
       const res = await this.prisma.reservation.findUnique({
         where: { id: reservationId },
@@ -801,19 +835,22 @@ export class OperationsService {
           folioId: res.folio.id,
           kind: 'EXTRA',
           date: new Date(),
-          description: `${order.outlet.name} (${order.orderNumber}): ${summary}`,
-          amountMinor: total,
+          description: `${order.outlet.name} (${order.orderNumber})${isSplit ? ` — part of the bill, ${formatMoney(folioPart.amountMinor, order.currency)}` : ''}: ${summary}`,
+          amountMinor: folioPart.amountMinor,
           postedById: actor.id,
         },
       });
       folioLineId = fl.id;
-    } else if (total > 0n) {
+      roomNote = `${formatMoney(folioPart.amountMinor, order.currency)} charged to the room (${res.code})`;
+    }
+    if (taken > 0n) {
       const todayIso = new Date().toISOString().slice(0, 10);
+      const refs = takenParts.filter((p) => p.reference).map((p) => `${p.method.replace('_', ' ')}: ${p.reference}`);
       const doc = await this.docs.issueDirectDocument({
         kind: 'RECEIPT',
         reservationId: reservationId ?? null,
         currency: order.currency,
-        amountMinor: total,
+        amountMinor: taken,
         issuedTo: { name: guestName, phone: guestPhone, email: null },
         lines: order.items.map((l) => ({
           date: todayIso,
@@ -821,15 +858,14 @@ export class OperationsService {
           amountMinor: l.totalMinor.toString(),
         })),
         payment: {
-          method: input.paymentMethod.replace('_', ' '),
-          reference: input.paymentReference?.trim()
-            ? `${order.orderNumber} · Ref: ${input.paymentReference.trim()}`
-            : order.orderNumber,
+          method: isSplit ? `Split: ${takenParts.map(say).join(' + ')}` : takenParts[0]!.method.replace('_', ' '),
+          reference: refs.length ? `${order.orderNumber} · Ref: ${refs.join(' · ')}` : order.orderNumber,
           purpose: `${order.outlet.name} — ${order.items.map((l) => `${l.quantity}× ${l.itemName}`).join(', ')}`,
         },
         note: [
           order.tableOrRoom ? `Station / Table: ${order.tableOrRoom}` : null,
           order.servedByName ? `Waiter / Server: ${order.servedByName}` : null,
+          roomNote,
           `Payment Confirmed By: ${actor.name}`,
         ]
           .filter(Boolean)
@@ -838,11 +874,19 @@ export class OperationsService {
       });
       documentId = doc.id;
     }
+    // The bill's own method is its biggest part, so older screens and filters still read sensibly.
+    const mainMethod = parts.slice().sort((a, b) => (b.amountMinor > a.amountMinor ? 1 : b.amountMinor < a.amountMinor ? -1 : 0))[0]!.method;
+    if (isSplit) {
+      await this.prisma.posPayment.deleteMany({ where: { orderId } });
+      await this.prisma.posPayment.createMany({
+        data: parts.map((p) => ({ orderId, method: p.method, amountMinor: p.amountMinor, reference: p.reference ?? null })),
+      });
+    }
 
     const updated = await this.prisma.posOrder.update({
       where: { id: orderId },
       data: {
-        paymentMethod: input.paymentMethod,
+        paymentMethod: mainMethod,
         reservationId: reservationId ?? null,
         customerName: guestName,
         customerPhone: guestPhone,
@@ -851,9 +895,9 @@ export class OperationsService {
         folioLineId,
         documentId,
         settledAt: new Date(),
-        status: 'COMPLETED',
+        ...(opts.keepStatus ? {} : { status: 'COMPLETED' as const }),
       },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
 
     await this.audit.record({
@@ -861,10 +905,33 @@ export class OperationsService {
       action: 'pos.order.settle',
       entityType: 'PosOrder',
       entityId: orderId,
-      summary: `Confirmed payment & settled ${order.orderNumber} via ${input.paymentMethod}${input.paymentReference ? ` (Ref: ${input.paymentReference})` : ''}`,
+      summary: `Confirmed payment & settled ${order.orderNumber} via ${isSplit ? `a split: ${parts.map(say).join(' + ')}` : input.paymentMethod}${input.paymentReference ? ` (Ref: ${input.paymentReference})` : ''}`,
+      after: isSplit ? { split: parts.map((p) => ({ method: p.method, amountMinor: p.amountMinor.toString(), reference: p.reference ?? null })) } : undefined,
     });
 
     return this.mapOrder(updated);
+  }
+
+  /**
+   * The parts a bill is paid in. Without a split, one part: the whole total by the chosen method.
+   * A split's parts must add up to the total exactly; at most one may go to a room.
+   */
+  private splitParts(input: z.infer<typeof zSettlePosOrderInput>, total: bigint, currency: 'UGX' | 'USD') {
+    if (!input.split?.length) {
+      return [{ method: input.paymentMethod, amountMinor: total, reference: input.paymentReference?.trim() || undefined }];
+    }
+    const parts = input.split.map((p) => ({ method: p.method, amountMinor: BigInt(p.amountMinor), reference: p.reference?.trim() || undefined }));
+    if (parts.some((p) => p.amountMinor <= 0n)) throw badRequest('Every part of a split needs an amount');
+    if (parts.filter((p) => p.method === 'ROOM_FOLIO').length > 1) throw badRequest('Only one part can go to a room');
+    const sum = parts.reduce((a, p) => a + p.amountMinor, 0n);
+    if (sum !== total) {
+      throw badRequest(
+        sum < total
+          ? `The parts add up to ${formatMoney(sum, currency)}: ${formatMoney(total - sum, currency)} of the bill is still unpaid`
+          : `The parts add up to ${formatMoney(sum, currency)}, more than the bill of ${formatMoney(total, currency)}`,
+      );
+    }
+    return parts;
   }
 
   async updateOrder(
@@ -1013,7 +1080,7 @@ export class OperationsService {
               }
             : {}),
         },
-        include: { outlet: true, items: true },
+        include: { outlet: true, items: true, payments: true },
       });
     });
 
@@ -1104,7 +1171,7 @@ export class OperationsService {
     const updated = await this.prisma.posOrder.update({
       where: { id },
       data: { status },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
 
     // If order is being cancelled and wasn't already cancelled, restore stock
@@ -1285,7 +1352,7 @@ export class OperationsService {
 
   /** The kitchen ticket or bill as a thermal slip (The House Desktop's receipt printers). */
   async posOrderSlip(id: string, kind: 'KOT' | 'BILL', last?: number) {
-    const order = await this.prisma.posOrder.findUnique({ where: { id }, include: { outlet: true, items: true } });
+    const order = await this.prisma.posOrder.findUnique({ where: { id }, include: { outlet: true, items: true, payments: true } });
     if (!order) throw notFound('POS Order');
     const hotel = await loadHotel(this.prisma);
     let verifyUrl: string | null = null;
@@ -1320,7 +1387,7 @@ export class OperationsService {
   async renderPosOrderPrintHtml(id: string, kind: 'KOT' | 'BILL', autoprint: boolean) {
     const order = await this.prisma.posOrder.findUnique({
       where: { id },
-      include: { outlet: true, items: true },
+      include: { outlet: true, items: true, payments: true },
     });
     if (!order) throw notFound('POS Order');
     const nonce = randomBytes(16).toString('base64');
@@ -1403,7 +1470,7 @@ export class OperationsService {
               <div class="hero-tot">
                 <span class="ht-l">${isPaid ? 'AMOUNT PAID' : 'TOTAL DUE'}</span>
                 <b class="ht-v">${fmtMoney(order.totalMinor, order.currency)}</b>
-                ${isPaid ? `<span class="ht-m">Paid · ${esc(order.paymentMethod.replace(/_/g, ' '))}</span>` : ''}
+                ${isPaid ? `<span class="ht-m">Paid · ${esc(order.payments.length > 1 ? order.payments.map((p) => `${p.method.replace(/_/g, ' ')} ${formatMoney(p.amountMinor, order.currency)}`).join(' + ') : order.paymentMethod.replace(/_/g, ' '))}</span>` : ''}
               </div>
             </section>
             ${qrHtml}

@@ -126,7 +126,7 @@ export class FinanceService {
     const [payments, refunds, pos, visits, memberships, expenses, reqs] = await Promise.all([
       this.prisma.paymentIntent.findMany({ where: { status: 'SUCCEEDED', paidAt: { gte: tsStart, lt: tsEnd } }, select: { amountMinor: true, currency: true, method: true, provider: true, confirmationCode: true, paidAt: true } }),
       this.prisma.folioLine.findMany({ where: { kind: 'REFUND', date: { gte: day(from), lte: day(to) } }, include: { folio: { select: { currency: true } } } }),
-      this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' }, paymentMethod: { not: 'ROOM_FOLIO' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true } }),
+      this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true, payments: { select: { method: true, amountMinor: true } } } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, amountPaidMinor: { gt: 0 } }, select: { amountPaidMinor: true, currency: true, paymentMethod: true, checkedInAt: true } }),
       this.prisma.healthClubMembership.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd } }, select: { amountMinor: true, currency: true, createdAt: true } }),
       // Only money that actually left: paid expenses, dated by when they were paid (unpaid supplier bills are payables, not cash).
@@ -158,7 +158,11 @@ export class FinanceService {
       take(m, p.currency, p.amountMinor, 'rooms', p.paidAt!);
       if (p.provider === 'MANUAL' && ['MOBILE_MONEY', 'BANK', 'CARD'].includes(m) && !p.confirmationCode) rails.get(m)!.missingRefs += 1;
     }
-    for (const o of pos) take(railOf(o.paymentMethod), o.currency, o.totalMinor, 'pos', o.settledAt!);
+    // A split bill counts each part on its own rail; a room part is paid later through the folio.
+    for (const o of pos) {
+      const parts = o.payments.length ? o.payments : [{ method: o.paymentMethod, amountMinor: o.totalMinor }];
+      for (const p of parts) if (p.method !== 'ROOM_FOLIO') take(railOf(p.method), o.currency, p.amountMinor, 'pos', o.settledAt!);
+    }
     for (const v of visits) if (!['ROOM_FOLIO', 'MEMBER_PASS'].includes(v.paymentMethod ?? '')) take(railOf(v.paymentMethod), v.currency, v.amountPaidMinor, 'hc', v.checkedInAt);
     for (const m of memberships) take('UNKNOWN', m.currency, m.amountMinor, 'hc', m.createdAt);
     for (const l of refunds) {

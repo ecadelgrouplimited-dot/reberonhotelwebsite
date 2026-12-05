@@ -90,7 +90,7 @@ export class ReportsService {
       this.booking.roomTypeNames(),
       this.prisma.posOrder.findMany({
         where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } },
-        include: { outlet: true },
+        include: { outlet: true, payments: true },
       }),
       this.prisma.healthClubMembership.findMany({
         where: { createdAt: { gte: tsStart, lt: tsEnd } },
@@ -441,14 +441,17 @@ export class ReportsService {
       railMap.set(method, r);
     }
     // Money actually taken at the POS. Room-folio bills are paid later through the folio, so they are not a rail here.
+    // A split bill counts each part under its own method.
     for (const o of posOrders) {
-      if (o.paymentMethod === 'ROOM_FOLIO') continue;
       const cur = o.currency as Cur;
-      const m = o.paymentMethod ?? 'CASH';
-      const r = railMap.get(m) ?? { amount: zero(), count: 0 };
-      r.amount[cur] += o.totalMinor;
-      r.count += 1;
-      railMap.set(m, r);
+      const parts = o.payments.length ? o.payments : [{ method: o.paymentMethod ?? 'CASH', amountMinor: o.totalMinor }];
+      for (const p of parts) {
+        if (p.method === 'ROOM_FOLIO') continue;
+        const r = railMap.get(p.method) ?? { amount: zero(), count: 0 };
+        r.amount[cur] += p.amountMinor;
+        r.count += 1;
+        railMap.set(p.method, r);
+      }
     }
 
     const RAIL_LABELS: Record<string, string> = {

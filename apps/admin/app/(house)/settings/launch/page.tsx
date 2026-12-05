@@ -111,12 +111,12 @@ export default function LaunchPage() {
 
   return (
     <div className="fade-in max-w-3xl">
-      <PageHeader title="Launch · start fresh" description="Clear the test money records before the hotel goes live, so the first real receipt is the first one on the books." />
+      <PageHeader title="Launch · start fresh" description="Clear the test bookings and money records before the hotel goes live, so the first real receipt is the first one on the books." />
 
       <p className="mb-5 flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3.5 text-[12.5px]">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" />
         <span>
-          <b>This permanently deletes records.</b> Owner only. A safety copy of everything deleted is saved first, but it can only be put back by us, not by a button. Rooms, bookings, guests, stock, the menu and the website are never touched, and neither is the audit log.
+          <b>This permanently deletes records.</b> Owner only. A safety copy of everything deleted is saved first, but it can only be put back by us, not by a button. Guests, rooms, stock, the menu and the website are never touched, and neither is the audit log.
         </span>
       </p>
 
@@ -151,7 +151,7 @@ export default function LaunchPage() {
           <section className="card grid gap-3 p-5">
             <Step n={2} title="What to clear" />
             <p className="text-[13px] text-fg-muted">
-              The Financial Reports are worked out from these records, so clearing them empties the reports. Room income from bookings comes from the stays themselves, which are not touched here.
+              The Financial Reports are worked out from these records and from the bookings, so clearing them empties the reports. Clearing bookings also removes the payments made on them.
             </p>
             {isLoading || !data ? (
               <Skeleton className="h-64" />

@@ -1692,6 +1692,8 @@ model PosOrder {
   outlet PosOutlet      @relation(fields: [outletId], references: [id])
   table  PosTable?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
   items  PosOrderItem[]
+  /// A split bill: each part paid by its own method (empty when one method paid it all)
+  payments PosPayment[]
 
   @@index([outletId, createdAt])
   @@index([status])
@@ -1717,6 +1719,20 @@ model PosTable {
   orders PosOrder[]
 
   @@index([isActive, sortOrder])
+}
+
+/// One part of a split POS payment (e.g. UGX 30,000 cash + UGX 45,000 Mobile Money)
+model PosPayment {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  orderId     String           @db.Uuid
+  method      PosPaymentMethod
+  amountMinor BigInt
+  reference   String?
+  createdAt   DateTime         @default(now())
+
+  order PosOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
 }
 
 model PosOrderItem {

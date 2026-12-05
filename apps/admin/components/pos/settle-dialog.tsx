@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Printer } from 'lucide-react';
+import { CheckCircle2, Printer, Split } from 'lucide-react';
 import type { PosInHouseGuestDTO, PosOrderDTO, PosPaymentMethod } from '@reberon/contracts';
 import { ApiError, post } from '@/lib/api';
 import { money } from '@/lib/money';
@@ -13,12 +13,12 @@ import { printDocument } from '@/components/documents/documents-panel';
 import { getAutoPrint } from '@/lib/slip-width';
 import {
   CashPad,
-  PAYMENT_LABELS,
   PayMethodPicker,
   parseMajor,
   printPosSlip,
   toMajorStr,
 } from './pos-kit';
+import { SplitEditor, payLabel, splitState, startSplit, type SplitRow } from './split-pay';
 
 const SETTLE_DISCOUNTS = [0, 5, 10, 15, 20] as const;
 
@@ -38,6 +38,8 @@ export function SettleDialog({
   const [discount, setDiscount] = useState('');
   const [tendered, setTendered] = useState('');
   const [reference, setReference] = useState('');
+  /** null: one method pays it all; otherwise the parts of a split */
+  const [split, setSplit] = useState<SplitRow[] | null>(null);
 
   useEffect(() => {
     if (!order) return;
@@ -46,6 +48,7 @@ export function SettleDialog({
     setDiscount(order.discountMinor !== '0' ? toMajorStr(order.discountMinor, order.currency) : '');
     setTendered('');
     setReference('');
+    setSplit(null);
   }, [order]);
 
   const currency = order?.currency ?? 'UGX';
@@ -55,15 +58,18 @@ export function SettleDialog({
   const total = discountValid ? subtotal - discountMinor : subtotal;
   const tenderedMinor = method === 'CASH' ? parseMajor(tendered, currency) : null;
   const shortPaid = tenderedMinor !== null && tenderedMinor > 0n && tenderedMinor < total;
+  const sp = split ? splitState(split, total, currency) : null;
+  const toRoom = split ? !!sp?.hasRoom : method === 'ROOM_FOLIO';
 
   const settle = useMutation({
     mutationFn: () =>
       post<PosOrderDTO>(`/pos/orders/${order!.id}/settle`, {
-        paymentMethod: method,
-        reservationId: method === 'ROOM_FOLIO' ? resId : undefined,
+        paymentMethod: sp ? split![0]!.method : method,
+        reservationId: toRoom ? resId : undefined,
         discountMinor: (discountMinor ?? 0n).toString(),
-        paymentReference: reference.trim() || undefined,
-        amountTenderedMinor: tenderedMinor && tenderedMinor > 0n ? tenderedMinor.toString() : undefined,
+        paymentReference: sp ? undefined : reference.trim() || undefined,
+        amountTenderedMinor: !sp && tenderedMinor && tenderedMinor > 0n ? tenderedMinor.toString() : undefined,
+        split: sp ? sp.parts : undefined,
       }),
     onSuccess: (o) => {
       qc.invalidateQueries({ queryKey: ['pos', 'orders'] });
@@ -75,7 +81,7 @@ export function SettleDialog({
         if (o.documentId) printDocument(o.documentId, '80MM');
         else printPosSlip(o.id, 'BILL');
       }
-      toast.success(`${o.orderNumber} paid · ${money(o.totalMinor, o.currency)} by ${PAYMENT_LABELS[o.paymentMethod]}`, {
+      toast.success(`${o.orderNumber} paid · ${money(o.totalMinor, o.currency)} by ${payLabel(o)}`, {
         action: o.documentId
           ? { label: 'Print receipt', onClick: () => printDocument(o.documentId!, '80MM') }
           : { label: 'Print slip', onClick: () => printPosSlip(o.id, 'BILL') },
@@ -115,9 +121,20 @@ export function SettleDialog({
             <p className="mt-0.5 font-display text-2xl font-extrabold tabular">{money(total, currency)}</p>
           </div>
 
-          <PayMethodPicker value={method} onChange={setMethod} />
+          {split ? (
+            <SplitEditor total={total} currency={currency} rows={split} onChange={setSplit} />
+          ) : (
+            <PayMethodPicker value={method} onChange={setMethod} />
+          )}
+          <button
+            type="button"
+            onClick={() => setSplit(split ? null : startSplit())}
+            className="-mt-1.5 inline-flex items-center gap-1.5 justify-self-start text-[12px] font-semibold text-accent hover:underline"
+          >
+            <Split className="size-3.5" /> {split ? 'Pay by one method instead' : 'Split payment (e.g. part cash, part Mobile Money)'}
+          </button>
 
-          {method === 'ROOM_FOLIO' && (
+          {toRoom && (
             <SelectInput label="Charge to room" value={resId} onChange={(e) => setResId(e.target.value)}>
               <option value="">— Choose an in-house guest —</option>
               {inHouseGuests.map((r) => (
@@ -129,7 +146,7 @@ export function SettleDialog({
             </SelectInput>
           )}
 
-          {method === 'CASH' && (
+          {!split && method === 'CASH' && (
             <CashPad totalMinor={total} currency={currency} tendered={tendered} onTendered={setTendered} />
           )}
 
@@ -156,7 +173,7 @@ export function SettleDialog({
                 onChange={(e) => setDiscount(e.target.value)}
                 error={discountValid ? undefined : 'More than the bill'}
               />
-              {method !== 'CASH' && method !== 'ROOM_FOLIO' ? (
+              {!split && method !== 'CASH' && method !== 'ROOM_FOLIO' ? (
                 <TextInput
                   label="Reference"
                   placeholder={method === 'MOBILE_MONEY' ? 'MoMo transaction ID' : 'Auth / slip number'}
@@ -184,9 +201,9 @@ export function SettleDialog({
               size="lg"
               icon={<CheckCircle2 className="size-4" />}
               loading={settle.isPending}
-              disabled={!discountValid || shortPaid || (method === 'ROOM_FOLIO' && !resId)}
+              disabled={!discountValid || (sp ? !!sp.error : shortPaid) || (toRoom && !resId)}
             >
-              {method === 'ROOM_FOLIO' ? 'Post to room' : `Confirm ${money(total, currency)}`}
+              {sp ? `Confirm split · ${money(total, currency)}` : method === 'ROOM_FOLIO' ? 'Post to room' : `Confirm ${money(total, currency)}`}
             </Button>
           </div>
         </form>

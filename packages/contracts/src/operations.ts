@@ -13,6 +13,20 @@ export type PosOrderStatus = (typeof POS_ORDER_STATUSES)[number];
 export const POS_PAYMENT_METHODS = ['CASH', 'MOBILE_MONEY', 'CARD', 'ROOM_FOLIO', 'BANK_TRANSFER'] as const;
 export type PosPaymentMethod = (typeof POS_PAYMENT_METHODS)[number];
 
+/** One part of a split payment. Two to four parts; they add up to the bill exactly. */
+export const zPosSplitPart = z.object({
+  method: z.enum(POS_PAYMENT_METHODS),
+  amountMinor: z.string().regex(/^\d+$/),
+  reference: z.string().trim().max(120).optional(),
+});
+export const zPosSplit = z.array(zPosSplitPart).min(2, 'A split needs at least two parts').max(4, 'At most four parts');
+
+export interface PosPaymentPartDTO {
+  method: PosPaymentMethod;
+  amountMinor: string;
+  reference: string | null;
+}
+
 export const MEMBERSHIP_TIERS = ['DAILY_PASS', 'MONTHLY', 'ANNUAL', 'RESIDENT_GUEST'] as const;
 export type MembershipTier = (typeof MEMBERSHIP_TIERS)[number];
 
@@ -153,6 +167,8 @@ export interface PosOrderDTO {
   servedByName: string | null;
   tableId: string | null;
   items: PosOrderItemDTO[];
+  /** Split bills only: each part and its method (empty when one method paid it all) */
+  payments: PosPaymentPartDTO[];
   createdAt: string;
   /** When payment was taken; null while the bill is open. */
   settledAt: string | null;
@@ -217,6 +233,8 @@ export const zCreatePosOrderInput = z.object({
   notes: z.string().trim().max(500).optional(),
   status: z.enum(POS_ORDER_STATUSES).optional(),
   settleNow: z.boolean().default(false),
+  /** Pay now, split across methods (instead of paymentMethod alone) */
+  split: zPosSplit.optional(),
   items: z.array(
     z.object({
       itemId: z.string().uuid(),
@@ -270,6 +288,8 @@ export const zSettlePosOrderInput = z.object({
   customerPhone: z.string().trim().max(40).optional(),
   paymentReference: z.string().trim().max(120).optional(),
   amountTenderedMinor: z.string().regex(/^\d+$/).optional(),
+  /** Paid in parts: e.g. some cash, the rest by Mobile Money */
+  split: zPosSplit.optional(),
 });
 
 /**

@@ -30,6 +30,7 @@ import {
   UserRound,
   Wine,
   X,
+  Split as SplitIcon,
   type LucideIcon,
 } from 'lucide-react';
 import type {
@@ -72,6 +73,7 @@ import {
 } from '@/components/pos/pos-kit';
 import { BillCard, KitchenBoard } from '@/components/pos/boards';
 import { SettleDialog } from '@/components/pos/settle-dialog';
+import { SplitEditor, payLabel, paymentParts, splitState, startSplit, type SplitRow } from '@/components/pos/split-pay';
 import { CategoryDialog, MenuItemDialog, type BarcodeOwner, type PosStockItem } from '@/components/pos/menu-dialogs';
 import { normalizeBarcode } from '@reberon/contracts';
 import { scanBeep, useBarcodeScanner } from '@/lib/barcode-scan';
@@ -141,6 +143,8 @@ export default function PosPage() {
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('CASH');
   const [reservationId, setReservationId] = useState('');
   const [cashTendered, setCashTendered] = useState('');
+  /** Pay now in parts (null: one method) */
+  const [splitRows, setSplitRows] = useState<SplitRow[] | null>(null);
 
   // Bills & My sales
   const [billFilter, setBillFilter] = useState<BillFilter>('OPEN');
@@ -320,7 +324,7 @@ export default function PosPage() {
     const map = new Map<PosPaymentMethod, bigint>();
     for (const o of myPaidToday) {
       if (o.currency !== 'UGX') continue;
-      map.set(o.paymentMethod, (map.get(o.paymentMethod) ?? 0n) + BigInt(o.totalMinor));
+      for (const p of paymentParts(o)) map.set(p.method, (map.get(p.method) ?? 0n) + BigInt(p.amountMinor));
     }
     return [...map.entries()].sort((a, b) => (a[1] < b[1] ? 1 : -1));
   }, [myPaidToday]);
@@ -346,6 +350,8 @@ export default function PosPage() {
   const total = subtotal - discountMinor;
   const itemCount = cart.reduce((a, l) => a + l.quantity, 0);
   const tendered = paymentMethod === 'CASH' ? parseMajor(cashTendered, currency) : null;
+  const splitPay = splitRows ? splitState(splitRows, total, currency) : null;
+  const payToRoom = splitPay ? splitPay.hasRoom : paymentMethod === 'ROOM_FOLIO';
   const shortPaid = tendered !== null && tendered > 0n && tendered < total;
   const pickedTable = (tables ?? []).find((t) => t.id === tableId) ?? null;
   const pickedTableBill = pickedTable?.openBills[0]
@@ -553,6 +559,7 @@ export default function PosPage() {
     setDiscountPercent(0);
     setCustomDiscount('');
     setCashTendered('');
+    setSplitRows(null);
     setReservationId('');
     setPaymentMethod('CASH');
     setCheckout(false);
@@ -646,12 +653,13 @@ export default function PosPage() {
       if (!currentOutlet) throw new Error('Choose an outlet');
       return post<PosOrderDTO>('/pos/orders', {
         outletId: currentOutlet.id,
-        reservationId: settleNow && paymentMethod === 'ROOM_FOLIO' && reservationId ? reservationId : undefined,
+        reservationId: settleNow && (splitPay ? splitPay.hasRoom : paymentMethod === 'ROOM_FOLIO') && reservationId ? reservationId : undefined,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         tableOrRoom: tableOrRoom.trim() || undefined,
         tableId: tableId ?? undefined,
-        paymentMethod: settleNow ? paymentMethod : 'CASH',
+        paymentMethod: settleNow ? (splitRows ? splitRows[0]!.method : paymentMethod) : 'CASH',
+        split: settleNow && splitPay ? splitPay.parts : undefined,
         currency,
         discountMinor: discountMinor.toString(),
         notes: orderNotes.trim() || undefined,
@@ -706,7 +714,7 @@ export default function PosPage() {
           lines: cart.map((l) => ({ name: l.item.name, qty: l.quantity, unit: (unitPrice(l.item, currency) ?? 0n).toString(), notes: l.notes })),
           discount: (discountMinor ?? 0n).toString(),
           total: total.toString(),
-          paid: settleNow ? paymentMethod : null,
+          paid: settleNow ? (splitRows ? splitRows[0]!.method : paymentMethod) : null,
           at: new Date().toISOString(),
         };
         toast.success(`${where} saved offline · ${money(slip.total, currency)}`, {
@@ -1189,7 +1197,7 @@ export default function PosPage() {
                               <AgeBadge iso={o.createdAt} now={now} target={45} />
                             ) : (
                               <Pill tone={o.status === 'CANCELLED' ? 'red' : 'green'} dot>
-                                {o.status === 'CANCELLED' ? 'Void' : PAYMENT_LABELS[o.paymentMethod]}
+                                {o.status === 'CANCELLED' ? 'Void' : payLabel(o)}
                               </Pill>
                             )}
                           </td>
@@ -1823,11 +1831,22 @@ export default function PosPage() {
                     </div>
                   ) : (
                     <div className="fade-in space-y-2.5">
-                      <PayMethodPicker value={paymentMethod} onChange={setPaymentMethod} />
-                      {paymentMethod === 'CASH' && (
+                      {splitRows ? (
+                        <SplitEditor total={total} currency={currency} rows={splitRows} onChange={setSplitRows} />
+                      ) : (
+                        <PayMethodPicker value={paymentMethod} onChange={setPaymentMethod} />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSplitRows(splitRows ? null : startSplit())}
+                        className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-accent hover:underline"
+                      >
+                        <SplitIcon className="size-3.5" /> {splitRows ? 'Pay by one method instead' : 'Split payment'}
+                      </button>
+                      {!splitRows && paymentMethod === 'CASH' && (
                         <CashPad totalMinor={total} currency={currency} tendered={cashTendered} onTendered={setCashTendered} />
                       )}
-                      {paymentMethod === 'ROOM_FOLIO' && (
+                      {payToRoom && (
                         <SelectInput
                           aria-label="Charge to room"
                           value={reservationId}
@@ -1855,10 +1874,12 @@ export default function PosPage() {
                           variant="primary"
                           size="lg"
                           loading={placeOrder.isPending}
-                          disabled={shortPaid || (paymentMethod === 'ROOM_FOLIO' && !reservationId)}
+                          disabled={(splitPay ? !!splitPay.error : shortPaid) || (payToRoom && !reservationId)}
                           onClick={() => placeOrder.mutate(true)}
                         >
-                          {paymentMethod === 'ROOM_FOLIO'
+                          {splitPay
+                            ? `Confirm split · ${money(total, currency)}`
+                            : paymentMethod === 'ROOM_FOLIO'
                             ? `Post ${money(total, currency)} to room`
                             : `Confirm ${PAYMENT_LABELS[paymentMethod].toLowerCase()} · ${money(total, currency)}`}
                         </Button>

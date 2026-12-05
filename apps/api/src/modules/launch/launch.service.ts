@@ -28,6 +28,7 @@ type Scope = {
   folioLines: Prisma.FolioLineWhereInput;
   expenses: Prisma.ExpenseWhereInput;
   closings: Prisma.DayCloseWhereInput;
+  bookings: Prisma.ReservationWhereInput;
   orders: Prisma.PosOrderWhereInput;
   keptOrders: Prisma.PosOrderWhereInput;
 };
@@ -39,7 +40,7 @@ const bigintSafe = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toStri
  * Launch (ADR-065): clear test money records so the hotel starts fresh. Owner only. What it will
  * do is shown first (preview); doing it needs the owner's password again and a typed phrase;
  * everything it deletes is first written to a private safety copy; it never touches anything
- * entered after the chosen cut-off, nor the audit trail, bookings, guests, stock, menu or site.
+ * entered after the chosen cut-off, nor the audit trail, guests, stock, menu or site.
  */
 @Injectable()
 export class LaunchService {
@@ -94,6 +95,7 @@ export class LaunchService {
     const lineIds = bare('payments', 'line:');
     return {
       ...base,
+      bookings: only('bookings') ?? base.bookings,
       documents: only('receipts') ?? base.documents,
       quotations: only('quotations') ?? base.quotations,
       expenses: only('expenses') ?? base.expenses,
@@ -113,6 +115,7 @@ export class LaunchService {
       folioLines: { kind: { in: ['PAYMENT', 'REFUND'] }, createdAt: { lte: cutoff } },
       expenses: { createdAt: { lte: cutoff } },
       closings: { closedAt: { lte: cutoff } },
+      bookings: { createdAt: { lte: cutoff } },
       orders: includeOpenBills
         ? { createdAt: { lte: cutoff } }
         : { createdAt: { lte: cutoff }, OR: [{ status: 'CANCELLED' }, { settledAt: { not: null } }, { documentId: { not: null } }, { folioLineId: { not: null } }] },
@@ -139,7 +142,9 @@ export class LaunchService {
       return { oldest: lo?.toISOString() ?? null, newest: hi?.toISOString() ?? null };
     };
 
-    const [docs, kinds, quotes, intentTotal, intentPaid, intentSpan, refunds, stays, keptIntents, exps, closeCount, closeSpan, orders, keptOrders, state] = await Promise.all([
+    const [stays, stayStatus, docs, kinds, quotes, intentTotal, intentPaid, intentSpan, refunds, payStays, keptIntents, exps, closeCount, closeSpan, orders, keptOrders, state] = await Promise.all([
+      this.prisma.reservation.groupBy({ by: ['currency'], where: w.bookings, _sum: { totalMinor: true }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
+      this.prisma.reservation.groupBy({ by: ['status'], where: w.bookings, _count: { _all: true } }),
       this.prisma.issuedDocument.groupBy({ by: ['currency'], where: w.documents, _sum: { amountMinor: true }, _count: { _all: true }, _min: { issuedAt: true }, _max: { issuedAt: true } }),
       this.prisma.issuedDocument.groupBy({ by: ['kind'], where: w.documents, _count: { _all: true } }),
       this.prisma.quotation.groupBy({ by: ['currency'], where: w.quotations, _sum: { totalMinor: true }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
@@ -160,6 +165,7 @@ export class LaunchService {
     const KIND: Record<string, [string, string]> = { RECEIPT: ['receipt', 'receipts'], INVOICE: ['invoice', 'invoices'], REFUND: ['refund note', 'refund notes'] };
 
     const parts: LaunchPartPreviewDTO[] = [
+      { part: 'bookings', count: n(stays), byCurrency: money(stays as never, 'totalMinor'), ...span(stays as never, 'createdAt'), breakdown: stayStatus.map((x) => `${x._count._all.toLocaleString('en-GB')} ${x.status.toLowerCase().replace('_', ' ')}`), kept: 0, staysAffected: 0 },
       { part: 'receipts', count: n(docs), byCurrency: money(docs as never, 'amountMinor'), ...span(docs as never, 'issuedAt'), breakdown: kinds.map((k) => plural(k._count._all, ...(KIND[k.kind] ?? [k.kind, k.kind]))), kept: 0, staysAffected: 0 },
       { part: 'quotations', count: n(quotes), byCurrency: money(quotes as never, 'totalMinor'), ...span(quotes as never, 'createdAt'), breakdown: [], kept: 0, staysAffected: 0 },
       {
@@ -170,7 +176,7 @@ export class LaunchService {
         newest: intentSpan._max.createdAt?.toISOString() ?? null,
         breakdown: [plural(intentTotal, 'payment record', 'payment records'), ...(refunds ? [plural(refunds, 'refund', 'refunds')] : [])],
         kept: keptIntents,
-        staysAffected: stays.length,
+        staysAffected: payStays.length,
       },
       { part: 'expenses', count: n(exps), byCurrency: money(exps as never, 'amountMinor'), ...span(exps as never, 'createdAt'), breakdown: [], kept: 0, staysAffected: 0 },
       { part: 'dayclose', count: closeCount, byCurrency: [], oldest: closeSpan._min.closedAt?.toISOString() ?? null, newest: closeSpan._max.closedAt?.toISOString() ?? null, breakdown: [], kept: 0, staysAffected: 0 },
@@ -189,6 +195,13 @@ export class LaunchService {
     const date = (d: Date) => d.toISOString();
     const items = async (): Promise<{ list: LaunchRecordDTO[]; total: number }> => {
       switch (part) {
+        case 'bookings': {
+          const [rows, total] = await Promise.all([
+            this.prisma.reservation.findMany({ where: w.bookings, orderBy: { createdAt: 'desc' }, take: TAKE, include: { contact: { select: { name: true } } } }),
+            this.prisma.reservation.count({ where: w.bookings }),
+          ]);
+          return { total, list: rows.map((r) => ({ id: r.id, title: `${r.code} · ${r.contact.name}`, sub: `${r.arrival.toISOString().slice(0, 10)} → ${r.departure.toISOString().slice(0, 10)} · ${r.status.toLowerCase().replace('_', ' ')}`, amountMinor: r.totalMinor.toString(), currency: r.currency, at: date(r.createdAt) })) };
+        }
         case 'receipts': {
           const [rows, total] = await Promise.all([
             this.prisma.issuedDocument.findMany({ where: w.documents, orderBy: { issuedAt: 'desc' }, take: TAKE }),
@@ -311,6 +324,24 @@ export class LaunchService {
               staysReset = stayIds.length;
             }
           }
+          if (parts.has('bookings')) {
+            const ids = (await tx.reservation.findMany({ where: w.bookings, select: { id: true } })).map((r) => r.id);
+            if (ids.length) {
+              // Their payments first (a payment record blocks deleting its stay), then whatever else only
+              // points at them by id is let go of, then the stays — the folio, rooms and requests follow.
+              await tx.$queryRaw`SELECT set_config('reberon.allow_folio_purge', 'on', true)`;
+              await tx.paymentEvent.deleteMany({ where: { paymentIntent: { is: { reservationId: { in: ids } } } } });
+              await tx.paymentIntent.deleteMany({ where: { reservationId: { in: ids } } });
+              const loose = { reservationId: { in: ids } };
+              await tx.issuedDocument.updateMany({ where: loose, data: { reservationId: null, folioLineId: null, paymentIntentId: null } });
+              await tx.posOrder.updateMany({ where: loose, data: { reservationId: null, folioLineId: null } });
+              await tx.outboundMessage.updateMany({ where: loose, data: { reservationId: null } });
+              await tx.healthClubAccessLog.updateMany({ where: loose, data: { reservationId: null } });
+              await tx.lostItem.updateMany({ where: loose, data: { reservationId: null } });
+              await tx.quotation.updateMany({ where: { convertedReservationId: { in: ids } }, data: { convertedReservationId: null } });
+            }
+            deleted.bookings = (await tx.reservation.deleteMany({ where: { id: { in: ids } } })).count;
+          }
           if (parts.has('receipts')) deleted.receipts = (await tx.issuedDocument.deleteMany({ where: w.documents })).count;
           if (parts.has('quotations')) deleted.quotations = (await tx.quotation.deleteMany({ where: w.quotations })).count;
           if (parts.has('expenses')) deleted.expenses = (await tx.expense.deleteMany({ where: w.expenses })).count;
@@ -376,6 +407,13 @@ export class LaunchService {
       counts[part] = (counts[part] ?? 0) + r.length;
       if (rows > MAX_ROWS) throw badRequest(`That is more than ${MAX_ROWS.toLocaleString('en-GB')} records — choose an earlier cut-off and clear in steps.`);
     };
+    if (parts.has('bookings'))
+      await take('bookings', 'reservations', () =>
+        this.prisma.reservation.findMany({
+          where: w.bookings,
+          include: { contact: { select: { id: true, name: true, phone: true, email: true } }, rooms: true, extras: true, changes: true, requests: true, assignments: true, feedback: true, folio: { include: { lines: true } }, payments: { include: { events: true } } },
+        }),
+      );
     if (parts.has('receipts')) await take('receipts', 'documents', () => this.prisma.issuedDocument.findMany({ where: w.documents }));
     if (parts.has('quotations')) await take('quotations', 'quotations', () => this.prisma.quotation.findMany({ where: w.quotations, include: { lines: true } }));
     if (parts.has('payments')) {

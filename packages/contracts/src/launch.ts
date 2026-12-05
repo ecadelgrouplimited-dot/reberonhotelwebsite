@@ -6,7 +6,7 @@ import { z } from 'zod';
  * rooms, bookings, guests, stock, menu or website; the audit trail is never touched.
  */
 
-export const LAUNCH_PARTS = ['receipts', 'quotations', 'payments', 'expenses', 'dayclose', 'pos'] as const;
+export const LAUNCH_PARTS = ['bookings', 'receipts', 'quotations', 'payments', 'expenses', 'dayclose', 'pos'] as const;
 export type LaunchPart = (typeof LAUNCH_PARTS)[number];
 
 export interface LaunchPartInfo {
@@ -20,6 +20,11 @@ export interface LaunchPartInfo {
 }
 
 export const LAUNCH_PART_INFO: Record<LaunchPart, LaunchPartInfo> = {
+  bookings: {
+    label: 'Bookings (stays)',
+    what: 'Reservations with their rooms, extras, guest requests, charges and the payments made on them. The guests themselves (contacts) stay.',
+    effect: 'The rooms free up and the rack, arrivals and occupancy empty. Their payments go with them. Receipts and invoices stay (no longer linked to a stay) unless you also clear those.',
+  },
   receipts: {
     label: 'Receipts, invoices & refund notes',
     what: 'Every numbered document given to a guest or client (RCT, INV, RFD).',

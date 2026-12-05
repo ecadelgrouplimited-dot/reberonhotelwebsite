@@ -35,6 +35,8 @@ export interface PosOrderForSlip {
   discountMinor: bigint;
   totalMinor: bigint;
   paymentMethod: string;
+  /** A split bill's parts (empty: paid by paymentMethod alone) */
+  payments?: { method: string; amountMinor: bigint }[];
   createdAt: Date;
   settledAt: Date | null;
   documentId: string | null;
@@ -94,7 +96,10 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
   lines.push({ t: 'rule' }, { t: 'row', left: 'Subtotal', right: money(o.subtotalMinor, o.currency) });
   if (o.discountMinor > 0n) lines.push({ t: 'row', left: 'Discount', right: `- ${money(o.discountMinor, o.currency)}` });
   lines.push({ t: 'row', left: paid ? 'PAID' : 'TOTAL DUE', right: money(o.totalMinor, o.currency), bold: true, big: true });
-  if (paid) lines.push({ t: 'row', left: 'Method', right: label(o.paymentMethod) });
+  if (paid && (o.payments?.length ?? 0) > 1) {
+    lines.push({ t: 'text', text: 'Paid in parts:' });
+    for (const p of o.payments!) lines.push({ t: 'row', left: `  ${label(p.method)}`, right: money(p.amountMinor, o.currency) });
+  } else if (paid) lines.push({ t: 'row', left: 'Method', right: label(o.paymentMethod) });
   if (o.notes) lines.push({ t: 'text', text: `Note: ${o.notes}` });
   lines.push({ t: 'blank' });
   if (!paid) lines.push({ t: 'text', text: 'This is a bill, not a receipt. Ask for your official receipt after paying.', align: 'center' });
@@ -102,7 +107,7 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
   lines.push({ t: 'blank' }, { t: 'text', text: `Thank you for dining with us at ${o.outlet.name}.`, align: 'center' });
   if (hotel.footer) lines.push({ t: 'text', text: hotel.footer, align: 'center' });
   lines.push({ t: 'text', text: hotel.website, align: 'center' });
-  return { kind: 'BILL', title: `${o.orderNumber} · ${paid ? 'Receipt' : 'Bill'}`, station: o.outlet.deviceStation, outletId: o.outlet.id, cash: paid && o.paymentMethod === 'CASH', lines };
+  return { kind: 'BILL', title: `${o.orderNumber} · ${paid ? 'Receipt' : 'Bill'}`, station: o.outlet.deviceStation, outletId: o.outlet.id, cash: paid && (o.paymentMethod === 'CASH' || (o.payments ?? []).some((p) => p.method === 'CASH')), lines };
 }
 
 export interface DocumentForSlip {

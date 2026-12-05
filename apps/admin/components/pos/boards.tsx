@@ -21,7 +21,8 @@ import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Pill } from '@/components/ui/bits';
 import { printDocument } from '@/components/documents/documents-panel';
-import { AgeBadge, PAYMENT_LABELS, printPosSlip } from './pos-kit';
+import { AgeBadge, printPosSlip } from './pos-kit';
+import { payLabel } from './split-pay';
 
 const NEXT_STATUS: Partial<Record<PosOrderStatus, { to: PosOrderStatus; label: string }>> = {
   PENDING: { to: 'PREPARING', label: 'Start' },
@@ -232,7 +233,7 @@ export function BillCard({
           <AgeBadge iso={o.createdAt} now={now} target={45} />
         ) : (
           <Pill tone={o.status === 'CANCELLED' ? 'red' : 'green'} dot>
-            {o.status === 'CANCELLED' ? 'Void' : `Paid · ${PAYMENT_LABELS[o.paymentMethod]}`}
+            {o.status === 'CANCELLED' ? 'Void' : `Paid · ${payLabel(o)}`}
           </Pill>
         )}
       </div>
