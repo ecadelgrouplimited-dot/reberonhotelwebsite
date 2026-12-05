@@ -222,7 +222,7 @@ export function renderDocument(d: RenderInput): string {
         ${x.issuedBy ? `<p>Issued by <b>${esc(x.issuedBy)}</b></p>` : ''}
         ${x.footer ? `<p>${esc(x.footer)}</p>` : ''}
         ${d.checkCode ? `<p>Code: <span class="check">${esc(d.checkCode)}</span>${d.verifyUrl ? ` · <a href="${esc(qrTarget ?? `https://${d.verifyUrl}`)}" target="_blank" rel="noopener">${esc(d.verifyUrl)}</a>` : ''}</p>` : ''}
-        ${d.kind === 'STATEMENT' ? '<p><b>Interim statement of account — not an official tax receipt.</b></p>' : ''}
+        ${d.kind === 'STATEMENT' ? '<p><b>Guest bill — please pay at the front desk. This is not a receipt: a numbered receipt is given for every payment.</b></p>' : ''}
         ${d.kind === 'QUOTATION' ? '<p><b>Official Pro-Forma Quotation — subject to terms &amp; validity stated above.</b></p>' : ''}
         <p class="credit">Technology by <a href="https://ecadelgroup.com" target="_blank" rel="noopener">ECADEL GROUP LIMITED</a></p>
       </div>

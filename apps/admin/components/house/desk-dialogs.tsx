@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Frown, LogIn, LogOut, Meh, Smile } from 'lucide-react';
+import { CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Smile } from 'lucide-react';
 import type { HkStatus } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
@@ -16,6 +16,7 @@ import { Switch, TextArea, TextInput } from '@/components/ui/field';
 import { HkBadge } from './hk';
 import { printDocument } from '@/components/documents/documents-panel';
 import { publishCustomerView } from '@/lib/customer-display';
+import { printDoc } from '@/lib/documents';
 import type { DocumentRegisterDTO } from '@reberon/contracts';
 
 /** The minimum a desk dialog needs to know about a stay. */
@@ -30,6 +31,8 @@ export interface StayRef {
   children: number;
   currency: string;
   balanceMinor: string;
+  /** HELD (deposit not yet in), CONFIRMED, IN_HOUSE… */
+  status?: string;
   /** Rooms already given, kept as the starting choice. */
   keep?: { reservationRoomId: string; roomId: string }[];
 }
@@ -75,6 +78,11 @@ function PaymentFields({ on, setOn, amount, setAmount, method, setMethod, refere
       )}
     </div>
   );
+}
+
+/** The guest's bill as it stands — unnumbered, "not a receipt". Print it any time before they pay. */
+export function printBill(reservationId: string) {
+  void printDoc(`/v1/admin/reservations/${reservationId}/statement`);
 }
 
 /** The newest valid document of a kind for this booking (to offer "print" right away). */
@@ -151,16 +159,22 @@ export function CheckInDialog({ stay, open, onClose, onDone }: { stay: StayRef |
   const opts = useQuery({ queryKey: ['desk-options', stay?.id], queryFn: () => get<RoomOption[]>(`/desk/reservations/${stay!.id}/rooms`), enabled: open && !!stay });
   const [allowDirty, setAllowDirty] = useState(false);
   const balance = stay ? BigInt(stay.balanceMinor) : 0n;
-  const [pay, setPay] = useState(true);
+  const [settle, setSettle] = useState<'NOW' | 'LATER'>('NOW');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('MOBILE_MONEY');
   const [reference, setReference] = useState('');
   const [doc, setDoc] = useState({ idDocType: 'National ID', idDocNumber: '', nationality: '' });
+  const held = stay?.status === 'HELD';
+  const canPay = can('payments:record');
+  // No payment taken here means the guest settles on the way out.
+  const pay = settle === 'NOW' && canPay && balance > 0n;
+  const later = balance > 0n && !pay;
+  const blockedHeld = held && later && !can('bookings:write');
 
   useEffect(() => {
     if (!open || !stay) return;
     setAmount(major(balance, stay.currency));
-    setPay(balance > 0n);
+    setSettle('NOW');
     setReference('');
     setAllowDirty(false);
     setDoc({ idDocType: 'National ID', idDocNumber: '', nationality: '' });
@@ -193,13 +207,16 @@ export function CheckInDialog({ stay, open, onClose, onDone }: { stay: StayRef |
 
   const m = useMutation({
     mutationFn: () => {
-      const payment = pay && balance > 0n && can('payments:record') ? { amount: toMinorStr(amount, stay!.currency), method, reference: reference || undefined } : undefined;
+      const payment = pay ? { amount: toMinorStr(amount, stay!.currency), method, reference: reference || undefined } : undefined;
       if (payment && !payment.amount) throw new Error('Enter the amount taken');
-      return post(`/desk/reservations/${stay!.id}/check-in`, { assignments, allowDirty, payment, idDocType: doc.idDocNumber ? doc.idDocType : undefined, idDocNumber: doc.idDocNumber || undefined, nationality: doc.nationality || undefined });
+      return post(`/desk/reservations/${stay!.id}/check-in`, { assignments, allowDirty, payment, payLater: later, idDocType: doc.idDocNumber ? doc.idDocType : undefined, idDocNumber: doc.idDocNumber || undefined, nationality: doc.nationality || undefined });
     },
     onSuccess: async () => {
-      const receipt = pay && balance > 0n ? await latest(stay!.id, 'RECEIPT') : null;
-      toast.success(`${stay!.guest.name.split(' ')[0]} is in. Welcome to Reberon.`, receipt ? { description: `Receipt ${receipt.number}`, duration: 12000, action: { label: 'Print receipt', onClick: () => printDocument(receipt.id) } } : undefined);
+      const receipt = pay ? await latest(stay!.id, 'RECEIPT') : null;
+      const first = stay!.guest.name.split(' ')[0];
+      if (receipt) toast.success(`${first} is in. Welcome to Reberon.`, { description: `Receipt ${receipt.number}`, duration: 12000, action: { label: 'Print receipt', onClick: () => printDocument(receipt.id) } });
+      else if (later) toast.success(`${first} is in — pays ${money(balance, stay!.currency)} at check-out.`, { description: 'Print the bill now or any time from the desk.', duration: 12000, action: { label: 'Print bill', onClick: () => printBill(stay!.id) } });
+      else toast.success(`${first} is in. Welcome to Reberon.`);
       onDone();
     },
     onError: (e) => toast.error(errMsg(e)),
@@ -212,7 +229,7 @@ export function CheckInDialog({ stay, open, onClose, onDone }: { stay: StayRef |
       drawer
       title={stay ? `Check in ${stay.guest.name}` : 'Check in'}
       description={stay && <span><span className="font-mono">{stay.code}</span> · {dateRange(stay.arrival, stay.departure)} · {stay.adults + stay.children} guest{stay.adults + stay.children > 1 ? 's' : ''}</span>}
-      footer={<><Button variant="ghost" size="lg" onClick={onClose}>Not yet</Button><Button variant="primary" size="touch" icon={<LogIn className="size-5" />} loading={m.isPending} disabled={!complete || (dirtyChosen && !allowDirty)} onClick={() => m.mutate()}>Check in</Button></>}
+      footer={<><Button variant="ghost" size="lg" onClick={onClose}>Not yet</Button><Button variant="primary" size="touch" icon={<LogIn className="size-5" />} loading={m.isPending} disabled={!complete || (dirtyChosen && !allowDirty) || blockedHeld} onClick={() => m.mutate()}>{later ? 'Check in · pay later' : 'Check in'}</Button></>}
     >
       <div className="grid gap-6">
         <section className="grid gap-3">
@@ -222,15 +239,32 @@ export function CheckInDialog({ stay, open, onClose, onDone }: { stay: StayRef |
           {dirtyChosen && <Switch label="Check in before cleaning is finished" hint="Housekeeping will be told the guest is already in." checked={allowDirty} onChange={setAllowDirty} />}
         </section>
 
-        {can('payments:record') && stay && (
+        {stay && (
           <section className="grid gap-3">
-            <p className="font-semibold">2 · Payment</p>
-            <PaymentFields on={pay} setOn={setPay} amount={amount} setAmount={setAmount} method={method} setMethod={setMethod} reference={reference} setReference={setReference} balance={balance} currency={stay.currency} />
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold">2 · Payment</p>
+              {balance > 0n && <Button size="sm" variant="ghost" icon={<FileText className="size-3.5" />} onClick={() => printBill(stay.id)}>Print bill</Button>}
+            </div>
+            {balance > 0n && canPay && (
+              <Chips value={settle} onChange={setSettle} items={[['NOW', 'Pay now'], ['LATER', 'Pay at check-out']] as const} />
+            )}
+            {pay ? (
+              <PaymentFields on required amount={amount} setAmount={setAmount} method={method} setMethod={setMethod} reference={reference} setReference={setReference} balance={balance} currency={stay.currency} setOn={() => undefined} />
+            ) : balance > 0n ? (
+              <div className="grid gap-1.5 rounded-2xl border border-line p-4 text-[13px]">
+                <div className="flex items-baseline justify-between gap-3"><span className="font-semibold">To pay at check-out</span><span className="text-[1.2rem] font-semibold tabular">{money(balance, stay.currency)}</span></div>
+                <p className="text-fg-muted">The guest gets a bill now and pays before leaving — a receipt is issued for every payment, and anything they add during the stay goes on the same bill.</p>
+                {held && !blockedHeld && <p className="text-warning">This booking was still waiting for its deposit. Checking in confirms it without one.</p>}
+                {blockedHeld && <p className="text-danger">This booking still needs its deposit. Ask a manager to check the guest in to pay later, or take the deposit.</p>}
+              </div>
+            ) : (
+              <p className="rounded-2xl border border-line p-4 text-[13px] font-medium text-success">Already paid in full.</p>
+            )}
           </section>
         )}
 
         <section className="grid gap-3">
-          <p className="font-semibold">{can('payments:record') ? '3' : '2'} · Identity <span className="font-normal text-fg-muted">(optional)</span></p>
+          <p className="font-semibold">3 · Identity <span className="font-normal text-fg-muted">(optional)</span></p>
           <div className="grid items-start gap-3 sm:grid-cols-2">
             <TextInput label="Document" value={doc.idDocType} onChange={(e) => setDoc({ ...doc, idDocType: e.target.value })} placeholder="National ID, passport…" />
             <TextInput label="Number" value={doc.idDocNumber} onChange={(e) => setDoc({ ...doc, idDocNumber: e.target.value })} hint="Stored encrypted; only the last 4 are shown" autoComplete="off" />
@@ -263,8 +297,10 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
   const [reason, setReason] = useState('');
   const [score, setScore] = useState<'GOOD' | 'OK' | 'BAD' | null>(null);
   const [comment, setComment] = useState('');
+  const [done, setDone] = useState<{ receipt: { id: string; number: string } | null; invoice: { id: string; number: string } | null } | null>(null);
   useEffect(() => {
     if (!open || !stay) return;
+    setDone(null);
     setAmount(major(balance, stay.currency));
     setReference('');
     setWriteOff(false);
@@ -283,9 +319,11 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
       return post(`/desk/reservations/${stay!.id}/check-out`, { payment, writeOffReason: writeOff ? reason : undefined, feedback: score ? { score, comment: comment || undefined } : undefined });
     },
     onSuccess: async () => {
-      const invoice = await latest(stay!.id, 'INVOICE');
-      toast.success(`${stay!.guest.name.split(' ')[0]} has checked out. The room is on the cleaning list.`, invoice ? { description: `Invoice ${invoice.number}`, duration: 15000, action: { label: 'Print invoice', onClick: () => printDocument(invoice.id) } } : undefined);
-      onDone();
+      const paid = balance > 0n && !writeOff;
+      const [invoice, receipt] = await Promise.all([latest(stay!.id, 'INVOICE'), paid ? latest(stay!.id, 'RECEIPT') : Promise.resolve(null)]);
+      toast.success(`${stay!.guest.name.split(' ')[0]} has checked out. The room is on the cleaning list.`);
+      if (invoice || receipt) setDone({ invoice, receipt });
+      else onDone();
     },
     onError: (e) => toast.error(errMsg(e)),
   });
@@ -317,6 +355,28 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
     return () => publishCustomerView(null);
   }, [open, stay, d.data, shown, balance, writeOff, amount, method]);
 
+  if (done) {
+    return (
+      <Dialog open={open} onClose={onDone} drawer title={stay ? `${stay.guest.name} has checked out` : 'Checked out'} footer={<Button variant="primary" size="touch" onClick={onDone}>Done</Button>}>
+        <div className="grid gap-4">
+          <p className="flex items-center gap-2 text-[14px] font-medium text-success"><CheckCircle2 className="size-5" /> Bill settled. Hand the guest their papers:</p>
+          {done.receipt && (
+            <button type="button" onClick={() => printDocument(done.receipt!.id)} className="flex items-center justify-between gap-3 rounded-2xl border border-line-strong px-4 py-3 text-left hover:border-fg/40">
+              <span><b className="block">Receipt {done.receipt.number}</b><span className="text-[12.5px] text-fg-muted">For the payment just taken</span></span>
+              <Printer className="size-5 text-fg-muted" />
+            </button>
+          )}
+          {done.invoice && (
+            <button type="button" onClick={() => printDocument(done.invoice!.id)} className="flex items-center justify-between gap-3 rounded-2xl border border-line-strong px-4 py-3 text-left hover:border-fg/40">
+              <span><b className="block">Invoice {done.invoice.number}</b><span className="text-[12.5px] text-fg-muted">The final bill — every charge and every payment</span></span>
+              <Printer className="size-5 text-fg-muted" />
+            </button>
+          )}
+        </div>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open={open}
@@ -328,7 +388,10 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
     >
       <div className="grid gap-6">
         <section className="grid gap-2">
-          <p className="font-semibold">The bill</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-semibold">The bill</p>
+            {stay && <Button size="sm" variant="ghost" icon={<FileText className="size-3.5" />} onClick={() => printBill(stay.id)}>Print bill</Button>}
+          </div>
           {d.isLoading && <Skeleton className="h-28" />}
           {d.data && (
             <ul className="divide-y divide-line rounded-2xl border border-line text-[13px]">

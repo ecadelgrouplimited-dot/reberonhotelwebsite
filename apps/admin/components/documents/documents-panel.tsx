@@ -347,7 +347,7 @@ export function DocumentsPanel({ reservationId, status, onChanged }: { reservati
       actions={
         <span className="flex gap-2">
           <Button size="sm" icon={<FileText className="size-3.5" />} onClick={() => window.open(`/v1/admin/reservations/${reservationId}/statement`, '_blank', 'noopener')}>
-            Statement
+            Guest bill
           </Button>
           {can('receipts:issue') && !hasInvoice && ['IN_HOUSE', 'CHECKED_OUT', 'NO_SHOW', 'CANCELLED'].includes(status) && (
             <Button size="sm" variant="dark" loading={invoice.isPending} onClick={() => invoice.mutate()}>

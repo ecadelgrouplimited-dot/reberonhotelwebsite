@@ -488,12 +488,19 @@ export class DeskService {
     const today = hotelToday();
     const pre = await this.prisma.reservation.findUnique({ where: { id } });
     if (!pre) throw notFound('Reservation');
-    if (pre.status !== 'CONFIRMED') throw badRequest(pre.status === 'HELD' ? 'This booking is still waiting for its deposit. Take a payment first.' : `A ${pre.status.toLowerCase().replace('_', ' ')} booking cannot be checked in`);
+    if (pre.status !== 'CONFIRMED' && pre.status !== 'HELD') throw badRequest(`A ${pre.status.toLowerCase().replace('_', ' ')} booking cannot be checked in`);
     if (iso(pre.arrival) > today) throw badRequest(`This guest arrives on ${iso(pre.arrival)}`);
     if (iso(pre.departure) <= today) throw badRequest('The stay has already ended. Mark it a no-show or change the dates.');
     if (body.payment) {
       if (!has(actor, 'payments:record')) throw forbidden('You cannot take payments');
       await this.booking.recordPayment(id, body.payment, actor);
+    }
+    // Still waiting for a deposit: "pay at check-out" confirms it now; the whole bill is settled on the way out.
+    const now = body.payment ? await this.prisma.reservation.findUnique({ where: { id }, select: { status: true } }) : pre;
+    if (now?.status === 'HELD') {
+      if (!body.payLater) throw badRequest('This booking is still waiting for its deposit. Take a payment, or choose “pay at check-out”.');
+      if (!has(actor, 'bookings:write')) throw forbidden('You cannot confirm a booking without its deposit');
+      await this.booking.confirmHeld(id, 'checked in — pays at check-out', actor);
     }
     const numbers = await this.prisma.$transaction(async (tx) => {
       const r = await this.lock(tx, id);
@@ -512,10 +519,11 @@ export class DeskService {
       if (body.idDocNumber) Object.assign(guest, { idDocNumberEnc: seal(body.idDocNumber), idDocLast4: last4(body.idDocNumber) });
       if (Object.keys(guest).length) await tx.contact.update({ where: { id: r.contactId }, data: guest });
       const nums = rooms.map((x) => x.number).sort().join(', ');
-      await this.booking.change(tx, id, 'checked_in', `Checked in — room${rooms.length > 1 ? 's' : ''} ${nums}${body.allowDirty && rooms.some((x) => x.hkStatus === 'VACANT_DIRTY') ? ' (before cleaning)' : ''}`, actor.id);
+      const owes = r.totalMinor > r.paidMinor;
+      await this.booking.change(tx, id, 'checked_in', `Checked in — room${rooms.length > 1 ? 's' : ''} ${nums}${body.allowDirty && rooms.some((x) => x.hkStatus === 'VACANT_DIRTY') ? ' (before cleaning)' : ''}${body.payLater && owes ? ` — pays ${this.booking.money(r.totalMinor - r.paidMinor, r.currency)} at check-out` : ''}`, actor.id);
       return nums;
     });
-    await this.audit.record({ actor, action: 'desk.check_in', entityType: 'Reservation', entityId: id, summary: `Checked in ${pre.code} to ${numbers}` });
+    await this.audit.record({ actor, action: 'desk.check_in', entityType: 'Reservation', entityId: id, summary: `Checked in ${pre.code} to ${numbers}${body.payLater ? ' (pays at check-out)' : ''}` });
     return this.booking.detail(id);
   }
 
@@ -558,7 +566,7 @@ export class DeskService {
       return { r, early };
     });
     // The numbered final bill, ready to print at the desk.
-    await this.documents.invoice(id, actor).catch((e) => this.log.error(`invoice for ${pre.code}: ${(e as Error).message}`));
+    await this.documents.invoice(id, actor, undefined, { refresh: true }).catch((e) => this.log.error(`invoice for ${pre.code}: ${(e as Error).message}`));
     await this.audit.record({ actor, action: 'desk.check_out', entityType: 'Reservation', entityId: id, summary: `Checked out ${pre.code}${out.early ? ' (early)' : ''}` });
 
     // 1. Immediate notification to the Client (Guest) via Email / SMS / WhatsApp

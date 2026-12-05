@@ -48,6 +48,7 @@ import {
   CheckInDialog,
   CheckOutDialog,
   FolioChargeDialog,
+  printBill,
   MoveRoomDialog,
   type StayRef,
 } from '@/components/house/desk-dialogs';
@@ -489,7 +490,7 @@ export default function DeskPage() {
                           menu.open(
                             e,
                             [
-                              ...((tab === 'arrivals' || tab === 'late') && s.status === 'CONFIRMED' ? ([{ label: 'Check in', icon: LogIn, onSelect: () => setDialog({ kind: 'in', stay: toStayRef(s) }) }] as MenuItem[]) : []),
+                              ...((tab === 'arrivals' || tab === 'late') && (s.status === 'CONFIRMED' || s.status === 'HELD') ? ([{ label: s.status === 'HELD' ? 'Check in (pay later)' : 'Check in', icon: LogIn, onSelect: () => setDialog({ kind: 'in', stay: toStayRef(s) }) }] as MenuItem[]) : []),
                               ...(s.status === 'IN_HOUSE' ? ([{ label: 'Check out', icon: LogOut, onSelect: () => setDialog({ kind: 'out', stay: toStayRef(s) }) }] as MenuItem[]) : []),
                               ...(s.status === 'HELD' ? ([{ label: 'Take deposit', icon: Receipt, onSelect: () => setDialog({ kind: 'charge', stay: toStayRef(s) }) }] as MenuItem[]) : []),
                               ...(['CONFIRMED', 'IN_HOUSE'].includes(s.status) ? ([{ label: 'Folio / take payment', icon: Receipt, onSelect: () => setDialog({ kind: 'charge', stay: toStayRef(s) }) }] as MenuItem[]) : []),
@@ -501,6 +502,7 @@ export default function DeskPage() {
                               ...(tab === 'late' && s.status === 'CONFIRMED'
                                 ? ([{ label: 'Mark no-show…', icon: UserX, danger: true, onSelect: async () => (await confirm({ title: `Mark ${s.guest.name} as no-show?`, body: 'Assigned rooms return to inventory.', confirm: 'Mark no-show', danger: true })) && noShow.mutate(s) }] as MenuItem[])
                                 : []),
+                              ...(['CONFIRMED', 'HELD', 'IN_HOUSE'].includes(s.status) ? ([{ label: 'Print bill', icon: SI.FileText, onSelect: () => printBill(s.id) }] as MenuItem[]) : []),
                               { label: 'Registration card', icon: SI.IdCard, onSelect: () => void printDoc(`/v1/admin/desk/reservations/${s.id}/registration-card?autoprint=1`) },
                               { kind: 'separator' },
                               ...bookingItems(s, router.push),
@@ -633,7 +635,7 @@ export default function DeskPage() {
                         )}
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1">
-                            {(tab === 'arrivals' || tab === 'late') && s.status === 'CONFIRMED' && (
+                            {(tab === 'arrivals' || tab === 'late') && (s.status === 'CONFIRMED' || s.status === 'HELD') && (
                               <Button
                                 size="sm"
                                 variant="primary"
@@ -682,6 +684,11 @@ export default function DeskPage() {
                                 }}
                               >
                                 No-Show
+                              </Button>
+                            )}
+                            {s.status === 'IN_HOUSE' && balance > 0n && (
+                              <Button size="sm" variant="ghost" icon={<SI.FileText className="size-3.5" />} onClick={() => printBill(s.id)} title="Print the guest's bill as it stands (not a receipt)">
+                                Bill
                               </Button>
                             )}
                             {(tab === 'inHouse' || tab === 'departures') && s.status === 'IN_HOUSE' && (

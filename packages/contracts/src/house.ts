@@ -31,6 +31,8 @@ export const zCheckInInput = z.object({
   assignments: zAssignRoomsInput.shape.assignments.optional(),
   allowDirty: z.boolean().default(false),
   payment: zPaymentTaken.optional(),
+  /** Check in now and settle the whole bill at check-out (confirms a booking still waiting for its deposit). */
+  payLater: z.boolean().default(false),
   idDocType: optText(40),
   idDocNumber: optText(60),
   nationality: optText(60),

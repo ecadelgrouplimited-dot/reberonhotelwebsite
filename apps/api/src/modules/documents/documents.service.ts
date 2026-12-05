@@ -214,15 +214,22 @@ export class DocumentsService {
   }
 
   /** The numbered final bill (at check-out, or on request once the stay is over). */
-  async invoice(reservationId: string, actor: { id: string; name: string } | null, issuedAt?: Date) {
+  async invoice(reservationId: string, actor: { id: string; name: string } | null, issuedAt?: Date, opts: { refresh?: boolean } = {}) {
     const existing = await this.prisma.issuedDocument.findFirst({ where: { reservationId, kind: 'INVOICE', voidedAt: null } });
-    if (existing) return existing;
+    if (existing && !opts.refresh) return existing;
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Reservation" WHERE id = ${reservationId}::uuid FOR UPDATE`;
       const again = await tx.issuedDocument.findFirst({ where: { reservationId, kind: 'INVOICE', voidedAt: null } });
-      if (again) return again;
+      if (again && !opts.refresh) return again;
       const { c, data, chargesTotal } = await this.billData(tx, reservationId, 'Invoice', actor?.name ?? null);
-      if (!['IN_HOUSE', 'CHECKED_OUT', 'NO_SHOW', 'CANCELLED'].includes(c.r.status)) throw badRequest('An invoice is issued at check-out. Print a statement before that.');
+      // At check-out the invoice must be the final bill: one issued earlier in the stay is replaced if charges changed since.
+      if (again) {
+        if (again.amountMinor === chargesTotal) return again;
+        await tx.issuedDocument.update({ where: { id: again.id }, data: { voidedAt: new Date(), voidedById: actor?.id ?? null, voidReason: 'The bill changed after this invoice — replaced at check-out' } });
+        data.note = `Replaces ${again.number}.`;
+        return this.create(tx, 'INVOICE', { reservationId, currency: c.r.currency, amountMinor: chargesTotal, issuedTo: c.issuedTo, data, issuedById: actor?.id ?? null, issuedAt, isSeed: c.r.isSeed, replacesId: again.id });
+      }
+      if (!['IN_HOUSE', 'CHECKED_OUT', 'NO_SHOW', 'CANCELLED'].includes(c.r.status)) throw badRequest('An invoice is issued at check-out. Print the guest bill before that.');
       return this.create(tx, 'INVOICE', { reservationId, currency: c.r.currency, amountMinor: chargesTotal, issuedTo: c.issuedTo, data, issuedById: actor?.id ?? null, issuedAt, isSeed: c.r.isSeed });
     });
   }
@@ -383,7 +390,7 @@ export class DocumentsService {
 
   /** An unnumbered statement of the live bill: "not a receipt". */
   async statement(reservationId: string, paper: Paper) {
-    const { c, data } = await this.prisma.$transaction((tx) => this.billData(tx, reservationId, 'Statement of account', null));
+    const { c, data } = await this.prisma.$transaction((tx) => this.billData(tx, reservationId, 'Guest bill', null));
     const nonce = randomBytes(12).toString('base64');
     return {
       nonce,
