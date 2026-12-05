@@ -1624,6 +1624,8 @@ model PosOutlet {
 
   categories PosCategory[]
   orders     PosOrder[]
+  tickets    PosTicket[]
+  tables     PosTable[]
 }
 
 model PosCategory {
@@ -1694,6 +1696,8 @@ model PosOrder {
   items  PosOrderItem[]
   /// A split bill: each part paid by its own method (empty when one method paid it all)
   payments PosPayment[]
+  /// Kitchen/bar tickets (KOTs): one per round per station, each cooked and tracked on its own
+  tickets  PosTicket[]
 
   @@index([outletId, createdAt])
   @@index([status])
@@ -1712,13 +1716,46 @@ model PosTable {
   sortOrder Int      @default(10)
   isActive  Boolean  @default(true)
   notes     String?
+  /// The outlet this table is served from (its till lists it first); null = worked out from the area
+  outletId  String?  @db.Uuid
   isSeed    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   orders PosOrder[]
+  outlet PosOutlet? @relation(fields: [outletId], references: [id], onDelete: SetNull)
 
   @@index([isActive, sortOrder])
+}
+
+/// A kitchen/bar ticket (KOT): the lines of one round that one station prepares. A bill can have
+/// many; each moves New → Cooking → Ready → Served on its own, with who did each step.
+model PosTicket {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  orderId       String         @db.Uuid
+  /// The station that prepares it (the outlet of its items' menu)
+  outletId      String         @db.Uuid
+  /// 1, 2, 3… on this bill
+  seq           Int
+  round         Int            @default(1)
+  status        PosOrderStatus @default(PENDING)
+  sentByName    String?
+  startedById   String?        @db.Uuid
+  startedByName String?
+  startedAt     DateTime?
+  readyByName   String?
+  readyAt       DateTime?
+  servedByName  String?
+  servedAt      DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  order  PosOrder       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  outlet PosOutlet      @relation(fields: [outletId], references: [id])
+  items  PosOrderItem[]
+
+  @@unique([orderId, seq])
+  @@index([status, outletId])
 }
 
 /// One part of a split POS payment (e.g. UGX 30,000 cash + UGX 45,000 Mobile Money)
@@ -1749,9 +1786,12 @@ model PosOrderItem {
   /// Who rang this line in, and at which till/outlet (a chef can add a drink from the bar menu)
   addedByName    String?
   addedAtOutlet  String?
+  /// The kitchen/bar ticket (KOT) this line was sent on
+  ticketId       String? @db.Uuid
 
-  order PosOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  item  PosItem  @relation(fields: [itemId], references: [id])
+  order  PosOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item   PosItem    @relation(fields: [itemId], references: [id])
+  ticket PosTicket? @relation(fields: [ticketId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
 }

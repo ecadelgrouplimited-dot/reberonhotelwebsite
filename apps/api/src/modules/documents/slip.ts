@@ -49,16 +49,17 @@ export interface PosOrderForSlip {
  * Kitchen/bar ticket or bill. `last`: only the last N items (time-ordered ids) — the ticket
  * for items just added to an open order.
  */
-export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null } = {}): SlipDTO {
+export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null; ticket?: { seq: number; round: number } } = {}): SlipDTO {
   const paid = Boolean(o.documentId || o.folioLineId);
   const items = [...o.items].sort((a, b) => (a.id < b.id ? -1 : 1));
   const shown = opts.last && opts.last > 0 && opts.last < items.length ? items.slice(-opts.last) : items;
-  const added = shown.length < items.length;
+  const added = !opts.ticket && shown.length < items.length;
+  const kot = opts.ticket ? `KOT ${opts.ticket.seq}${opts.ticket.round > 1 ? ` · ROUND ${opts.ticket.round}` : ''}` : null;
   const where = o.tableOrRoom || 'Counter / walk-in';
   const lines: SlipLine[] = [];
   if (kind === 'KOT') {
     lines.push(
-      { t: 'text', text: added ? 'ADDED TO ORDER' : 'KITCHEN / BAR TICKET', align: 'center', bold: true },
+      { t: 'text', text: kot ?? (added ? 'ADDED TO ORDER' : 'KITCHEN / BAR TICKET'), align: 'center', bold: true },
       { t: 'text', text: o.outlet.deviceStation || o.outlet.name, align: 'center' },
       { t: 'rule' },
       { t: 'text', text: where, align: 'center', bold: true, big: true },
@@ -73,7 +74,7 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
     }
     if (o.notes && !added) lines.push({ t: 'rule' }, { t: 'text', text: `Note: ${o.notes}`, bold: true });
     lines.push({ t: 'rule' });
-    return { kind: 'KOT', title: `${o.orderNumber} · ${added ? 'Added items' : 'Kitchen ticket'}`, station: o.outlet.deviceStation, outletId: o.outlet.id, cash: false, lines };
+    return { kind: 'KOT', title: `${o.orderNumber} · ${kot ?? (added ? 'Added items' : 'Kitchen ticket')}`, station: o.outlet.deviceStation, outletId: o.outlet.id, cash: false, lines };
   }
 
   lines.push(...hotelHead(hotel), { t: 'blank' });

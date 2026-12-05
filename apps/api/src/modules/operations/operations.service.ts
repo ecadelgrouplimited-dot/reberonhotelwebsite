@@ -81,6 +81,17 @@ import { BRAND, docFooter, docShell, esc, letterhead, loadHotel, TEAR_FEED_HTML 
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { barcodeDto, describeCodes, posBarcodes, setInventoryBarcodes, setPosBarcodes } from './barcodes.js';
 
+/** Everything a bill's DTO needs: its outlet, lines, split parts and kitchen tickets. */
+const ORDER_INCLUDE = {
+  outlet: true,
+  items: true,
+  payments: true,
+  tickets: { include: { outlet: { select: { name: true } } }, orderBy: { seq: 'asc' } },
+} as const;
+
+/** How far along a ticket is; a bill is as far along as its least-advanced ticket. */
+const STAGE: Record<string, number> = { PENDING: 0, PREPARING: 1, READY: 2, COMPLETED: 3 };
+
 @Injectable()
 export class OperationsService {
   constructor(
@@ -164,7 +175,7 @@ export class OperationsService {
           { settledAt: { gte: since } },
         ],
       },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
       orderBy: { createdAt: 'desc' },
       take: 400,
     });
@@ -220,6 +231,7 @@ export class OperationsService {
       sortOrder: t.sortOrder,
       isActive: t.isActive,
       notes: t.notes,
+      outletId: t.outletId ?? null,
       openBills: t.orders
         .filter((o) => !o.settledAt && !o.documentId && !o.folioLineId && o.totalMinor > 0n)
         .map((o) => ({
@@ -385,6 +397,23 @@ export class OperationsService {
       servedById: r.servedById ?? null,
       servedByName: r.servedByName,
       tableId: r.tableId ?? null,
+      tickets: (r.tickets ?? []).map((t: any) => ({
+        id: t.id,
+        seq: t.seq,
+        round: t.round,
+        outletId: t.outletId,
+        outletName: t.outlet?.name ?? '',
+        status: t.status,
+        itemIds: r.items.filter((i: any) => i.ticketId === t.id).map((i: any) => i.id),
+        sentByName: t.sentByName ?? null,
+        startedByName: t.startedByName ?? null,
+        startedAt: t.startedAt?.toISOString() ?? null,
+        readyByName: t.readyByName ?? null,
+        readyAt: t.readyAt?.toISOString() ?? null,
+        servedByName: t.servedByName ?? null,
+        servedAt: t.servedAt?.toISOString() ?? null,
+        createdAt: t.createdAt.toISOString(),
+      })),
       payments: (r.payments ?? [])
         .slice()
         .sort((a: any, b: any) => +a.createdAt - +b.createdAt)
@@ -610,7 +639,7 @@ export class OperationsService {
           })),
         },
       },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
 
     // Auto-decrement inventory for items linked to stock SKUs
@@ -648,7 +677,9 @@ export class OperationsService {
       summary: `${outlet.name} order ${orderNumber} (${settleNow ? input.paymentMethod : 'OPEN TAB'})`,
     });
 
-    return this.mapOrder(created);
+    await this.sendTickets(created.id, actor, { servedAtCounter: settleNow || input.status === 'COMPLETED' });
+    await this.syncOrderStatus(created.id);
+    return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: created.id }, include: ORDER_INCLUDE }));
   }
 
   /**
@@ -679,7 +710,7 @@ export class OperationsService {
   ): Promise<PosOrderDTO> {
     const existing = await this.prisma.posOrder.findUnique({
       where: { id: orderId },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
     if (!existing) throw notFound('POS Order');
     if (existing.status === 'CANCELLED') throw badRequest('Cannot add items to a cancelled order');
@@ -746,7 +777,7 @@ export class OperationsService {
           })),
         },
       },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
 
     for (const l of newLines) {
@@ -783,7 +814,9 @@ export class OperationsService {
       summary: `Round ${round}: ${actor.name} added ${newLines.length} item(s) to ${existing.orderNumber} (${existing.servedByName ?? 'unassigned'}'s bill) from ${addingOutlet?.name ?? existing.outlet.name}`,
     });
 
-    return this.mapOrder(updated);
+    await this.sendTickets(orderId, actor);
+    await this.syncOrderStatus(orderId);
+    return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE }));
   }
 
   async settleOrder(
@@ -795,7 +828,7 @@ export class OperationsService {
   ): Promise<PosOrderDTO> {
     const order = await this.prisma.posOrder.findUnique({
       where: { id: orderId },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
     if (!order) throw notFound('POS Order');
     if (order.status === 'CANCELLED') throw badRequest('Cannot settle a cancelled order');
@@ -895,10 +928,18 @@ export class OperationsService {
         folioLineId,
         documentId,
         settledAt: new Date(),
-        ...(opts.keepStatus ? {} : { status: 'COMPLETED' as const }),
+        // The kitchen tickets say how far the food is; paying doesn't serve it.
+        ...(opts.keepStatus || order.tickets.length ? {} : { status: 'COMPLETED' as const }),
       },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
+
+    // Paying closes the bar's side (the drinks were handed over with the tab); kitchen food keeps cooking.
+    await this.prisma.posTicket.updateMany({
+      where: { orderId, status: { in: ['PENDING', 'PREPARING', 'READY'] }, outlet: { type: { not: 'KITCHEN' } } },
+      data: { status: 'COMPLETED', servedAt: new Date(), servedByName: actor.name },
+    });
+    await this.syncOrderStatus(orderId);
 
     await this.audit.record({
       actor,
@@ -909,7 +950,7 @@ export class OperationsService {
       after: isSplit ? { split: parts.map((p) => ({ method: p.method, amountMinor: p.amountMinor.toString(), reference: p.reference ?? null })) } : undefined,
     });
 
-    return this.mapOrder(updated);
+    return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE }));
   }
 
   /**
@@ -1037,10 +1078,11 @@ export class OperationsService {
       input.discountMinor !== undefined ? BigInt(input.discountMinor) : existing.discountMinor;
     const nextTotal = nextSubtotal > nextDiscount ? nextSubtotal - nextDiscount : 0n;
 
-    const attribution = new Map<string, { round: number; addedByName: string | null; addedAtOutlet: string | null }[]>();
+    const attribution = new Map<string, { round: number; addedByName: string | null; addedAtOutlet: string | null; ticketId: string | null }[]>();
+    const nextRound = existing.items.reduce((m, i) => Math.max(m, i.round ?? 1), 0) + 1;
     for (const i of existing.items) {
       const q = attribution.get(i.itemId) ?? [];
-      q.push({ round: i.round ?? 1, addedByName: i.addedByName ?? null, addedAtOutlet: i.addedAtOutlet ?? null });
+      q.push({ round: i.round ?? 1, addedByName: i.addedByName ?? null, addedAtOutlet: i.addedAtOutlet ?? null, ticketId: i.ticketId ?? null });
       attribution.set(i.itemId, q);
     }
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -1071,16 +1113,18 @@ export class OperationsService {
                       unitPriceMinor: l.unitPriceMinor,
                       totalMinor: l.totalMinor,
                       notes: l.notes,
-                      round: was?.round ?? 1,
+                      // A line added while editing is new food: its own round and its own ticket.
+                      round: was?.round ?? nextRound,
                       addedByName: was ? was.addedByName : actor.name,
                       addedAtOutlet: was ? was.addedAtOutlet : existing.outlet.name,
+                      ticketId: was?.ticketId ?? null,
                     };
                   }),
                 },
               }
             : {}),
         },
-        include: { outlet: true, items: true, payments: true },
+        include: ORDER_INCLUDE,
       });
     });
 
@@ -1092,7 +1136,13 @@ export class OperationsService {
       summary: `Updated open POS bill ${existing.orderNumber} (${updated.tableOrRoom || 'Counter'} · served by ${updated.servedByName || '—'}; edited by ${actor.name})`,
     });
 
-    return this.mapOrder(updated);
+    if (replacementLines) {
+      // Tickets whose lines were all taken off go; new lines go to the kitchen as a new ticket.
+      await this.prisma.posTicket.deleteMany({ where: { orderId, items: { none: {} } } });
+      await this.sendTickets(orderId, actor);
+      await this.syncOrderStatus(orderId);
+    }
+    return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE }));
   }
 
   /**
@@ -1155,6 +1205,82 @@ export class OperationsService {
     return { transferredCount: openBills.length, toStaffName: to.name };
   }
 
+  /**
+   * Lines not yet on a ticket go to the kitchen/bar: one ticket per round per station (the outlet
+   * whose menu the item is on), so the chef gets each round as its own KOT. `served`: a counter sale
+   * handed over at once (not for the kitchen).
+   */
+  private async sendTickets(orderId: string, actor: AuthUser, opts: { servedAtCounter?: boolean; status?: string } = {}) {
+    const loose = await this.prisma.posOrderItem.findMany({
+      where: { orderId, ticketId: null },
+      select: { id: true, round: true, item: { select: { category: { select: { outlet: { select: { id: true, type: true } } } } } } },
+    });
+    if (!loose.length) return;
+    const groups = new Map<string, { round: number; outletId: string; kitchen: boolean; ids: string[] }>();
+    for (const l of loose) {
+      const o = l.item.category.outlet;
+      const key = `${l.round}:${o.id}`;
+      const g = groups.get(key) ?? { round: l.round, outletId: o.id, kitchen: o.type === 'KITCHEN', ids: [] };
+      g.ids.push(l.id);
+      groups.set(key, g);
+    }
+    let seq = (await this.prisma.posTicket.aggregate({ where: { orderId }, _max: { seq: true } }))._max.seq ?? 0;
+    const now = new Date();
+    for (const g of [...groups.values()].sort((a, b) => a.round - b.round)) {
+      const status = (opts.status ?? (opts.servedAtCounter && !g.kitchen ? 'COMPLETED' : 'PENDING')) as 'PENDING';
+      const t = await this.prisma.posTicket.create({
+        data: {
+          orderId,
+          outletId: g.outletId,
+          seq: ++seq,
+          round: g.round,
+          status,
+          sentByName: actor.name,
+          ...(status === ('COMPLETED' as string) ? { servedAt: now, servedByName: actor.name } : {}),
+        },
+      });
+      await this.prisma.posOrderItem.updateMany({ where: { id: { in: g.ids } }, data: { ticketId: t.id } });
+    }
+  }
+
+  /** A bill is as far along as its least-advanced ticket (a void bill stays void). */
+  private async syncOrderStatus(orderId: string) {
+    const o = await this.prisma.posOrder.findUnique({ where: { id: orderId }, select: { status: true, tickets: { select: { status: true } } } });
+    if (!o || o.status === 'CANCELLED') return;
+    const live = o.tickets.filter((t) => t.status !== 'CANCELLED');
+    if (!live.length) return;
+    const least = live.reduce((m, t) => (STAGE[t.status]! < STAGE[m]! ? t.status : m), 'COMPLETED' as string);
+    if (least !== o.status) await this.prisma.posOrder.update({ where: { id: orderId }, data: { status: least as 'PENDING' } });
+  }
+
+  /** One kitchen ticket moves on (Start → Ready → Served), with who did it. */
+  async updateTicketStatus(ticketId: string, status: 'PENDING' | 'PREPARING' | 'READY' | 'COMPLETED', actor: AuthUser): Promise<PosOrderDTO> {
+    const t = await this.prisma.posTicket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, orderNumber: true, status: true, tableOrRoom: true } }, outlet: { select: { name: true } } } });
+    if (!t) throw notFound('Kitchen ticket');
+    if (t.order.status === 'CANCELLED') throw badRequest('This bill was voided');
+    const now = new Date();
+    await this.prisma.posTicket.update({
+      where: { id: ticketId },
+      data: {
+        status,
+        ...(status === 'PREPARING' ? { startedAt: now, startedById: actor.id, startedByName: actor.name } : {}),
+        ...(status === 'READY' ? { readyAt: now, readyByName: actor.name } : {}),
+        ...(status === 'COMPLETED' ? { servedAt: now, servedByName: actor.name } : {}),
+        ...(status === 'PENDING' ? { startedAt: null, startedById: null, startedByName: null, readyAt: null, readyByName: null } : {}),
+      },
+    });
+    await this.syncOrderStatus(t.orderId);
+    const LABEL: Record<string, string> = { PENDING: 'back to new', PREPARING: 'started', READY: 'ready', COMPLETED: 'served' };
+    await this.audit.record({
+      actor,
+      action: 'pos.ticket.status',
+      entityType: 'PosOrder',
+      entityId: t.orderId,
+      summary: `KOT ${t.seq} of ${t.order.orderNumber}${t.order.tableOrRoom ? ` (${t.order.tableOrRoom})` : ''} at ${t.outlet.name}: ${LABEL[status]} by ${actor.name}`,
+    });
+    return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: t.orderId }, include: ORDER_INCLUDE }));
+  }
+
   async updateOrderStatus(id: string, status: PosOrderDTO['status'], actor: AuthUser): Promise<PosOrderDTO> {
     const before = await this.prisma.posOrder.findUnique({
       where: { id },
@@ -1168,11 +1294,14 @@ export class OperationsService {
       this.assertCanModifyBill(before, actor, 'void');
     }
 
-    const updated = await this.prisma.posOrder.update({
-      where: { id },
-      data: { status },
-      include: { outlet: true, items: true, payments: true },
-    });
+    await this.prisma.posOrder.update({ where: { id }, data: { status } });
+    // The whole bill moved at once: its tickets follow (void → all void; otherwise none stays behind).
+    if (status === 'CANCELLED') await this.prisma.posTicket.updateMany({ where: { orderId: id }, data: { status: 'CANCELLED' } });
+    else {
+      const behind = Object.keys(STAGE).filter((k) => STAGE[k]! < STAGE[status]!) as ('PENDING' | 'PREPARING' | 'READY')[];
+      if (behind.length) await this.prisma.posTicket.updateMany({ where: { orderId: id, status: { in: behind } }, data: { status } });
+    }
+    const updated = await this.prisma.posOrder.findUniqueOrThrow({ where: { id }, include: ORDER_INCLUDE });
 
     // If order is being cancelled and wasn't already cancelled, restore stock
     if (status === 'CANCELLED' && before.status !== 'CANCELLED') {
@@ -1351,9 +1480,29 @@ export class OperationsService {
   }
 
   /** The kitchen ticket or bill as a thermal slip (The House Desktop's receipt printers). */
-  async posOrderSlip(id: string, kind: 'KOT' | 'BILL', last?: number) {
-    const order = await this.prisma.posOrder.findUnique({ where: { id }, include: { outlet: true, items: true, payments: true } });
-    if (!order) throw notFound('POS Order');
+  async posOrderSlip(id: string, kind: 'KOT' | 'BILL', last?: number, ticketId?: string) {
+    const found = await this.prisma.posOrder.findUnique({ where: { id }, include: ORDER_INCLUDE });
+    if (!found) throw notFound('POS Order');
+    // A kitchen ticket prints only its own lines, on its own station's printer. Items just added
+    // (`last`) that all went on one ticket print as that ticket.
+    let order = found;
+    let ticket: { seq: number; round: number } | undefined;
+    if (kind === 'KOT') {
+      let tid = ticketId;
+      if (!tid && last) {
+        const recent = [...found.items].sort((a, b) => (a.id < b.id ? -1 : 1)).slice(-last);
+        const ids = new Set(recent.map((i) => i.ticketId));
+        if (ids.size === 1 && recent[0]?.ticketId) tid = recent[0].ticketId;
+      }
+      const t = tid ? found.tickets.find((x) => x.id === tid) : undefined;
+      if (tid && !t && ticketId) throw notFound('Kitchen ticket');
+      if (t) {
+        const outlet = await this.prisma.posOutlet.findUniqueOrThrow({ where: { id: t.outletId } });
+        order = { ...found, outlet, items: found.items.filter((i) => i.ticketId === t.id) };
+        ticket = { seq: t.seq, round: t.round };
+        last = undefined;
+      }
+    }
     const hotel = await loadHotel(this.prisma);
     let verifyUrl: string | null = null;
     let receiptNumber: string | null = null;
@@ -1364,7 +1513,7 @@ export class OperationsService {
         verifyUrl = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(this.docs.checkCode(doc.number))}`;
       }
     }
-    return posSlip(order, kind, hotel, { last, verifyUrl, receiptNumber });
+    return posSlip(order, kind, hotel, { last, verifyUrl, receiptNumber, ticket });
   }
 
   /** A cash drawer opened at a desktop till. Recorded for every opening; a No sale says why. */
@@ -1384,12 +1533,17 @@ export class OperationsService {
     return { ok: true };
   }
 
-  async renderPosOrderPrintHtml(id: string, kind: 'KOT' | 'BILL', autoprint: boolean) {
-    const order = await this.prisma.posOrder.findUnique({
+  async renderPosOrderPrintHtml(id: string, kind: 'KOT' | 'BILL', autoprint: boolean, ticketId?: string) {
+    const found = await this.prisma.posOrder.findUnique({
       where: { id },
-      include: { outlet: true, items: true, payments: true },
+      include: ORDER_INCLUDE,
     });
-    if (!order) throw notFound('POS Order');
+    if (!found) throw notFound('POS Order');
+    const tk = kind === 'KOT' && ticketId ? found.tickets.find((t) => t.id === ticketId) : undefined;
+    if (kind === 'KOT' && ticketId && !tk) throw notFound('Kitchen ticket');
+    const order = tk
+      ? { ...found, outlet: await this.prisma.posOutlet.findUniqueOrThrow({ where: { id: tk.outletId } }), items: found.items.filter((i) => i.ticketId === tk.id) }
+      : found;
     const nonce = randomBytes(16).toString('base64');
     const esc = (s: string | null | undefined) =>
       String(s ?? '')
@@ -1412,7 +1566,9 @@ export class OperationsService {
     // Short enough for one line on 48 mm (58 mm paper): "KITCHEN TICKET", "BAR TICKET".
     const station = (order.outlet.deviceStation || order.outlet.name).replace(/\s*·.*$/, '').trim();
     const title = isKot
-      ? `${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()} TICKET`
+      ? tk
+        ? `KOT ${tk.seq}${tk.round > 1 ? ` · ROUND ${tk.round}` : ''} · ${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()}`
+        : `${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()} TICKET`
       : isPaid
         ? `SETTLED POS BILL`
         : `GUEST BILL / INVOICE (UNPAID)`;

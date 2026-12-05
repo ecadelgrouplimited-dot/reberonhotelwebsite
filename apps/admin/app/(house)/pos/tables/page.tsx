@@ -17,7 +17,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { PosTableDTO } from '@reberon/contracts';
+import type { PosOutletDTO, PosTableDTO } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useMe, useCan } from '@/lib/providers';
 import { money } from '@/lib/money';
@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Empty, PageHeader, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { useConfirm } from '@/components/ui/confirm';
-import { Switch, TextInput } from '@/components/ui/field';
+import { SelectInput, Switch, TextInput } from '@/components/ui/field';
 import { AgeBadge } from '@/components/pos/pos-kit';
 import { byArea } from '@/components/pos/floor';
 
@@ -37,6 +37,8 @@ interface TableForm {
   seats: number;
   notes: string;
   isActive: boolean;
+  /** '' = worked out from the area */
+  outletId: string;
 }
 
 const KEY = ['pos', 'tables', 'all'];
@@ -419,20 +421,22 @@ function TableDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [form, setForm] = useState<TableForm>({ name: '', area: defaultArea, seats: 4, notes: '', isActive: true });
+  const [form, setForm] = useState<TableForm>({ name: '', area: defaultArea, seats: 4, notes: '', isActive: true, outletId: '' });
 
   useEffect(() => {
     if (!open) return;
     setForm(
       table
-        ? { name: table.name, area: table.area, seats: table.seats, notes: table.notes ?? '', isActive: table.isActive }
-        : { name: '', area: defaultArea, seats: 4, notes: '', isActive: true },
+        ? { name: table.name, area: table.area, seats: table.seats, notes: table.notes ?? '', isActive: table.isActive, outletId: table.outletId ?? '' }
+        : { name: '', area: defaultArea, seats: 4, notes: '', isActive: true, outletId: '' },
     );
   }, [open, table, defaultArea]);
 
+  const { data: outlets } = useQuery({ queryKey: ['pos', 'outlets'], queryFn: () => get<PosOutletDTO[]>('/pos/outlets'), enabled: open });
+
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: form.name.trim(), area: form.area.trim() || 'Dining Room', seats: form.seats, notes: form.notes.trim() || null, isActive: form.isActive };
+      const body = { name: form.name.trim(), area: form.area.trim() || 'Dining Room', seats: form.seats, notes: form.notes.trim() || null, isActive: form.isActive, outletId: form.outletId || null };
       return table ? patch<PosTableDTO>(`/pos/tables/${table.id}`, body) : post<PosTableDTO>('/pos/tables', body);
     },
     onSuccess: (t) => {
@@ -455,6 +459,19 @@ function TableDialog({
         <TextInput label="Name" required autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Table 7, Fireplace, Garden 2" />
         <AreaInput value={form.area} onChange={(area) => setForm({ ...form, area })} areas={areas} />
         <SeatStepper value={form.seats} onChange={(seats) => setForm({ ...form, seats })} />
+        <SelectInput
+          label="Served from"
+          hint="That outlet's till lists this table first."
+          value={form.outletId}
+          onChange={(e) => setForm({ ...form, outletId: e.target.value })}
+        >
+          <option value="">Work it out from the area / name</option>
+          {(outlets ?? []).map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </SelectInput>
         <TextInput label="Notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Optional — e.g. by the window, wheelchair friendly" />
         <Switch checked={form.isActive} onChange={(isActive) => setForm({ ...form, isActive })} label="Show on the POS" hint="Hide a table that is out of use without losing its history." />
         <div className="flex justify-end gap-2 border-t border-line pt-3">

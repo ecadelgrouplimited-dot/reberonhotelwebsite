@@ -45,7 +45,7 @@ async function fetchDoc(url: string) {
 async function thermal(url: string, fallback: () => void): Promise<boolean> {
   const u = new URL(url, location.origin);
   const pos = /^\/v1\/admin\/pos\/orders\/([^/]+)\/print$/.exec(u.pathname);
-  if (pos) return (await printPosSlip(pos[1]!, u.searchParams.get('kind')?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT', { fallback })) !== 'no-printer';
+  if (pos) return (await printPosSlip(pos[1]!, u.searchParams.get('kind')?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT', { fallback, ticket: u.searchParams.get('ticket') ?? undefined })) !== 'no-printer';
   const doc = /^\/v1\/admin\/documents\/([^/]+)\/print$/.exec(u.pathname);
   if (doc && u.searchParams.get('paper') !== 'A4') return (await printDocumentSlip(doc[1]!, fallback)) !== 'no-printer';
   return false;

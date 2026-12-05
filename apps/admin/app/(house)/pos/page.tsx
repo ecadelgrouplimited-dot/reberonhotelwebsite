@@ -88,6 +88,7 @@ import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
 import type { MenuItem } from '@/components/os/context-menu';
 import { FloorView, TableChips } from '@/components/pos/floor';
+import type { KitchenCard } from '@/components/pos/boards';
 
 interface CartLine {
   item: PosItemDTO;
@@ -280,8 +281,14 @@ export default function PosPage() {
     () => (orders ?? []).filter((o) => o.status === 'CANCELLED' && businessDay(o.createdAt) === today).length,
     [orders, today],
   );
-  const kitchenQueue = useMemo(
-    () => (orders ?? []).filter((o) => ACTIVE_KITCHEN.includes(o.status) && (till?.screen !== 'kitchen' || !currentOutlet || o.outletId === currentOutlet.id)),
+  // Every ticket (KOT) still being cooked or waiting to go out — one per round per station. The
+  // kitchen screen sees only its own station's tickets, whichever outlet the bill belongs to.
+  const kitchenCards = useMemo<KitchenCard[]>(
+    () =>
+      (orders ?? [])
+        .filter((o) => o.status !== 'CANCELLED')
+        .flatMap((o) => o.tickets.filter((t) => ACTIVE_KITCHEN.includes(t.status)).map((ticket) => ({ order: o, ticket })))
+        .filter((c) => till?.screen !== 'kitchen' || !currentOutlet || c.ticket.outletId === currentOutlet.id),
     [orders, till, currentOutlet],
   );
   // A new order on the kitchen screen: a chime, and the screen says so for a moment.
@@ -289,7 +296,7 @@ export default function PosPage() {
   const [freshOrder, setFreshOrder] = useState(false);
   useEffect(() => {
     if (till?.screen !== 'kitchen') return void (seenOrders.current = null);
-    const ids = new Set(kitchenQueue.map((o) => o.id));
+    const ids = new Set(kitchenCards.map((c) => c.ticket.id));
     const before = seenOrders.current;
     seenOrders.current = ids;
     if (!before || ![...ids].some((id) => !before.has(id))) return;
@@ -297,14 +304,14 @@ export default function PosPage() {
     setFreshOrder(true);
     const t = setTimeout(() => setFreshOrder(false), 4000);
     return () => clearTimeout(t);
-  }, [kitchenQueue, till]);
+  }, [kitchenCards, till]);
   const sumUgx = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'UGX').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const sumUsd = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'USD').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const paidTodayUgx = sumUgx(paidToday);
   const waitingUgx = sumUgx(openTabs);
-  const readyCount = kitchenQueue.filter((o) => o.status === 'READY').length;
+  const readyCount = kitchenCards.filter((c) => c.ticket.status === 'READY').length;
 
   // Individual server ownership & My Sales metrics (never mix UGX & USD).
   const isMyBill = (o: PosOrderDTO) =>
@@ -686,7 +693,12 @@ export default function PosPage() {
       });
       if (autoPrint) {
         if (settleNow && order.documentId) printDocument(order.documentId, '80MM');
-        else if (!editingOpenOrder) printPosSlip(order.id, settleNow ? 'BILL' : 'KOT');
+        else if (settleNow) printPosSlip(order.id, 'BILL');
+        else {
+          // Only the tickets this send created: a round is its own KOT, never the whole table again.
+          const before = Math.max(0, ...((editingOpenOrder ?? targetOpenOrder)?.tickets ?? []).map((t) => t.seq));
+          for (const t of order.tickets.filter((x) => x.seq > before)) printPosSlip(order.id, 'KOT', t.id);
+        }
       }
       const printBill = { label: 'Print bill', onClick: () => printPosSlip(order.id, 'BILL') };
       if (editingOpenOrder) toast.success(`${where} bill updated`, { action: printBill });
@@ -738,6 +750,17 @@ export default function PosPage() {
       qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
       if (o.status === 'READY') toast.success(`${o.tableOrRoom || o.orderNumber} is ready to serve`);
       if (o.status === 'CANCELLED') toast.success(`${o.orderNumber} voided`);
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update the ticket'),
+  });
+
+  const ticketStatus = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: PosOrderStatus }) => post<PosOrderDTO>(`/pos/tickets/${id}/status`, { status }),
+    onSuccess: (o, v) => {
+      qc.invalidateQueries({ queryKey: ['pos', 'orders'] });
+      qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
+      const t = o.tickets.find((x) => x.id === v.id);
+      if (v.status === 'READY') toast.success(`${o.tableOrRoom || o.orderNumber}: KOT ${t?.seq ?? ''} is ready to serve`);
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update the ticket'),
   });
@@ -808,7 +831,7 @@ export default function PosPage() {
     { id: 'SELL', label: 'Sell', icon: ShoppingBag, count: cart.length ? itemCount : undefined },
     { id: 'TABLES', label: 'Tables', icon: Armchair, count: (tables ?? []).filter((t) => t.openBills.length).length || undefined },
     { id: 'BILLS', label: 'Bills', icon: Receipt, count: openTabs.length || undefined },
-    { id: 'KITCHEN', label: 'Kitchen', icon: ChefHat, count: kitchenQueue.length || undefined, hot: readyCount > 0 },
+    { id: 'KITCHEN', label: 'Kitchen', icon: ChefHat, count: kitchenCards.length || undefined, hot: readyCount > 0 },
     { id: 'MY_SALES', label: 'My sales', icon: UserRound, count: myOpenTabs.length || undefined },
   ];
 
@@ -943,6 +966,7 @@ export default function PosPage() {
       ) : view === 'TABLES' ? (
         <FloorView
           tables={tables ?? []}
+          outlet={currentOutlet ?? null}
           openTabs={openTabs}
           now={now}
           canManage={canManageTables}
@@ -963,12 +987,12 @@ export default function PosPage() {
         ) : (
           <div style={kitchenScreen ? { zoom: 1.15 } : undefined}>
           <KitchenBoard
-            orders={kitchenQueue}
+            cards={kitchenCards}
             outlets={kitchenScreen && currentOutlet ? [currentOutlet] : outlets ?? []}
             now={now}
             targetOf={prepTarget}
-            busyId={updateStatus.isPending ? (updateStatus.variables?.id ?? null) : null}
-            onAdvance={(id, status) => updateStatus.mutate({ id, status })}
+            busyId={ticketStatus.isPending ? (ticketStatus.variables?.id ?? null) : null}
+            onAdvance={(id, status) => ticketStatus.mutate({ id, status })}
             onAddItems={startRound}
           />
           </div>
@@ -1570,6 +1594,7 @@ export default function PosPage() {
                   <div className="space-y-2">
                     <TableChips
                       tables={tables ?? []}
+                      outlet={currentOutlet ?? null}
                       value={tableId}
                       onPick={(t) => {
                         setTableId(t.id);

@@ -63,8 +63,9 @@ export const CATEGORY_DOTS = [
 ];
 
 /** Bill or kitchen ticket, printed right here on the POS (no new window). */
-export function printPosSlip(orderId: string, kind: 'KOT' | 'BILL') {
-  void printDoc(`/v1/admin/pos/orders/${orderId}/print?kind=${kind}`);
+/** A bill or kitchen ticket; `ticketId`: just that KOT (one round at one station). */
+export function printPosSlip(orderId: string, kind: 'KOT' | 'BILL', ticketId?: string) {
+  void printDoc(`/v1/admin/pos/orders/${orderId}/print?kind=${kind}${ticketId ? `&ticket=${ticketId}` : ''}`);
 }
 export function downloadPosSlip(orderId: string, number: string, kind: 'KOT' | 'BILL' = 'BILL') {
   void downloadDoc(`/v1/admin/pos/orders/${orderId}/print?kind=${kind}`, `${number}-${kind === 'KOT' ? 'ticket' : 'bill'}`);

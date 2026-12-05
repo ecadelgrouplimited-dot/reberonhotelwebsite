@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { zDrawerOpenInput } from '@reberon/contracts';
+import { zDrawerOpenInput, zPosTicketStatusInput } from '@reberon/contracts';
 import {
   zAppendPosOrderItemsInput,
   zAdjustStockCountInput,
@@ -50,6 +50,8 @@ import { sendDocument } from '../documents/letterhead.js';
 import { OperationsService } from './operations.service.js';
 
 const zReorderTables = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+
+const uuidOrUndefined = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
 
 @Controller('v1/admin')
 export class OperationsController {
@@ -121,19 +123,28 @@ export class OperationsController {
     @Param('id') id: string,
     @Query('kind') kind: string | undefined,
     @Query('autoprint') autoprint: string | undefined,
+    @Query('ticket') ticket: string | undefined,
     @Res() res: Response,
   ) {
     const k = kind?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT';
-    const out = await this.ops.renderPosOrderPrintHtml(id, k, autoprint === '1');
+    const out = await this.ops.renderPosOrderPrintHtml(id, k, autoprint === '1', uuidOrUndefined(ticket));
     sendDocument(res, out);
   }
 
   /** The ticket or bill for The House Desktop's receipt printers. `last`: only the last N items (added to an open order). */
   @Get('pos/orders/:id/slip')
   @Requires('pos:operate')
-  posSlip(@Param('id', ParseUUIDPipe) id: string, @Query('kind') kind: string | undefined, @Query('last') last: string | undefined) {
+  posSlip(@Param('id', ParseUUIDPipe) id: string, @Query('kind') kind: string | undefined, @Query('last') last: string | undefined, @Query('ticket') ticket: string | undefined) {
     const n = last ? Math.min(500, Math.max(0, Number.parseInt(last, 10) || 0)) : undefined;
-    return this.ops.posOrderSlip(id, kind?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT', n);
+    return this.ops.posOrderSlip(id, kind?.toUpperCase() === 'BILL' ? 'BILL' : 'KOT', n, uuidOrUndefined(ticket));
+  }
+
+  /** One kitchen ticket (KOT) moves on — Start, Ready, Served — recording who did it. */
+  @Post('pos/tickets/:id/status')
+  @HttpCode(200)
+  @Requires('pos:operate')
+  ticketStatus(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zPosTicketStatusInput)) body: z.infer<typeof zPosTicketStatusInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.updateTicketStatus(id, body.status, user);
   }
 
   /** Every opening of a desktop till's cash drawer is recorded here (queued while offline). */

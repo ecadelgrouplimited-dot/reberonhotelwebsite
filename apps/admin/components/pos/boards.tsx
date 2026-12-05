@@ -15,7 +15,7 @@ import {
   Receipt,
   UtensilsCrossed,
 } from 'lucide-react';
-import type { PosOrderDTO, PosOrderStatus, PosOutletDTO } from '@reberon/contracts';
+import type { PosOrderDTO, PosOrderStatus, PosOutletDTO, PosTicketDTO } from '@reberon/contracts';
 import { money } from '@/lib/money';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
@@ -52,9 +52,20 @@ const COLUMNS: { status: PosOrderStatus; title: string; icon: typeof Flame; head
   { status: 'READY', title: 'Ready to serve', icon: CircleCheckBig, head: 'border-t-emerald-500' },
 ];
 
-/** Kitchen display: one column per stage, oldest ticket first, one tap moves a ticket on. */
+/** One kitchen/bar ticket on the board, with the bill it belongs to. */
+export interface KitchenCard {
+  order: PosOrderDTO;
+  ticket: PosTicketDTO;
+}
+
+const clock = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(new Date(iso)) : '');
+
+/**
+ * Kitchen display: one card per ticket (KOT) — each round a table orders is its own ticket, cooked
+ * and signed off on its own — one column per stage, oldest first, one tap moves a ticket on.
+ */
 export function KitchenBoard({
-  orders,
+  cards,
   outlets,
   now,
   targetOf,
@@ -62,26 +73,26 @@ export function KitchenBoard({
   onAddItems,
   busyId,
 }: {
-  orders: PosOrderDTO[];
+  cards: KitchenCard[];
   outlets: PosOutletDTO[];
   now: number;
   targetOf: (o: PosOrderDTO) => number;
-  onAdvance: (id: string, status: PosOrderStatus) => void;
+  onAdvance: (ticketId: string, status: PosOrderStatus) => void;
   /** Add a round (a drink, a plate…) to this bill from this screen */
   onAddItems: (o: PosOrderDTO) => void;
   busyId: string | null;
 }) {
   const [outletId, setOutletId] = useState('ALL');
-  const shown = orders
-    .filter((o) => outletId === 'ALL' || o.outletId === outletId)
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const shown = cards
+    .filter((c) => outletId === 'ALL' || c.ticket.outletId === outletId)
+    .sort((a, b) => Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt));
 
   return (
     <div className="space-y-3">
       {outlets.length > 1 && (
         <div className="flex flex-wrap gap-1.5">
           {[{ id: 'ALL', name: 'All stations' }, ...outlets].map((o) => {
-            const count = orders.filter((x) => o.id === 'ALL' || x.outletId === o.id).length;
+            const count = cards.filter((x) => o.id === 'ALL' || x.ticket.outletId === o.id).length;
             return (
               <button
                 key={o.id}
@@ -100,9 +111,9 @@ export function KitchenBoard({
         </div>
       )}
 
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-3">
         {COLUMNS.map((col) => {
-          const list = shown.filter((o) => o.status === col.status);
+          const list = shown.filter((c) => c.ticket.status === col.status);
           const Icon = col.icon;
           return (
             <section key={col.status} className={cn('min-w-0 rounded-2xl border border-line border-t-4 bg-surface-2/40 p-2.5', col.head)}>
@@ -118,21 +129,28 @@ export function KitchenBoard({
                 </p>
               ) : (
                 <div className="grid gap-2">
-                  {list.map((o) => {
-                    const next = NEXT_STATUS[o.status];
+                  {list.map(({ order: o, ticket: t }) => {
+                    const next = NEXT_STATUS[t.status];
+                    const lines = o.items.filter((it) => t.itemIds.includes(it.id));
+                    const many = o.tickets.length > 1;
                     return (
-                      <article key={o.id} className="fade-in rounded-xl border border-line bg-surface p-2.5 shadow-2xs">
+                      <article key={t.id} className="fade-in rounded-xl border border-line bg-surface p-2.5 shadow-2xs">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="truncate text-[15px] font-extrabold leading-tight">{o.tableOrRoom || 'Counter'}</p>
+                            <p className="flex items-center gap-1.5 truncate text-[15px] font-extrabold leading-tight">
+                              {o.tableOrRoom || 'Counter'}
+                              <span className="rounded-md bg-fg px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-bg">KOT {t.seq}</span>
+                              {t.round > 1 && <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-bold text-accent">Round {t.round}</span>}
+                            </p>
                             <p className="truncate text-[11px] text-fg-subtle">
-                              {o.orderNumber} · {o.outletName} · {o.servedByName || 'Staff'}
+                              {o.orderNumber} · {t.outletName} · {o.servedByName || 'Staff'}
+                              {t.sentByName && t.sentByName !== o.servedByName ? ` · sent by ${t.sentByName}` : ''}
                             </p>
                           </div>
-                          <AgeBadge iso={o.createdAt} now={now} target={targetOf(o)} />
+                          <AgeBadge iso={t.createdAt} now={now} target={targetOf(o)} />
                         </div>
                         <ul className="mt-2 grid gap-1 text-[13px]">
-                          {o.items.map((it) => (
+                          {lines.map((it) => (
                             <li key={it.id}>
                               <span className="mr-1.5 inline-block min-w-7 rounded bg-fg px-1.5 text-center font-mono text-[12px] font-bold text-bg">
                                 {it.quantity}
@@ -141,40 +159,47 @@ export function KitchenBoard({
                               {it.notes && (
                                 <span className="mt-0.5 block pl-9 text-[11.5px] font-semibold text-warning">↳ {it.notes}</span>
                               )}
-                              {it.round > 1 && (
-                                <span className="mt-0.5 block pl-9 text-[10.5px] font-semibold text-accent">
-                                  Round {it.round}{it.addedAtOutlet && it.addedAtOutlet !== o.outletName ? ` · from ${it.addedAtOutlet}` : ''}{it.addedByName ? ` · ${it.addedByName}` : ''}
-                                </span>
-                              )}
                             </li>
                           ))}
                         </ul>
-                        {o.notes && (
+                        {o.notes && t.seq === 1 && (
                           <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11.5px] font-medium text-warning">
                             {o.notes}
+                          </p>
+                        )}
+                        {(t.startedByName || t.readyByName) && (
+                          <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-fg-muted">
+                            <ChefHat className="size-3.5" />
+                            {t.startedByName && `Cooking: ${t.startedByName} · ${clock(t.startedAt)}`}
+                            {t.readyByName && ` · Ready: ${t.readyByName} · ${clock(t.readyAt)}`}
+                          </p>
+                        )}
+                        {many && (
+                          <p className="mt-1 text-[10.5px] text-fg-subtle">
+                            Same table, other tickets: {o.tickets.filter((x) => x.id !== t.id).map((x) => `KOT ${x.seq} ${STATUS_LABEL[x.status].toLowerCase()}`).join(' · ')}
                           </p>
                         )}
                         <div className="mt-2.5 flex items-center gap-1.5">
                           {next && (
                             <Button
                               size="touch"
-                              variant={o.status === 'READY' ? 'dark' : 'primary'}
+                              variant={t.status === 'READY' ? 'dark' : 'primary'}
                               className="flex-1"
-                              loading={busyId === o.id}
-                              onClick={() => onAdvance(o.id, next.to)}
+                              loading={busyId === t.id}
+                              onClick={() => onAdvance(t.id, next.to)}
                             >
                               {next.label}
                             </Button>
                           )}
-                          <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={() => onAddItems(o)} title="Add a drink or another item to this bill">
+                          <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={() => onAddItems(o)} title="Add a drink or another item to this bill (a new ticket)">
                             Add
                           </Button>
                           <Button
                             size="touch"
                             variant="secondary"
                             icon={<Printer className="size-3.5" />}
-                            onClick={() => printPosSlip(o.id, 'KOT')}
-                            title="Print kitchen ticket"
+                            onClick={() => printPosSlip(o.id, 'KOT', t.id)}
+                            title={`Print KOT ${t.seq}`}
                           >
                             KOT
                           </Button>

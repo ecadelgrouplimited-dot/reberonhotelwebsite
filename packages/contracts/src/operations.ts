@@ -21,6 +21,29 @@ export const zPosSplitPart = z.object({
 });
 export const zPosSplit = z.array(zPosSplitPart).min(2, 'A split needs at least two parts').max(4, 'At most four parts');
 
+/** A kitchen/bar ticket (KOT): one round's lines for one station, tracked on its own. */
+export interface PosTicketDTO {
+  id: string;
+  /** 1, 2, 3… on this bill */
+  seq: number;
+  round: number;
+  outletId: string;
+  outletName: string;
+  status: PosOrderStatus;
+  /** The lines on this ticket (ids of the bill's items) */
+  itemIds: string[];
+  sentByName: string | null;
+  startedByName: string | null;
+  startedAt: string | null;
+  readyByName: string | null;
+  readyAt: string | null;
+  servedByName: string | null;
+  servedAt: string | null;
+  createdAt: string;
+}
+
+export const zPosTicketStatusInput = z.object({ status: z.enum(['PENDING', 'PREPARING', 'READY', 'COMPLETED']) });
+
 export interface PosPaymentPartDTO {
   method: PosPaymentMethod;
   amountMinor: string;
@@ -169,6 +192,8 @@ export interface PosOrderDTO {
   items: PosOrderItemDTO[];
   /** Split bills only: each part and its method (empty when one method paid it all) */
   payments: PosPaymentPartDTO[];
+  /** Its kitchen/bar tickets, oldest first */
+  tickets: PosTicketDTO[];
   createdAt: string;
   /** When payment was taken; null while the bill is open. */
   settledAt: string | null;
@@ -182,6 +207,8 @@ export interface PosTableDTO {
   sortOrder: number;
   isActive: boolean;
   notes: string | null;
+  /** The outlet it is served from; null = worked out from its area */
+  outletId: string | null;
   /** Open (unpaid, not void) bills currently on this table. */
   openBills: { id: string; orderNumber: string; totalMinor: string; currency: CurrencyCode; createdAt: string; servedByName: string | null }[];
   billsToday: number;
@@ -205,6 +232,8 @@ export const zPosTableInput = z.object({
   sortOrder: z.number().int().min(0).max(9999).default(10),
   isActive: z.boolean().default(true),
   notes: z.string().trim().max(300).optional().nullable(),
+  /** The outlet it is served from (its till lists it first) */
+  outletId: z.string().uuid().optional().nullable(),
 });
 export const zPosTablePatch = zPosTableInput.partial();
 

@@ -39,11 +39,11 @@ async function slipOf(path: string) {
 type Outcome = 'printed' | 'no-printer' | 'failed';
 
 /** A POS ticket or bill on the thermal printer. `quiet`: automatic, so no fallback window. */
-export async function printPosSlip(orderId: string, kind: 'KOT' | 'BILL', o: { last?: number; kick?: boolean; quiet?: boolean; fallback?: () => void } = {}): Promise<Outcome> {
+export async function printPosSlip(orderId: string, kind: 'KOT' | 'BILL', o: { last?: number; ticket?: string; kick?: boolean; quiet?: boolean; fallback?: () => void } = {}): Promise<Outcome> {
   const s = await printSettings().catch(() => null);
   if (!s?.printers.some((p) => (kind === 'KOT' ? p.tickets : p.receipts))) return 'no-printer';
   try {
-    const slip = await slipOf(`/v1/admin/pos/orders/${orderId}/slip?kind=${kind}${o.last ? `&last=${o.last}` : ''}`);
+    const slip = await slipOf(`/v1/admin/pos/orders/${orderId}/slip?kind=${kind}${o.last ? `&last=${o.last}` : ''}${o.ticket ? `&ticket=${o.ticket}` : ''}`);
     const r = await native.printSlip(slip, !!o.kick, orderId);
     toast.success(kind === 'KOT' ? `Ticket sent to ${r.printer}` : `Receipt printed on ${r.printer}${r.drawer ? ' · drawer opened' : ''}`, { id: `rb-slip-${orderId}-${kind}`, duration: 2500 });
     if (kind === 'BILL') void copyAsPdf(`/v1/admin/pos/orders/${orderId}/print?kind=BILL`);

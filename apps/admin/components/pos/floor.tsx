@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { CreditCard, Edit3, Plus, PlusCircle, Settings2, Users } from 'lucide-react';
-import type { PosOrderDTO, PosTableDTO } from '@reberon/contracts';
+import type { PosOrderDTO, PosOutletDTO, PosTableDTO } from '@reberon/contracts';
 import { money } from '@/lib/money';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
@@ -9,10 +9,32 @@ import { Empty } from '@/components/ui/bits';
 import { AgeBadge } from './pos-kit';
 
 /** Tables in display order, grouped by area (areas appear in the order of their first table). */
-export function byArea(tables: PosTableDTO[]) {
+export function byArea(tables: PosTableDTO[], home?: (t: PosTableDTO) => boolean) {
   const groups = new Map<string, PosTableDTO[]>();
-  for (const t of tables) groups.set(t.area, [...(groups.get(t.area) ?? []), t]);
-  return [...groups.entries()];
+  // With a home outlet: its tables come first, as their own groups, then everyone else's.
+  const key = (t: PosTableDTO) => (home ? `${home(t) ? 0 : 1}\u0000${t.area}` : t.area);
+  const ordered = home ? [...tables.filter(home), ...tables.filter((t) => !home(t))] : tables;
+  for (const t of ordered) groups.set(key(t), [...(groups.get(key(t)) ?? []), t]);
+  return [...groups.entries()].map(([k, list]) => [k.split('\u0000').pop()!, list] as [string, PosTableDTO[]]);
+}
+
+const WORDS: Record<string, string[]> = {
+  BAR: ['bar', 'lounge', 'pub', 'coffee', 'cafe', 'café'],
+  HEALTH_CLUB: ['spa', 'gym', 'pool', 'health', 'sauna'],
+  CONFERENCE: ['hall', 'conference', 'board', 'meeting', 'event'],
+};
+const mentions = (t: PosTableDTO, words: string[]) => {
+  const text = `${t.area} ${t.name}`.toLowerCase();
+  return words.some((w) => new RegExp(`\\b${w}`).test(text));
+};
+
+/** Is this table served from this outlet? Its set outlet, otherwise its area/name says so. */
+export function isHomeTable(t: PosTableDTO, outlet: Pick<PosOutletDTO, 'id' | 'type'>) {
+  if (t.outletId) return t.outletId === outlet.id;
+  const own = WORDS[outlet.type];
+  if (own) return mentions(t, own);
+  // The kitchen/restaurant: any table that isn't the bar's, the spa's or the hall's.
+  return !Object.values(WORDS).some((w) => mentions(t, w));
 }
 
 const openTotal = (t: PosTableDTO) =>
@@ -21,6 +43,7 @@ const openTotal = (t: PosTableDTO) =>
 /** The floor at a glance: which tables are free, which are eating, and for how long. */
 export function FloorView({
   tables,
+  outlet,
   openTabs,
   now,
   canManage,
@@ -30,6 +53,8 @@ export function FloorView({
   onEdit,
 }: {
   tables: PosTableDTO[];
+  /** The outlet this till sells for: its tables first */
+  outlet?: Pick<PosOutletDTO, 'id' | 'type'> | null;
   openTabs: PosOrderDTO[];
   now: number;
   canManage: boolean;
@@ -85,8 +110,8 @@ export function FloorView({
         )}
       </div>
 
-      {byArea(tables).map(([area, list]) => (
-        <section key={area}>
+      {byArea(tables, outlet ? (t) => isHomeTable(t, outlet) : undefined).map(([area, list], gi) => (
+        <section key={`${area}-${gi}`}>
           <h3 className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-fg-subtle">
             {area}
             <span className="h-px flex-1 bg-line" />
@@ -188,17 +213,19 @@ export function FloorView({
 /** Compact table chooser for the order ticket. Occupied tables are marked, never blocked. */
 export function TableChips({
   tables,
+  outlet,
   value,
   onPick,
 }: {
   tables: PosTableDTO[];
+  outlet?: Pick<PosOutletDTO, 'id' | 'type'> | null;
   value: string | null;
   onPick: (t: PosTableDTO) => void;
 }) {
   return (
     <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1">
-      {byArea(tables).map(([area, list], gi) => (
-        <div key={area} className={cn('flex shrink-0 items-center gap-1', gi > 0 && 'border-l border-line pl-1.5')}>
+      {byArea(tables, outlet ? (t) => isHomeTable(t, outlet) : undefined).map(([area, list], gi) => (
+        <div key={`${area}-${gi}`} className={cn('flex shrink-0 items-center gap-1', gi > 0 && 'border-l border-line pl-1.5')}>
           {list.map((t) => {
             const busy = t.openBills.length > 0;
             return (
