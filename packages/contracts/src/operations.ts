@@ -395,6 +395,8 @@ export interface HealthClubMembershipDTO {
   service: HealthClubService;
   packageId: string | null;
   packageName: string | null;
+  /** Sold at the POS (the bill's receipt is the member's receipt) */
+  fromPos: boolean;
   currency: CurrencyCode;
   amountMinor: string;
   startDate: string;

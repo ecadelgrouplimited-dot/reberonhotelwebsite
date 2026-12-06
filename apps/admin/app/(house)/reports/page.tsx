@@ -530,17 +530,17 @@ function Costs({ r, vs, canManage }: { r: FinanceReportDTO; vs: string; canManag
         <Kpi label="Total costs" value={mm(total)} delta={<Delta now={big(r.kpis.expenses.UGX)} before={big(r.compare.expenses.UGX)} invert label={vs} />} sub={costRatio} />
         <Kpi label="Cost of sales" value={mm(fs?.costOfSales)} sub="food & drink stock sold on" />
         <Kpi label="Operating expenses" value={mm(fs?.operatingExpenses)} sub="running the hotel" />
-        <Kpi label="Unpaid to suppliers" value={mm(ex?.unpaidTotal)} tone={big(ex?.unpaidTotal?.UGX) > 0n ? 'bad' : 'good'} sub={`${ex?.unpaidCount ?? 0} bill${ex?.unpaidCount === 1 ? '' : 's'} in the period`} href={canManage ? '/expenses?tab=PAYABLES' : undefined} />
+        <Kpi label="Unpaid to suppliers" value={mm(ex?.unpaidTotal)} tone={big(ex?.unpaidTotal?.UGX) > 0n ? 'bad' : 'good'} sub={`${ex?.unpaidCount ?? 0} bill${ex?.unpaidCount === 1 ? '' : 's'} in the period`} href={canManage ? '/expenses/unpaid' : undefined} />
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
-        <Section title="By category" description="What the money was spent on" actions={canManage ? <Link href="/expenses?tab=CATEGORIES" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage categories →</Link> : undefined}>
+        <Section title="By category" description="What the money was spent on" actions={canManage ? <Link href="/expenses/categories" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage categories →</Link> : undefined}>
           {cats.length ? <ShareBars rows={cats.map((c) => ({ label: <>{c.label} {c.isDirectCost && <span className="text-[10.5px] text-fg-subtle">· cost of sales</span>}</>, value: Number(big(c.amount.UGX)), display: mm(c.amount), sub: <>{c.count} expense{c.count === 1 ? '' : 's'}{c.monthlyBudgetMinor && big(c.monthlyBudgetMinor) ? <> · {budgetBar(c.amount, c.monthlyBudgetMinor, c.budgetCurrency)}</> : null}</> }))} /> : <p className="text-[12.5px] text-fg-muted">No costs recorded in this period.</p>}
         </Section>
         <Section title="By department" description="Which part of the hotel spent it">
           {deps.length ? <ShareBars rows={deps.map((d) => ({ label: d.label, value: Number(big(d.amount.UGX)), display: mm(d.amount), sub: <>{d.count} expense{d.count === 1 ? '' : 's'}{d.monthlyBudgetMinor && big(d.monthlyBudgetMinor) ? <> · {budgetBar(d.amount, d.monthlyBudgetMinor, d.budgetCurrency)}</> : null}</> }))} /> : <p className="text-[12.5px] text-fg-muted">No costs recorded in this period.</p>}
         </Section>
       </div>
-      <Section title="Top suppliers" description="Who the hotel bought the most from in the period" actions={canManage ? <Link href="/expenses?tab=SUPPLIERS" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage suppliers →</Link> : undefined}>
+      <Section title="Top suppliers" description="Who the hotel bought the most from in the period" actions={canManage ? <Link href="/expenses/suppliers" className="no-print text-[12px] font-medium text-fg-muted hover:text-fg">Manage suppliers →</Link> : undefined}>
         <DataTable head={['Supplier', 'Supplies', 'Bills', 'Spent', 'Still owed']} rows={(ex?.topSuppliers ?? []).map((s) => [<b key={s.name}>{s.name}</b>, s.categoryLabel ?? '—', s.count, mm(s.amount), big(s.unpaid.UGX) || big(s.unpaid.USD) ? <span key="o" className="font-medium text-danger">{mm(s.unpaid)}</span> : '—'])} empty="No supplier bills in this period." />
       </Section>
       <Section title="Spending by day" description="Costs recorded each day (UGX)">

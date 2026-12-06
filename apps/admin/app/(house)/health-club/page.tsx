@@ -177,8 +177,8 @@ export default function HealthClubPage() {
                     return (
                       <tr key={m.id} className="align-middle hover:bg-surface-2/30">
                         <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent">{m.membershipNo}</td>
-                        <td className="px-3.5 py-2.5"><p className="font-semibold">{m.memberName}</p><p className="text-[11px] text-fg-subtle">{m.memberPhone}{m.memberEmail ? ` · ${m.memberEmail}` : ''}</p></td>
-                        <td className="px-3.5 py-2.5"><p>{m.packageName ?? 'Membership'}</p><p className="text-[11px] text-fg-subtle">{SERVICE_LABEL[m.service]}</p></td>
+                        <td className="px-3.5 py-2.5"><p className="font-semibold">{m.memberName}</p><p className="text-[11px] text-fg-subtle">{m.memberPhone || <button type="button" className="font-medium text-warning hover:underline" onClick={() => setEditMember(m)}>Add phone number</button>}{m.memberEmail ? ` · ${m.memberEmail}` : ''}</p></td>
+                        <td className="px-3.5 py-2.5"><p>{m.packageName ?? 'Membership'}{m.fromPos && <Pill tone="blue" className="ml-1.5">Sold at POS</Pill>}</p><p className="text-[11px] text-fg-subtle">{SERVICE_LABEL[m.service]}</p></td>
                         <td className="px-3.5 py-2.5 text-[11.5px] text-fg-muted whitespace-nowrap">{shortDay(dayOf(m.startDate))} → {shortDay(ends)}{m.isActive && <span className={cn('block', left <= 7 ? 'font-semibold text-warning' : 'text-fg-subtle')}>{left <= 0 ? 'ends today' : `${left} day${left === 1 ? '' : 's'} left`}</span>}</td>
                         <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">{m.visitsCount}</td>
                         <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">{money(m.amountMinor, m.currency)}</td>

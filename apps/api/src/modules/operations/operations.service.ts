@@ -519,6 +519,7 @@ export class OperationsService {
       where: { id: { in: input.items.map((x) => x.itemId) } },
     });
     const itemMap = new Map(dbItems.map((x) => [x.id, x]));
+    if (input.settleNow !== false) this.assertMemberName(dbItems, input.customerName);
 
     let subtotal = 0n;
     const orderLines = input.items.map((reqItem) => {
@@ -687,6 +688,7 @@ export class OperationsService {
 
     await this.sendTickets(created.id, actor, { servedAtCounter: settleNow || input.status === 'COMPLETED' });
     await this.syncOrderStatus(created.id);
+    if (created.settledAt) await this.enrolFromPos(created.id, actor);
     return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: created.id }, include: ORDER_INCLUDE }));
   }
 
@@ -844,6 +846,10 @@ export class OperationsService {
       return this.mapOrder(order);
     }
 
+    {
+      const menu = await this.prisma.posItem.findMany({ where: { id: { in: order.items.map((i) => i.itemId) } }, select: { name: true, clubDays: true } });
+      this.assertMemberName(menu, input.customerName || order.customerName);
+    }
     const discount = input.discountMinor !== undefined ? BigInt(input.discountMinor) : order.discountMinor;
     const total = order.subtotalMinor > discount ? order.subtotalMinor - discount : 0n;
     const reservationId = input.reservationId ?? order.reservationId;
@@ -957,6 +963,7 @@ export class OperationsService {
       summary: `Confirmed payment & settled ${order.orderNumber} via ${isSplit ? `a split: ${parts.map(say).join(' + ')}` : input.paymentMethod}${input.paymentReference ? ` (Ref: ${input.paymentReference})` : ''}`,
       after: isSplit ? { split: parts.map((p) => ({ method: p.method, amountMinor: p.amountMinor.toString(), reference: p.reference ?? null })) } : undefined,
     });
+    await this.enrolFromPos(orderId, actor);
 
     return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: orderId }, include: ORDER_INCLUDE }));
   }
@@ -1743,6 +1750,7 @@ export class OperationsService {
         service: m.service,
         packageId: m.packageId,
         packageName: m.packageName,
+        fromPos: !!m.posOrderId,
         currency: m.currency as CurrencyCode,
         amountMinor: m.amountMinor.toString(),
         startDate: m.startDate.toISOString(),
@@ -1786,6 +1794,77 @@ export class OperationsService {
         todayRevenueUGX: (todayWalkInRev + todayMemRev).toString(),
       },
     };
+  }
+
+  /** A membership rung up at the POS needs the member's name — it becomes their member record. */
+  private assertMemberName(items: { name: string; clubDays: number | null }[], name: string | null | undefined) {
+    const membership = items.find((i) => (i.clubDays ?? 0) > 1);
+    const n = (name ?? '').trim();
+    if (membership && (!n || /^walk-?in( guest)?$/i.test(n))) {
+      throw badRequest(`${membership.name} is a membership: type the member's name (and phone) on the bill before taking payment`);
+    }
+  }
+
+  /**
+   * One catalogue, one member list: a paid bill with a membership package on it enrols the
+   * customer — one membership per unit, starting today, paid by the bill's own receipt.
+   * Runs once per bill (memberships remember the bill).
+   */
+  private async enrolFromPos(orderId: string, actor: AuthUser) {
+    const order = await this.prisma.posOrder.findUnique({
+      where: { id: orderId },
+      include: { items: { include: { item: { select: { id: true, name: true, clubDays: true, clubService: true } } } } },
+    });
+    if (!order || !order.settledAt || order.status === 'CANCELLED') return [];
+    const lines = order.items.filter((l) => (l.item?.clubDays ?? 0) > 1);
+    if (!lines.length) return [];
+    if (await this.prisma.healthClubMembership.count({ where: { posOrderId: orderId } })) return [];
+    let phone = order.customerPhone ?? '';
+    let email: string | null = null;
+    if (order.reservationId && !phone) {
+      const r = await this.prisma.reservation.findUnique({ where: { id: order.reservationId }, include: { contact: true } });
+      phone = r?.contact.phone ?? '';
+      email = r?.contact.email ?? null;
+    }
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
+    const start = this.kampalaDay(today);
+    const made: string[] = [];
+    for (const l of lines) {
+      const days = l.item!.clubDays!;
+      // The bill's discount is shared across its lines in proportion.
+      const unit = order.subtotalMinor > 0n ? (l.unitPriceMinor * order.totalMinor) / order.subtotalMinor : 0n;
+      for (let k = 0; k < l.quantity; k++) {
+        const m = await this.prisma.healthClubMembership.create({
+          data: {
+            membershipNo: await this.nextSeq('HC'),
+            memberName: order.customerName || 'Member',
+            memberPhone: phone,
+            memberEmail: email,
+            tier: tierOfDays(days),
+            service: l.item!.clubService ?? 'FULL_COMBO',
+            packageId: l.item!.id,
+            packageName: l.item!.name,
+            posOrderId: order.id,
+            currency: order.currency,
+            amountMinor: unit,
+            startDate: start,
+            endDate: new Date(start.getTime() + days * 86_400_000 - 1000),
+            isActive: true,
+            documentId: order.documentId,
+            notes: `Sold at the POS on ${order.orderNumber}${phone ? '' : ' — add their phone number'}`,
+          },
+        });
+        made.push(m.membershipNo);
+        await this.audit.record({
+          actor,
+          action: 'healthclub.membership.create',
+          entityType: 'HealthClubMembership',
+          entityId: m.id,
+          summary: `Enrolled ${m.memberName} (${m.membershipNo} · ${l.item!.name}) from POS bill ${order.orderNumber}`,
+        });
+      }
+    }
+    return made;
   }
 
   /** Tier follows the package length: a day pass, a month-ish membership or a year. */
@@ -1917,6 +1996,7 @@ export class OperationsService {
       service: m.service,
       packageId: m.packageId,
       packageName: m.packageName,
+      fromPos: !!m.posOrderId,
       currency: m.currency as CurrencyCode,
       amountMinor: m.amountMinor.toString(),
       startDate: m.startDate.toISOString(),

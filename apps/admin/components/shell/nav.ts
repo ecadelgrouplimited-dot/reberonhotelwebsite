@@ -1,6 +1,7 @@
 import type { Permission } from '@reberon/contracts';
 import {
   MonitorCog,
+  Truck,
   Armchair,
   BedDouble,
   BookOpenText,
@@ -144,7 +145,9 @@ export const NAV: NavGroup[] = [
       { label: 'Calendar & Rates', href: '/calendar', icon: CalendarRange, perm: 'rates:read' },
       { label: 'Extras & Packages', href: '/sellables', icon: Gift, perm: 'rates:read' },
       { label: 'Financial Reports', href: '/reports', icon: ChartColumnBig, perm: 'reports:read' },
-      { label: 'Expenses & Suppliers', href: '/expenses', icon: HandCoins, perm: 'expenses:manage' },
+      { label: 'Expenses', href: '/expenses', icon: HandCoins, perm: 'expenses:manage' },
+      { label: 'Suppliers', href: '/expenses/suppliers', icon: Truck, perm: 'expenses:manage' },
+      { label: 'Expense Categories', href: '/expenses/categories', icon: Tags, perm: 'expenses:manage' },
       { label: 'Close the Day', href: '/day-close', icon: MoonStar, perm: 'day:close', badge: 'dayclose' },
     ],
   },

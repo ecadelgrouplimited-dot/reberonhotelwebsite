@@ -637,8 +637,14 @@ export default function PosPage() {
   // ── Mutations ──
   const lines = () => cart.map((l) => ({ itemId: l.item.id, quantity: l.quantity, notes: l.notes.trim() || undefined }));
 
+  // A Health Club membership on the bill enrols the guest when it is paid (ADR-072): their name is needed.
+  const membershipInCart = cart.some((l) => (l.item.clubDays ?? 0) > 1);
+
   const placeOrder = useMutation({
     mutationFn: (settleNow: boolean) => {
+      if (settleNow && membershipInCart && !customerName.trim() && !(targetOpenOrder ?? editingOpenOrder)?.customerName) {
+        throw new Error('This bill has a membership: type the member’s name (and phone) first — they become a Health Club member when it is paid.');
+      }
       if (editingOpenOrder) {
         return patch<PosOrderDTO>(`/pos/orders/${editingOpenOrder.id}`, {
           tableOrRoom: tableOrRoom.trim() || null,
@@ -706,10 +712,12 @@ export default function PosPage() {
       else if (!settleNow) toast.success(`${where} sent to the kitchen · waiting payment`, { action: printBill });
       else
         toast.success(`${where} paid · ${money(order.totalMinor, order.currency)}`, {
+          description: membershipInCart ? `${order.customerName ?? 'The guest'} is now a Health Club member — see Health Club › Members` : undefined,
           action: order.documentId
             ? { label: 'Print receipt', onClick: () => printDocument(order.documentId!, '80MM') }
             : printBill,
         });
+      if (membershipInCart) qc.invalidateQueries({ queryKey: ['healthclub'] });
       resetTicket();
     },
     onError: (e, settleNow) => {
@@ -737,7 +745,7 @@ export default function PosPage() {
         resetTicket();
         return;
       }
-      toast.error(e instanceof ApiError ? e.message : 'Could not save the bill');
+      toast.error(e instanceof ApiError || e instanceof Error ? e.message : 'Could not save the bill');
     },
   });
 
@@ -1623,8 +1631,14 @@ export default function PosPage() {
                           setTableId(match?.id ?? null);
                         }}
                       />
-                      <input className="input !min-h-8 !py-1 text-xs" aria-label="Guest name" placeholder="Guest name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                      <input className="input !min-h-8 !py-1 text-xs" aria-label="Guest name" placeholder={membershipInCart ? 'Member name (required)' : 'Guest name'} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
                     </div>
+                    {membershipInCart && (
+                      <div className="grid gap-1.5 rounded-lg border border-accent/30 bg-accent/5 p-2">
+                        <input className="input !min-h-8 !py-1 text-xs" aria-label="Member phone" placeholder="Member phone, e.g. +256 77…" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
+                        <p className="text-[11px] text-fg-muted">A membership is on this bill: when it is paid, the guest is enrolled in the Health Club (starting today) and the receipt is theirs.</p>
+                      </div>
+                    )}
                     {/* Who serves is who is signed in — not a choice (ADR-062). To sell as someone
                         else, they sign in: Switch person (till mode) or the lock screen. */}
                     <p
