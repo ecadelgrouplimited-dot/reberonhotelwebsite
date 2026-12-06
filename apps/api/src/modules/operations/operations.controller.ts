@@ -10,6 +10,10 @@ import {
   zConvertQuotationToInvoiceInput,
   zCreateAnnouncementInput,
   zCreateCategoryInput,
+  zCreateUnitInput,
+  zUpdateUnitInput,
+  zCreateLocationInput,
+  zUpdateLocationInput,
   zCreateDepartmentInput,
   zCreateExpenseCategoryInput,
   zCreateExpenseInput,
@@ -539,6 +543,56 @@ export class OperationsController {
   @Requires('inventory:manage')
   deleteItemCategory(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.ops.deleteItemCategory(id, user);
+  }
+
+  /* ───── Units & store locations (ADR-080) ───── */
+
+  @Get('inventory/units')
+  @Requires('inventory:manage')
+  listUnits() {
+    return this.ops.listUnits();
+  }
+
+  @Post('inventory/units')
+  @Requires('inventory:manage')
+  createUnit(@Body(new ZodPipe(zCreateUnitInput)) body: z.infer<typeof zCreateUnitInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.createUnit(body, user);
+  }
+
+  @Patch('inventory/units/:id')
+  @Requires('inventory:manage')
+  updateUnit(@Param('id') id: string, @Body(new ZodPipe(zUpdateUnitInput)) body: z.infer<typeof zUpdateUnitInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.updateUnit(id, body, user);
+  }
+
+  @Delete('inventory/units/:id')
+  @Requires('inventory:manage')
+  deleteUnit(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteUnit(id, user);
+  }
+
+  @Get('inventory/locations')
+  @Requires('inventory:manage')
+  listLocations() {
+    return this.ops.listLocations();
+  }
+
+  @Post('inventory/locations')
+  @Requires('inventory:manage')
+  createLocation(@Body(new ZodPipe(zCreateLocationInput)) body: z.infer<typeof zCreateLocationInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.createLocation(body, user);
+  }
+
+  @Patch('inventory/locations/:id')
+  @Requires('inventory:manage')
+  updateLocation(@Param('id') id: string, @Body(new ZodPipe(zUpdateLocationInput)) body: z.infer<typeof zUpdateLocationInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.updateLocation(id, body, user);
+  }
+
+  @Delete('inventory/locations/:id')
+  @Requires('inventory:manage')
+  deleteLocation(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteLocation(id, user);
   }
 
   /* ───── Hotel Departments & Cost Centers ───── */

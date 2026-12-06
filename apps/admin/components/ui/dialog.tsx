@@ -20,7 +20,9 @@ export function Dialog({
   closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const h = () => closeRef.current();
+    const h = (e: Event) => {
+      if (!(e as CustomEvent<{ quiet?: boolean }>).detail?.quiet) closeRef.current();
+    };
     window.addEventListener('rb:offline-queued', h);
     return () => window.removeEventListener('rb:offline-queued', h);
   }, [open]);

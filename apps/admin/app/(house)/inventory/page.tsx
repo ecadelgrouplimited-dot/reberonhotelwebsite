@@ -20,6 +20,7 @@ import {
   FolderTree,
   History,
   MapPin,
+  Ruler,
   PackagePlus,
   Plus,
   RefreshCw,
@@ -41,6 +42,9 @@ import type {
   StockMovementDTO,
   StockMovementType,
 } from '@reberon/contracts';
+import { skuFromName } from '@reberon/contracts';
+import { cn } from '@/lib/cn';
+import { LocationSelect, UnitSelect } from '@/components/stock/pickers';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { money, toMinorStr } from '@/lib/money';
@@ -234,6 +238,20 @@ export default function InventoryPage() {
             >
               <FolderTree className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               Categories
+            </Link>
+            <Link
+              href="/inventory/units"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+            >
+              <Ruler className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              Units
+            </Link>
+            <Link
+              href="/inventory/locations"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+            >
+              <MapPin className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+              Store locations
             </Link>
             <Link
               href="/departments"
@@ -1236,7 +1254,7 @@ function EditInventoryItemDialog({
         </div>
 
         <div className="grid grid-cols-3 gap-2.5">
-          <TextInput label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} />
+          <UnitSelect value={unit} onChange={setUnit} />
           <TextInput
             label="Par Level"
             type="number"
@@ -1255,12 +1273,7 @@ function EditInventoryItemDialog({
         <PackFields unit={unit} packUnit={packUnit} packSize={packSize} onPackUnit={setPackUnit} onPackSize={setPackSize} supplierId={supplierId} onSupplier={setSupplierId} suppliers={suppliers ?? []} />
 
         <div className="grid grid-cols-2 gap-2.5">
-          <TextInput
-            label="Store / Shelf Location"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            placeholder="e.g. Linen Closet 2nd Floor"
-          />
+          <LocationSelect label="Store / Shelf Location" value={location} onChange={setLocation} />
           <SelectInput
             label="Condition"
             value={condition}
@@ -1400,7 +1413,9 @@ function CreateInventoryItemDialog({
   initialBarcode?: string;
   barcodeOwner?: (code: string) => string | null;
 }) {
-  const [sku, setSku] = useState('');
+  // The code is made from the name as it is typed; `skuEdit` is set only if someone changes it by hand.
+  const [skuEdit, setSkuEdit] = useState<string | null>(null);
+  const [editingSku, setEditingSku] = useState(false);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<InventoryCategory>('CONSUMABLE');
   const [department, setDepartment] = useState<Department>('HOUSEKEEPING');
@@ -1419,7 +1434,8 @@ function CreateInventoryItemDialog({
   const wasOpen = useRef(false);
   useEffect(() => {
     if (open && !wasOpen.current) {
-      setSku(initialBarcode && initialBarcode.length <= 40 ? initialBarcode : '');
+      setSkuEdit(null);
+      setEditingSku(false);
       setName('');
       setLocation('');
       setOnHand(initialBarcode ? '0' : '50');
@@ -1431,7 +1447,7 @@ function CreateInventoryItemDialog({
   const m = useMutation({
     mutationFn: () =>
       post<InventoryItemDTO>('/inventory/items', {
-        sku: sku.trim().toUpperCase(),
+        sku: skuEdit?.trim() ? skuEdit.trim().toUpperCase() : undefined,
         name: name.trim(),
         category,
         department,
@@ -1446,7 +1462,7 @@ function CreateInventoryItemDialog({
         barcodes,
       }),
     onSuccess: (it) => {
-      toast.success(`Added SKU ${sku.toUpperCase()}`);
+      toast.success(`Added ${it.name} · code ${it.sku}`);
       onSuccess(it);
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not create item'),
@@ -1467,7 +1483,7 @@ function CreateInventoryItemDialog({
           <Button
             variant="primary"
             loading={m.isPending}
-            disabled={!sku.trim() || !name.trim()}
+            disabled={!name.trim() || (editingSku && !!skuEdit && skuEdit.trim().length < 2) || (!skuEdit && skuFromName(name).length < 2)}
             onClick={() => m.mutate()}
           >
             Create SKU
@@ -1476,14 +1492,33 @@ function CreateInventoryItemDialog({
       }
     >
       <div className="grid gap-3 text-xs">
-        <div className="grid grid-cols-2 gap-2.5">
-          <TextInput
-            label="SKU Code"
-            required
-            placeholder="e.g. RM-TWL-03"
-            value={sku}
-            onChange={(e) => setSku(e.target.value)}
-          />
+        <TextInput
+          label="Item Name"
+          required
+          autoFocus
+          placeholder="e.g. Luxury Velvet Bathrobe"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+
+        <div className="grid grid-cols-2 items-start gap-2.5">
+          <div className="grid gap-1">
+            <span className="label">SKU code</span>
+            {editingSku ? (
+              <TextInput
+                aria-label="SKU code"
+                value={skuEdit ?? skuFromName(name)}
+                onChange={(e) => setSkuEdit(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                hint={<button type="button" className="underline" onClick={() => { setSkuEdit(null); setEditingSku(false); }}>Make it from the name again</button>}
+              />
+            ) : (
+              <div className="flex h-9 items-center justify-between gap-2 rounded-lg border border-dashed border-line-strong bg-surface-2/50 px-3">
+                <span className={cn('truncate font-mono text-[12.5px]', !name.trim() && 'text-fg-subtle')}>{skuFromName(name) || 'Made from the name'}</span>
+                {name.trim() && <button type="button" className="shrink-0 text-[11.5px] text-fg-muted underline" onClick={() => { setSkuEdit(skuFromName(name)); setEditingSku(true); }}>Change</button>}
+              </div>
+            )}
+            {!editingSku && <span className="text-[11px] text-fg-subtle">Made automatically. A number is added if it is already taken.</span>}
+          </div>
           <SelectInput
             label="Category"
             value={category}
@@ -1496,14 +1531,6 @@ function CreateInventoryItemDialog({
             ))}
           </SelectInput>
         </div>
-
-        <TextInput
-          label="Item Name"
-          required
-          placeholder="e.g. Luxury Velvet Bathrobe"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
 
         <div className="grid grid-cols-3 gap-2.5">
           <SelectInput
@@ -1521,7 +1548,7 @@ function CreateInventoryItemDialog({
             <option value="ENERGY_UTILITIES">Energy & Utilities</option>
           </SelectInput>
 
-          <TextInput label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} />
+          <UnitSelect value={unit} onChange={setUnit} />
 
           <TextInput
             label="Unit Cost (UGX)"
@@ -1546,12 +1573,7 @@ function CreateInventoryItemDialog({
             onChange={(e) => setParLevel(e.target.value)}
           />
 
-          <TextInput
-            label="Store Location"
-            placeholder="e.g. Main Linen Room"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-          />
+          <LocationSelect value={location} onChange={setLocation} />
         </div>
 
         <PackFields unit={unit} packUnit={packUnit} packSize={packSize} onPackUnit={setPackUnit} onPackSize={setPackSize} supplierId={supplierId} onSupplier={setSupplierId} suppliers={suppliers ?? []} />
@@ -1581,7 +1603,7 @@ function PackFields({ unit, packUnit, packSize, onPackUnit, onPackSize, supplier
 }) {
   return (
     <div className="grid grid-cols-3 gap-2.5">
-      <TextInput label="Bought by the…" placeholder="e.g. bag, crate, jerrycan" value={packUnit} onChange={(e) => onPackUnit(e.target.value)} maxLength={24} />
+      <UnitSelect label="Bought by the…" value={packUnit} onChange={onPackUnit} emptyLabel="— Bought singly —" />
       <TextInput
         label={`${unit || 'units'} in one ${packUnit || 'pack'}`}
         inputMode="numeric"

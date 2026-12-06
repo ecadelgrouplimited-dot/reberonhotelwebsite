@@ -2364,6 +2364,31 @@ model ItemCategory {
   @@index([isActive, sortOrder])
 }
 
+/// Units an item is counted in (ADR-080). Items keep the unit code as text, so renaming here never rewrites history.
+model InventoryUnit {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Places stock is kept: store room, bar fridge, kitchen shelf (ADR-080). Items keep the place name as text.
+model StoreLocation {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  name           String   @unique
+  notes          String?
+  departmentCode String?
+  isActive       Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  isSeed         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
 // ───────────────────────── Human Resource Management (HRM) ─────────────────────────
 
 model StaffProfile {

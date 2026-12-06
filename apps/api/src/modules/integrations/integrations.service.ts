@@ -254,7 +254,7 @@ export class IntegrationsService {
       }
       case 'DEEPSEEK': {
         const apiKey = v.apiKey;
-        if (!apiKey) throw new Error('DeepSeek API key is required');
+        if (!apiKey) throw new Error('The Reberon Intelligence key is required');
         const baseUrl = (v.baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '');
         const r = await fetch(`${baseUrl}/models`, {
           headers: { authorization: `Bearer ${apiKey}` },
@@ -262,11 +262,11 @@ export class IntegrationsService {
         });
         if (!r.ok) {
           const errText = await r.text().catch(() => '');
-          throw new Error(`DeepSeek API answered ${r.status}${r.status === 401 ? ' — invalid API key' : `: ${errText}`}`);
+          throw new Error(`Reberon Intelligence answered ${r.status}${r.status === 401 ? ' — the key is not valid' : errText ? ' — the service refused the request' : ''}`);
         }
         const data = (await r.json().catch(() => ({}))) as { data?: { id: string }[] };
-        const models = data.data?.map((m) => m.id).join(', ') || v.model || 'deepseek-chat';
-        return `Connected to DeepSeek API at ${baseUrl}. Available models: ${models}.`;
+        void data;
+        return 'Connected. Reberon Intelligence is ready.';
       }
     }
   }

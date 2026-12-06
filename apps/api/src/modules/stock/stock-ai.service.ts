@@ -102,7 +102,7 @@ export class StockAiService {
 
   async ask(input: z.infer<typeof zStockAskInput>, actor: AuthUser): Promise<StockAskResultDTO> {
     if (!(await this.ai.isConfigured())) {
-      return { configured: false, model: 'none', answer: 'The AI analyst is not connected yet. Add the AI key in Settings → Integrations (DeepSeek). Every figure on this screen works without it.' };
+      return { configured: false, model: 'none', answer: 'Reberon Intelligence is not connected yet. Add the Reberon Intelligence key in Settings → Integrations. Every figure on this screen works without it.' };
     }
     const { data } = await this.context(input.from, input.to, input.itemId);
     const res = await this.ai.completeChat({
@@ -115,8 +115,8 @@ export class StockAiService {
         { role: 'user', content: input.question },
       ],
     });
-    await this.audit.record({ actor, action: 'stock.ai_ask', entityType: 'StockInsight', summary: `Asked the stock analyst (${input.from} – ${input.to}): ${input.question}`.slice(0, 500), after: { model: res.model, tokens: res.usage?.total_tokens ?? null } });
-    return { configured: true, model: res.model, answer: (res.content ?? '').trim() || 'No answer came back. Try asking again.' };
+    await this.audit.record({ actor, action: 'stock.ai_ask', entityType: 'StockInsight', summary: `Asked the stock analyst (${input.from} – ${input.to}): ${input.question}`.slice(0, 500), after: { model: 'Reberon Intelligence', tokens: res.usage?.total_tokens ?? null } });
+    return { configured: true, model: 'Reberon Intelligence', answer: (res.content ?? '').trim() || 'No answer came back. Try asking again.' };
   }
 
   /** The paragraph at the top of a printed report. Written by the AI when connected, from the figures otherwise. */
@@ -131,8 +131,8 @@ export class StockAiService {
             { role: 'user', content: `DATA (JSON):\n${JSON.stringify(data)}\n\nWrite the summary for the top of the printed stock report for the owner: one short paragraph (what was bought, used, earned and lost), then 3–5 bullet points of the most important findings with figures, then "Next steps:" with up to 3 actions. No headings, no tables.` },
           ],
         });
-        await this.audit.record({ actor, action: 'stock.ai_summary', entityType: 'StockInsight', summary: `Stock report summary written by AI (${from} – ${to})`, after: { model: res.model } });
-        if (res.content?.trim()) return { text: res.content.trim(), model: res.model, generatedAt: new Date().toISOString() };
+        await this.audit.record({ actor, action: 'stock.ai_summary', entityType: 'StockInsight', summary: `Stock report summary written by AI (${from} – ${to})`, after: { model: 'Reberon Intelligence' } });
+        if (res.content?.trim()) return { text: res.content.trim(), model: 'Reberon Intelligence', generatedAt: new Date().toISOString() };
       } catch (e) {
         this.log.warn(`summary fell back to the template: ${(e as Error).message}`);
       }

@@ -338,3 +338,5 @@ At check-out, after the thank-you, the guest gets the review request (D) by emai
 6. **C** Messaging: comingFrom, travel routes, new variables, block email, rebuilt templates, preview.
 7. **D** Reviews: model, collection (desk tablet, link, portal), moderation, public page, JSON-LD, alerts.
 8. Desktop release.
+
+- 2026-12-06 · ADR-080: auto SKU from name, units & store locations (tables, pages, pick-lists), offline creates shown at once, Reberon Intelligence naming. Needs migration `20261208090000_units_locations`.

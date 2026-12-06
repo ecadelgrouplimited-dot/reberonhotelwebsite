@@ -39,7 +39,7 @@ const TABS = [
   { id: 'ITEMS', label: 'Item by item', hint: 'Every stock item reconciled. Click a row for its full story: purchases, prices, suppliers and every movement.' },
   { id: 'PRICES', label: 'Prices paid', hint: 'What we paid per unit this period against the period before. Rising prices eat margin quietly.' },
   { id: 'MENU', label: 'Menu & recipes', hint: 'What each dish or drink costs to make, what it sells for and what it earns. Recipes are what make the reconciliation possible.' },
-  { id: 'ASK', label: 'Ask the analyst', hint: 'Ask in plain words. The analyst reads only these figures and explains them — it never changes anything.' },
+  { id: 'ASK', label: 'Reberon Intelligence', hint: 'Ask in plain words. Reberon Intelligence reads only these figures and explains them — it never changes anything.' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 
@@ -175,7 +175,7 @@ function StockIntelligence() {
         }
       />
 
-      <div className="no-print mb-4 grid gap-3 border-b border-line pb-3.5">
+      <div className="no-print sticky top-0 z-10 -mx-1 mb-4 grid gap-3 border-b border-line bg-bg/95 px-1 pb-3.5 pt-1 backdrop-blur">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap rounded-lg border border-line bg-surface p-0.5 text-xs">
             {(Object.keys(PERIODS) as (keyof typeof PERIODS)[]).map((k) => (
@@ -204,7 +204,8 @@ function StockIntelligence() {
         </div>
         <div className="flex flex-wrap gap-1 text-xs font-semibold">
           {TABS.map((t) => (
-            <button key={t.id} type="button" onClick={() => setTab(t.id)} className={cn('rounded-lg border px-3 py-1.5 transition', tab === t.id ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-fg-muted hover:text-fg')}>
+            <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={tab === t.id} className={cn('inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 transition', tab === t.id ? (t.id === 'ASK' ? 'border-accent bg-accent text-white' : 'border-fg bg-fg text-bg') : t.id === 'ASK' ? 'border-accent/40 bg-accent/10 text-accent hover:bg-accent/15' : 'border-line bg-surface text-fg-muted hover:text-fg')}>
+              {t.id === 'ASK' && <SI.Sparkles className="size-3.5" />}
               {t.label}
               {t.id === 'ITEMS' && r && r.totals.itemsWithGap > 0 && <span className="ml-1.5 rounded-full bg-danger px-1.5 text-[10px] text-white">{r.totals.itemsWithGap}</span>}
               {t.id === 'MENU' && r && r.totals.menuItemsWithoutRecipe > 0 && <span className="ml-1.5 rounded-full bg-warning px-1.5 text-[10px] text-white">{r.totals.menuItemsWithoutRecipe}</span>}
@@ -340,7 +341,7 @@ function Overview({ r, onItem, goTab }: { r: StockReconDTO; onItem: (id: string)
           )}
           {seen.length > 0 && <p className="text-[11px] text-fg-subtle">{seen.length} finding(s) already seen.</p>}
           <Button variant="secondary" size="sm" icon={<SI.Sparkles className="size-3.5" />} onClick={() => goTab('ASK')}>
-            Ask the analyst what to do
+            Ask Reberon Intelligence what to do
           </Button>
         </section>
       </div>

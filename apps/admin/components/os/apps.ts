@@ -50,6 +50,8 @@ const SHORT: Record<string, string> = {
   '/health-club': 'Health Club',
   '/inventory': 'Inventory',
   '/inventory/categories': 'Categories',
+  '/inventory/units': 'Units',
+  '/inventory/locations': 'Store locations',
   '/requisitions': 'Requisitions',
   '/stock-intelligence': 'Stock IQ',
   '/hr': 'Staff',

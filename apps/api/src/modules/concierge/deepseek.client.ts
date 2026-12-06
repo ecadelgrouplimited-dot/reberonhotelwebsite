@@ -112,8 +112,8 @@ export class DeepSeekClient {
 
       if (!res.ok) {
         const errorText = await res.text().catch(() => '');
-        this.log.error(`DeepSeek API error ${res.status}: ${errorText}`);
-        throw new Error(`DeepSeek error (${res.status}): ${errorText.slice(0, 200)}`);
+        this.log.error(`AI provider error ${res.status}: ${errorText}`);
+        throw new Error(`Reberon Intelligence could not answer (${res.status})`);
       }
 
       const json = (await res.json()) as {
@@ -136,7 +136,7 @@ export class DeepSeekClient {
       };
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error('DeepSeek API request timed out after 45s');
+        throw new Error('Reberon Intelligence took too long to answer. Please try again.');
       }
       throw err;
     } finally {

@@ -678,8 +678,39 @@ export const zRecordStockMovementInput = z.object({
   notes: z.string().trim().max(300).optional(),
 });
 
+/**
+ * A readable stock code from the item's name: "Luxury Velvet Bathrobe" → LUXURY-VELVET-BATHROBE,
+ * "Four Cousins Dry Red 750ml" → FOUR-COUSINS-DRY-RED-750ML. Letters and digits only, filler words
+ * dropped, at most 28 characters (never cut mid-word). Used by the form (preview) and the server.
+ */
+export function skuFromName(name: string): string {
+  const FILLER = new Set(['THE', 'OF', 'AND', 'WITH', 'FOR', 'A', 'AN']);
+  const words = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/&/g, ' ')
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+  const kept = words.filter((w) => !FILLER.has(w));
+  const use = kept.length ? kept : words;
+  let out = '';
+  for (const w of use) {
+    const next = out ? `${out}-${w}` : w;
+    if (next.length > 28) {
+      if (!out) out = w.slice(0, 28);
+      break;
+    }
+    out = next;
+  }
+  return out;
+}
+
 export const zCreateInventoryItemInput = z.object({
-  sku: z.string().trim().min(2).max(40),
+  /** The device may number a new item itself (offline adds); the server then keeps that id. */
+  id: z.string().uuid().optional(),
+  /** Left out, the server makes it from the name (see skuFromName) and keeps it unique. */
+  sku: z.string().trim().min(2).max(40).optional(),
   name: z.string().trim().min(2).max(140),
   category: z.string().trim().min(2).max(60),
   department: z.string().trim().min(2).max(60),
@@ -1035,6 +1066,59 @@ export const zUpdateDepartmentInput = z.object({
   sortOrder: z.number().int().optional(),
 });
 
+// ───────────────────────── Units & store locations (ADR-080) ─────────────────────────
+
+export interface InventoryUnitDTO {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+  sortOrder: number;
+  isSeed: boolean;
+  itemCount: number;
+}
+export interface StoreLocationDTO {
+  id: string;
+  name: string;
+  notes: string | null;
+  departmentCode: string | null;
+  isActive: boolean;
+  sortOrder: number;
+  isSeed: boolean;
+  itemCount: number;
+}
+
+/** UNIT codes are what items store: upper-case, no spaces. */
+export function unitCodeFrom(text: string): string {
+  return text.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
+}
+
+export const zCreateUnitInput = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(60),
+  code: z.string().trim().min(1).max(24).optional(),
+  sortOrder: z.number().int().optional(),
+});
+export const zUpdateUnitInput = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
+export const zCreateLocationInput = z.object({
+  id: z.string().uuid().optional(),
+  name: z.string().trim().min(1).max(80),
+  notes: z.string().trim().max(300).optional().nullable(),
+  departmentCode: z.string().trim().max(60).optional().nullable(),
+  sortOrder: z.number().int().optional(),
+});
+export const zUpdateLocationInput = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  notes: z.string().trim().max(300).optional().nullable(),
+  departmentCode: z.string().trim().max(60).optional().nullable(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
+
 // ───────────────────────── Inventory Categories ─────────────────────────
 
 export interface ItemCategoryDTO {
@@ -1058,6 +1142,7 @@ export interface ItemCategoryDTO {
 }
 
 export const zCreateCategoryInput = z.object({
+  id: z.string().uuid().optional(),
   code: z.string().trim().min(2).max(40).regex(/^[A-Za-z0-9_-]+$/, 'Code can only contain letters, numbers, hyphens, and underscores'),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).optional().nullable(),

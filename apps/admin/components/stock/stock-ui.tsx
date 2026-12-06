@@ -207,7 +207,7 @@ export function ItemDrawer({ itemId, from, to, onClose, onAsk }: { itemId: strin
 
           {onAsk && i && (
             <Button variant="secondary" icon={<Sparkles className="size-3.5" />} onClick={() => onAsk(i.itemId, i.name)}>
-              Ask the analyst about {i.name}
+              Ask Reberon Intelligence about {i.name}
             </Button>
           )}
         </div>
@@ -383,7 +383,7 @@ export function WasteDialog({ open, stock, onClose }: { open: boolean; stock: In
   );
 }
 
-/* ───────── the analyst ───────── */
+/* ───────── Reberon Intelligence ───────── */
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 
@@ -402,7 +402,7 @@ export function AskPanel({ from, to, recon, focus, onClearFocus }: { from: strin
       if (!r.configured) return setOffline(r.answer);
       setMsgs((s) => [...s, { role: 'user', content: question }, { role: 'assistant', content: r.answer }]);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The analyst did not answer'),
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Reberon Intelligence did not answer'),
   });
 
   const top = recon?.items.find((i) => i.status === 'PROBLEM');
@@ -424,14 +424,15 @@ export function AskPanel({ from, to, recon, focus, onClearFocus }: { from: strin
 
   return (
     <div className="card grid gap-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles className="size-4" /> Ask the stock analyst
-          </h2>
-          <p className="text-[12px] text-fg-muted">
-            Answers come only from this period’s figures ({fmtDay(from)} – {fmtDay(to)}). It explains and suggests; it never changes anything. No guest details are sent.
-          </p>
+      <div className="-m-4 mb-0 flex flex-wrap items-center justify-between gap-3 rounded-t-[inherit] border-b border-line bg-gradient-to-r from-accent/10 via-accent/5 to-transparent p-4">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-white shadow-sm"><Sparkles className="size-5" /></span>
+          <div>
+            <h2 className="text-sm font-semibold">Reberon Intelligence</h2>
+            <p className="text-[12px] text-fg-muted">
+              Reads this period’s figures ({fmtDay(from)} – {fmtDay(to)}) and explains them in plain words. It suggests; it never changes anything. No guest details are sent.
+            </p>
+          </div>
         </div>
         {focus && (
           <button type="button" onClick={onClearFocus} className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[11px]">
@@ -441,14 +442,14 @@ export function AskPanel({ from, to, recon, focus, onClearFocus }: { from: strin
       </div>
       {offline && <p className="rounded-lg border border-warning/30 bg-warning/10 p-2.5 text-[12px]">{offline}</p>}
       <div className="grid max-h-[55vh] min-h-40 gap-3 overflow-y-auto rounded-lg border border-line bg-surface-2/30 p-3">
-        {!msgs.length && <p className="text-[12px] text-fg-muted">Pick a question below or type your own — e.g. “we bought 2 bags of Irish, where did they go?”</p>}
+        {!msgs.length && <p className="text-[12px] text-fg-muted">Tap a question below or type your own — e.g. “we bought 2 bags of Irish, where did they go?”</p>}
         {msgs.map((m, i) => (
           <div key={i} className={cn('flex gap-2', m.role === 'user' && 'flex-row-reverse')}>
             <span className={cn('mt-0.5 grid size-6 shrink-0 place-items-center rounded-full', m.role === 'user' ? 'bg-fg text-bg' : 'bg-surface border border-line')}>{m.role === 'user' ? <User className="size-3.5" /> : <Bot className="size-3.5" />}</span>
             <div className={cn('max-w-[85%] rounded-xl px-3 py-2', m.role === 'user' ? 'bg-fg text-bg text-[13px]' : 'border border-line bg-surface')}>{m.role === 'user' ? m.content : <AnalystText text={m.content} />}</div>
           </div>
         ))}
-        {ask.isPending && <p className="animate-pulse text-[12px] text-fg-muted">Reading the figures…</p>}
+        {ask.isPending && <p className="animate-pulse text-[12px] text-fg-muted">Reberon Intelligence is reading the figures…</p>}
         <div ref={end} />
       </div>
       <div className="flex flex-wrap gap-1.5">
@@ -505,7 +506,7 @@ export async function printStockReport(r: StockReconDTO, opts: { department?: st
   const priced = active.filter((i) => i.price.avg).sort((a, b) => (b.price.changePercent ?? -999) - (a.price.changePercent ?? -999));
   const html = [
     summary
-      ? `<div style="border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;margin-bottom:10px;white-space:pre-wrap;font-size:12px;line-height:1.5">${escapeHtml(summary.text.replace(/\*\*/g, ''))}<div style="margin-top:6px;font-size:9.5px;color:#64748b">${summary.model ? `Written by the AI analyst (${escapeHtml(summary.model)}) from the figures below.` : 'Written from the figures below.'}</div></div>`
+      ? `<div style="border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;margin-bottom:10px;white-space:pre-wrap;font-size:12px;line-height:1.5">${escapeHtml(summary.text.replace(/\*\*/g, ''))}<div style="margin-top:6px;font-size:9.5px;color:#64748b">${summary.model ? `Written by ${escapeHtml(summary.model)} from the figures below.` : 'Written from the figures below.'}</div></div>`
       : '',
     h2('Key figures'),
     t(

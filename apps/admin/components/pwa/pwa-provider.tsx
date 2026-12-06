@@ -7,7 +7,7 @@ import type { MeDTO } from '@reberon/contracts';
 import { get, post } from '@/lib/api';
 import { metaGet, metaSet, idbClear, type OutboxItem } from '@/lib/offline/idb';
 import { discard as discardItem, listOutbox, onOutbox, retry as retryItem, syncNow } from '@/lib/offline/outbox';
-import { applyOps } from '@/lib/offline/optimistic';
+import { CREATE_LIST_KEYS, applyOps } from '@/lib/offline/optimistic';
 import { NAV } from '@/components/shell/nav';
 
 type BIPEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
@@ -294,6 +294,13 @@ export function PwaProvider({ me, children }: { me: MeDTO | undefined; children:
     const queuedHere = (e: Event) => {
       const item = (e as CustomEvent<OutboxItem>).detail;
       qc.setQueriesData({}, (old: unknown) => (old === undefined ? old : applyOps(old, [item])));
+      // A new row belongs in lists we can only find by asking again; the answer is served with it applied.
+      if (item.method === 'POST') {
+        for (const q of qc.getQueryCache().findAll()) {
+          const path = CREATE_LIST_KEYS[String(q.queryKey[0])];
+          if (path && q.state.data !== undefined) qc.setQueryData(q.queryKey, applyOps(q.state.data, [item], path));
+        }
+      }
     };
     window.addEventListener('rb:offline-queued', queuedHere);
     window.addEventListener('rb:saved-copy', saved);

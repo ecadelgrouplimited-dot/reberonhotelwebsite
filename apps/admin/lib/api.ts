@@ -1,6 +1,6 @@
 'use client';
 import { enqueue, pendingSnapshot, queueable, QUEUED_MESSAGE } from './offline/outbox';
-import { applyOps } from './offline/optimistic';
+import { CLIENT_ID_CREATES, applyOps } from './offline/optimistic';
 import type { OutboxItem } from './offline/idb';
 
 export class ApiError extends Error {
@@ -42,6 +42,8 @@ export interface ApiOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
+  /** Queued offline without closing the form it was made from (an inline "add new" inside a bigger form). */
+  quiet?: boolean;
 }
 
 /** When the shown data came from the device instead of the server (offline / very slow). */
@@ -64,6 +66,10 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   if (lockState.locked && !path.startsWith('/auth/')) throw new ApiError(401, 'LOCKED', 'The screen is locked.', []);
   const canQueue = queueable(method, path);
   const idemKey = canQueue ? (opts.headers?.['idempotency-key'] ?? uuid()) : undefined;
+  // A new row numbers itself on this device, so it shows (and can be edited) before the server has seen it.
+  if (method === 'POST' && idemKey && CLIENT_ID_CREATES.includes(path.split('?')[0]!) && opts.body && typeof opts.body === 'object' && !isForm && !('id' in opts.body)) {
+    opts = { ...opts, body: { ...(opts.body as object), id: idemKey } };
+  }
   const run = () =>
     fetch(`/v1/admin${path}`, {
       method,
@@ -77,7 +83,7 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
     });
   const queue = async () => {
     const item = await enqueue({ id: idemKey!, method: method as 'POST', path, body: opts.body });
-    window.dispatchEvent(new CustomEvent('rb:offline-queued', { detail: item }));
+    window.dispatchEvent(new CustomEvent('rb:offline-queued', { detail: opts.quiet ? Object.assign({}, item, { quiet: true }) : item }));
     throw new OfflineQueuedError(item);
   };
   if (canQueue && typeof navigator !== 'undefined' && navigator.onLine === false) return queue();
@@ -106,7 +112,7 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   if (res.status === 503 && data.code === 'OFFLINE_NO_DATA' && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('rb:offline-missing', { detail: path }));
   if (!res.ok) throw new ApiError(res.status, data.code ?? 'ERROR', data.detail ?? 'Something went wrong', data.errors ?? []);
   // Changes made offline and not yet synced are shown on top of whatever the server (or saved copy) says.
-  if (method === 'GET' && pendingSnapshot.length) return applyOps(data as T, pendingSnapshot);
+  if (method === 'GET' && pendingSnapshot.length) return applyOps(data as T, pendingSnapshot, path.split('?')[0]);
   return data as T;
 }
 

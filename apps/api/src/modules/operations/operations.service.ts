@@ -15,6 +15,8 @@ import type {
   InventoryDashboardDTO,
   InventoryItemDTO,
   ItemCategoryDTO,
+  InventoryUnitDTO,
+  StoreLocationDTO,
   PosInHouseGuestDTO,
   PosOrderDTO,
   PosOutletDTO,
@@ -70,6 +72,12 @@ import {
   zUpdateSupplierInput,
   zReceiveStockInput,
   zStockCountBatchInput,
+  skuFromName,
+  unitCodeFrom,
+  zCreateUnitInput,
+  zUpdateUnitInput,
+  zCreateLocationInput,
+  zUpdateLocationInput,
   type StockBatchResultDTO,
 } from '@reberon/contracts';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -2707,11 +2715,21 @@ export class OperationsService {
   }
 
   async createInventoryItem(input: z.infer<typeof zCreateInventoryItemInput>, actor: AuthUser): Promise<InventoryItemDTO> {
-    const sku = input.sku.toUpperCase();
-    if (await this.prisma.inventoryItem.findUnique({ where: { sku } })) throw badRequest(`SKU ${sku} already exists`);
+    let sku: string;
+    if (input.sku) {
+      sku = input.sku.toUpperCase();
+      if (await this.prisma.inventoryItem.findUnique({ where: { sku } })) throw badRequest(`SKU ${sku} already exists`);
+    } else {
+      // From the name; a taken code gets -2, -3… so two "Bath Towel"s never collide.
+      const base = skuFromName(input.name);
+      if (base.length < 2) throw badRequest('Give the item a name with letters or numbers so a code can be made from it');
+      sku = base;
+      for (let n = 2; await this.prisma.inventoryItem.findUnique({ where: { sku }, select: { id: true } }); n++) sku = `${base.slice(0, 36)}-${n}`;
+    }
     const item = await this.prisma.$transaction(async (tx) => {
       const created = await tx.inventoryItem.create({
         data: {
+          ...(input.id ? { id: input.id } : {}),
           sku,
           name: input.name,
           category: input.category as any,
@@ -4509,6 +4527,7 @@ export class OperationsService {
 
     const cat = await this.prisma.itemCategory.create({
       data: {
+        ...(input.id ? { id: input.id } : {}),
         code,
         name: input.name.trim(),
         slug: code.toLowerCase().replace(/_/g, '-'),
@@ -4636,6 +4655,105 @@ export class OperationsService {
       entityId: id,
       summary: `Deleted category ${existing.name} (${existing.code})`,
     });
+    return { ok: true };
+  }
+
+  /* ───── Units & store locations (ADR-080) ───── */
+
+  async listUnits(): Promise<InventoryUnitDTO[]> {
+    const [rows, used] = await Promise.all([
+      this.prisma.inventoryUnit.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.inventoryItem.groupBy({ by: ['unit'], _count: { _all: true } }),
+    ]);
+    const n = new Map(used.map((u) => [u.unit.toUpperCase(), u._count._all]));
+    return rows.map((u) => ({ id: u.id, code: u.code, name: u.name, isActive: u.isActive, sortOrder: u.sortOrder, isSeed: u.isSeed, itemCount: n.get(u.code) ?? 0 }));
+  }
+
+  async createUnit(input: z.infer<typeof zCreateUnitInput>, actor: AuthUser): Promise<InventoryUnitDTO> {
+    const code = unitCodeFrom(input.code ?? input.name);
+    if (!code) throw badRequest('Give the unit a name with letters or numbers');
+    const clash = await this.prisma.inventoryUnit.findUnique({ where: { code } });
+    if (clash) {
+      // Adding the same unit twice (e.g. a queued offline add replayed) is not an error.
+      if (!clash.isActive) await this.prisma.inventoryUnit.update({ where: { id: clash.id }, data: { isActive: true } });
+      return { id: clash.id, code: clash.code, name: clash.name, isActive: true, sortOrder: clash.sortOrder, isSeed: clash.isSeed, itemCount: 0 };
+    }
+    const u = await this.prisma.inventoryUnit.create({ data: { ...(input.id ? { id: input.id } : {}), code, name: input.name.trim(), sortOrder: input.sortOrder ?? 100 } });
+    await this.audit.record({ actor, action: 'unit.create', entityType: 'InventoryUnit', entityId: u.id, summary: `Added unit ${u.name} (${u.code})` });
+    return { id: u.id, code: u.code, name: u.name, isActive: u.isActive, sortOrder: u.sortOrder, isSeed: u.isSeed, itemCount: 0 };
+  }
+
+  async updateUnit(id: string, input: z.infer<typeof zUpdateUnitInput>, actor: AuthUser): Promise<InventoryUnitDTO> {
+    const ex = await this.prisma.inventoryUnit.findUnique({ where: { id } });
+    if (!ex) throw notFound('InventoryUnit');
+    const u = await this.prisma.inventoryUnit.update({ where: { id }, data: { ...(input.name !== undefined ? { name: input.name.trim() } : {}), ...(input.isActive !== undefined ? { isActive: input.isActive } : {}), ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}) } });
+    await this.audit.record({ actor, action: 'unit.update', entityType: 'InventoryUnit', entityId: id, summary: `Updated unit ${u.name} (${u.code})` });
+    const itemCount = await this.prisma.inventoryItem.count({ where: { unit: u.code } });
+    return { id: u.id, code: u.code, name: u.name, isActive: u.isActive, sortOrder: u.sortOrder, isSeed: u.isSeed, itemCount };
+  }
+
+  async deleteUnit(id: string, actor: AuthUser): Promise<{ ok: boolean }> {
+    const ex = await this.prisma.inventoryUnit.findUnique({ where: { id } });
+    if (!ex) throw notFound('InventoryUnit');
+    const count = await this.prisma.inventoryItem.count({ where: { OR: [{ unit: ex.code }, { packUnit: ex.code }] } });
+    if (count > 0) {
+      await this.prisma.inventoryUnit.update({ where: { id }, data: { isActive: false } });
+      await this.audit.record({ actor, action: 'unit.deactivate', entityType: 'InventoryUnit', entityId: id, summary: `Hid unit ${ex.name}: ${count} items use it` });
+      return { ok: true };
+    }
+    await this.prisma.inventoryUnit.delete({ where: { id } });
+    await this.audit.record({ actor, action: 'unit.delete', entityType: 'InventoryUnit', entityId: id, summary: `Deleted unit ${ex.name} (${ex.code})` });
+    return { ok: true };
+  }
+
+  async listLocations(): Promise<StoreLocationDTO[]> {
+    const [rows, used] = await Promise.all([
+      this.prisma.storeLocation.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.inventoryItem.groupBy({ by: ['location'], _count: { _all: true } }),
+    ]);
+    const n = new Map(used.filter((u) => u.location).map((u) => [u.location as string, u._count._all]));
+    return rows.map((l) => ({ id: l.id, name: l.name, notes: l.notes, departmentCode: l.departmentCode, isActive: l.isActive, sortOrder: l.sortOrder, isSeed: l.isSeed, itemCount: n.get(l.name) ?? 0 }));
+  }
+
+  async createLocation(input: z.infer<typeof zCreateLocationInput>, actor: AuthUser): Promise<StoreLocationDTO> {
+    const name = input.name.trim();
+    const clash = await this.prisma.storeLocation.findUnique({ where: { name } });
+    if (clash) {
+      if (!clash.isActive) await this.prisma.storeLocation.update({ where: { id: clash.id }, data: { isActive: true } });
+      return { id: clash.id, name: clash.name, notes: clash.notes, departmentCode: clash.departmentCode, isActive: true, sortOrder: clash.sortOrder, isSeed: clash.isSeed, itemCount: 0 };
+    }
+    const l = await this.prisma.storeLocation.create({ data: { ...(input.id ? { id: input.id } : {}), name, notes: input.notes?.trim() || null, departmentCode: input.departmentCode?.trim() || null, sortOrder: input.sortOrder ?? 100 } });
+    await this.audit.record({ actor, action: 'location.create', entityType: 'StoreLocation', entityId: l.id, summary: `Added store location ${l.name}` });
+    return { id: l.id, name: l.name, notes: l.notes, departmentCode: l.departmentCode, isActive: l.isActive, sortOrder: l.sortOrder, isSeed: l.isSeed, itemCount: 0 };
+  }
+
+  async updateLocation(id: string, input: z.infer<typeof zUpdateLocationInput>, actor: AuthUser): Promise<StoreLocationDTO> {
+    const ex = await this.prisma.storeLocation.findUnique({ where: { id } });
+    if (!ex) throw notFound('StoreLocation');
+    const name = input.name?.trim();
+    if (name && name !== ex.name && (await this.prisma.storeLocation.findUnique({ where: { name } }))) throw badRequest(`A location called "${name}" already exists`);
+    const l = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.storeLocation.update({ where: { id }, data: { ...(name ? { name } : {}), ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}), ...(input.departmentCode !== undefined ? { departmentCode: input.departmentCode?.trim() || null } : {}), ...(input.isActive !== undefined ? { isActive: input.isActive } : {}), ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}) } });
+      // Items keep the place as text, so a rename carries them along.
+      if (name && name !== ex.name) await tx.inventoryItem.updateMany({ where: { location: ex.name }, data: { location: name } });
+      return row;
+    });
+    await this.audit.record({ actor, action: 'location.update', entityType: 'StoreLocation', entityId: id, summary: name && name !== ex.name ? `Renamed store location ${ex.name} to ${l.name}` : `Updated store location ${l.name}` });
+    const itemCount = await this.prisma.inventoryItem.count({ where: { location: l.name } });
+    return { id: l.id, name: l.name, notes: l.notes, departmentCode: l.departmentCode, isActive: l.isActive, sortOrder: l.sortOrder, isSeed: l.isSeed, itemCount };
+  }
+
+  async deleteLocation(id: string, actor: AuthUser): Promise<{ ok: boolean }> {
+    const ex = await this.prisma.storeLocation.findUnique({ where: { id } });
+    if (!ex) throw notFound('StoreLocation');
+    const count = await this.prisma.inventoryItem.count({ where: { location: ex.name } });
+    if (count > 0) {
+      await this.prisma.storeLocation.update({ where: { id }, data: { isActive: false } });
+      await this.audit.record({ actor, action: 'location.deactivate', entityType: 'StoreLocation', entityId: id, summary: `Hid store location ${ex.name}: ${count} items are kept there` });
+      return { ok: true };
+    }
+    await this.prisma.storeLocation.delete({ where: { id } });
+    await this.audit.record({ actor, action: 'location.delete', entityType: 'StoreLocation', entityId: id, summary: `Deleted store location ${ex.name}` });
     return { ok: true };
   }
 }
