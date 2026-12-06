@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Check, Compass, Sparkles } from 'lucide-react'
 import type { FacilityDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { api, orNull } from '@/lib/api';
-import { buildMetadata, JsonLd, WEB_URL } from '@/lib/seo';
+import { buildMetadata, JsonLd, pageLd, WEB_URL } from '@/lib/seo';
 import { RichText } from '@/components/ui/rich-text';
 import { Icon } from '@/components/ui/icon';
 import { MediaImage } from '@/components/ui/media-image';
@@ -59,6 +59,7 @@ export default async function FacilityPage({ params }: Props) {
 
   return (
     <article className="pt-24 md:pt-28 pb-20">
+      <JsonLd data={pageLd(site, { path: `/facilities/${slug}`, name: t(facility.name), description: summary || undefined, image: photos[0] ?? null })} />
       {/* Schema.org Structured Data */}
       <JsonLd
         data={{

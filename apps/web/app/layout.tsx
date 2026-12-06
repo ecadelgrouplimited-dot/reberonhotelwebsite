@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { draftMode } from 'next/headers';
 import { api, getStaffSession } from '@/lib/api';
-import { hotelJsonLd, JsonLd, WEB_URL } from '@/lib/seo';
+import { hotelGraph, JsonLd, SEO_KEYWORDS, WEB_URL } from '@/lib/seo';
 import { BootScript } from '@/components/site/boot-script';
 import { SiteProvider } from '@/components/site/site-provider';
 import { Header } from '@/components/site/header';
@@ -38,7 +38,29 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: site.seo.defaultTitle, template: site.seo.titleTemplate },
     description: t(site.seo.defaultDescription),
     applicationName: site.name,
-    formatDetection: { telephone: true },
+    keywords: SEO_KEYWORDS,
+    authors: [{ name: site.name, url: WEB_URL }],
+    creator: site.name,
+    publisher: site.name,
+    category: 'travel',
+    formatDetection: { telephone: true, address: true, email: true },
+    alternates: { canonical: '/', languages: { 'en-UG': '/', 'x-default': '/' } },
+    // Search-console ownership codes live in the server environment, never in the code.
+    verification: {
+      google: process.env.GOOGLE_SITE_VERIFICATION || undefined,
+      yandex: process.env.YANDEX_VERIFICATION || undefined,
+      other: process.env.BING_SITE_VERIFICATION ? { 'msvalidate.01': process.env.BING_SITE_VERIFICATION } : undefined,
+    },
+    // Where in the world this is — read by local search, maps and travel services.
+    other: {
+      'geo.region': 'UG-E',
+      'geo.placename': 'Kapchorwa, Eastern Uganda',
+      'geo.country': 'UG',
+      ...(site.contact.geo ? { 'geo.position': `${site.contact.geo.lat};${site.contact.geo.lng}`, ICBM: `${site.contact.geo.lat}, ${site.contact.geo.lng}` } : {}),
+      'og:locality': 'Kapchorwa',
+      'og:region': 'Eastern Region',
+      'og:country-name': 'Uganda',
+    },
     icons: {
       icon: [
         { url: '/favicon.ico', sizes: 'any' },
@@ -51,13 +73,17 @@ export async function generateMetadata(): Promise<Metadata> {
       ],
     },
     openGraph: {
-      images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'Reberon Hotel — Stay In Comfort, Leave With Memories' }],
+      type: 'website',
+      siteName: site.name,
+      locale: 'en_UG',
+      images: [{ url: '/og-image.png', width: 1200, height: 630, alt: 'Reberon Hotel — a hotel in Kapchorwa, Eastern Uganda, on Mount Elgon' }],
     },
+    robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
   };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [site, rooms, draft, staffSession] = await Promise.all([api.site(), api.roomTypes(), draftMode(), getStaffSession()]);
+  const [site, rooms, facilities, draft, staffSession] = await Promise.all([api.site(), api.roomTypes(), api.facilities().catch(() => []), draftMode(), getStaffSession()]);
   const isMaintenance = site.features.maintenanceMode ?? true;
   const canViewSite = !isMaintenance || draft.isEnabled || !!staffSession;
 
@@ -65,7 +91,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en-UG" className={FONT_CLASSES} style={typographyVars(readTypography(site.typography), 'website') as React.CSSProperties} suppressHydrationWarning>
       <head>
         <BootScript />
-        <JsonLd data={hotelJsonLd(site)} />
+        <JsonLd data={hotelGraph(site, { rooms, facilities })} />
       </head>
       <body>
         <SiteProvider site={site} rooms={rooms}>

@@ -105,7 +105,7 @@ Copy SBB's `.github/workflows/desktop-v2-release.yml`, changing names and paths:
 git commit -am "release: The House desktop 1.0.1"
 git tag house-v1.0.1 && git push && git push origin house-v1.0.1
 # 3. wait for the green jobs, then on the server
-python3 /root/pull_house_desktop.py house-v1.0.1   # downloads, checks SHA256SUMS, writes update.json
+ssh root@<server> 'bash -s house-v1.0.1' < infra/publish-desktop.sh   # downloads, checks SHA256SUMS, writes update.json
 ```
 
 `update.json` (Tauri's static format) lists each platform with its URL and `.sig` contents. Installed

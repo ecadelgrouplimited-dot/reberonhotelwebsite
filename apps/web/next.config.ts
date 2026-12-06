@@ -22,7 +22,10 @@ const config: NextConfig = {
     qualities: [75],
   },
   async headers() {
+    // Pages that belong to one guest (their stay, a verification, a rating link) are never for search.
+    const PRIVATE = ['/stay/:path*', '/stay', '/verify/:path*', '/review/:path*', '/review', '/events/rsvp/:path*'];
     return [
+      ...PRIVATE.map((source) => ({ source, headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow, noarchive' }] })),
       {
         source: '/:path*',
         headers: [

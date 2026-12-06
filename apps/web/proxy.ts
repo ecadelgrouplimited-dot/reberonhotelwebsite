@@ -21,7 +21,20 @@ async function redirects() {
 /** Addresses that moved for good (ADR-075: "Rooms" became "Accommodation"). */
 const MOVED: [from: string, to: string][] = [['/rooms', '/accommodation']];
 
+/** One address per page: www.reberonhotel.com and http:// both move to https://reberonhotel.com for good. */
+const CANONICAL = (() => {
+  try {
+    return process.env.SITE_ENV === 'production' && process.env.NEXT_PUBLIC_WEB_URL ? new URL(process.env.NEXT_PUBLIC_WEB_URL) : null;
+  } catch {
+    return null;
+  }
+})();
+
 export async function proxy(req: NextRequest) {
+  if (CANONICAL) {
+    const host = (req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? '').toLowerCase().split(':')[0];
+    if (host === `www.${CANONICAL.hostname}`) return NextResponse.redirect(`${CANONICAL.origin}${req.nextUrl.pathname}${req.nextUrl.search}`, 301);
+  }
   const path = req.nextUrl.pathname.replace(/\/$/, '') || '/';
   for (const [from, to] of MOVED) {
     if (path === from || path.startsWith(`${from}/`)) {
@@ -36,5 +49,5 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next|api|icon|favicon|manifest|robots|sitemap|.*\\.(?:svg|png|jpg|webp|ico|txt|xml)$).*)'],
+  matcher: ['/((?!_next|api|icon|favicon|manifest|robots|sitemap|llms|og|.*\\.(?:svg|png|jpg|webp|ico|txt|xml)$).*)'],
 };

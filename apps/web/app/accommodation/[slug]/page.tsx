@@ -4,7 +4,7 @@ import { ArrowLeft, Clock } from 'lucide-react';
 import type { AmenityCategory } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { api, orNull } from '@/lib/api';
-import { buildMetadata, JsonLd, WEB_URL } from '@/lib/seo';
+import { ID, abs, buildMetadata, JsonLd, pageLd, WEB_URL } from '@/lib/seo';
 import { RichText } from '@/components/ui/rich-text';
 import { Icon } from '@/components/ui/icon';
 import { Contour } from '@/components/ui/contour';
@@ -45,18 +45,22 @@ export default async function RoomPage({ params }: Props) {
 
   return (
     <article>
+      <JsonLd data={pageLd(site, { path: `/accommodation/${slug}`, name, description: t(room.tagline) || undefined, image: room.hero, type: 'ItemPage', about: { '@id': `${WEB_URL}/accommodation/${slug}#room` } })} />
       <JsonLd
         data={{
           '@context': 'https://schema.org',
           '@type': 'HotelRoom',
+          '@id': `${WEB_URL}/accommodation/${slug}#room`,
           name,
+          image: photos.slice(0, 6).map((m) => abs(m.url.replace(/\/\d+\.webp$/, '/1280.webp'))),
+          offers: room.fromPrice.ugx ? { '@type': 'Offer', priceCurrency: 'UGX', price: String(Number(room.fromPrice.ugx)), url: `${WEB_URL}/book`, availability: 'https://schema.org/InStock', seller: { '@id': ID.hotel } } : undefined,
           description: t(room.tagline),
           url: `${WEB_URL}/accommodation/${slug}`,
           occupancy: { '@type': 'QuantitativeValue', maxValue: room.sleepsAdults + room.sleepsChildren },
           bed: t(room.bedConfig),
           floorSize: room.sizeSqm ? { '@type': 'QuantitativeValue', value: room.sizeSqm, unitCode: 'MTK' } : undefined,
           amenityFeature: room.amenities.map((a) => ({ '@type': 'LocationFeatureSpecification', name: t(a.name), value: true })),
-          containedInPlace: { '@type': 'Hotel', name: site.name },
+          containedInPlace: { '@id': ID.hotel },
         }}
       />
       <div className="container-x pt-24 md:pt-28">

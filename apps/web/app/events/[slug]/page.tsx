@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, Ban, Clock, MapPin, Ticket, Users } from 'lucide-react';
 import { t } from '@reberon/contracts';
 import { api, orNull } from '@/lib/api';
-import { buildMetadata, JsonLd, WEB_URL } from '@/lib/seo';
+import { buildMetadata, JsonLd, pageLd, WEB_URL } from '@/lib/seo';
 import { RichText } from '@/components/ui/rich-text';
 import { MediaImage } from '@/components/ui/media-image';
 import { GalleryGrid } from '@/components/blocks/gallery';
@@ -74,6 +74,7 @@ export default async function EventPage({ params }: Props) {
 
   return (
     <article className="pb-24">
+      <JsonLd data={pageLd(site, { path: `/events/${slug}`, name: t(e.title), description: e.summary ? t(e.summary) : undefined })} />
       <JsonLd data={ld} />
       <header className="relative isolate overflow-hidden pt-28 md:pt-36">
         {e.cover && (

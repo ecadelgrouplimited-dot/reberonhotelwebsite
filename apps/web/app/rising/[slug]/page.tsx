@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { t } from '@reberon/contracts';
 import { api, orNull } from '@/lib/api';
-import { buildMetadata } from '@/lib/seo';
+import { buildMetadata, JsonLd, pageLd } from '@/lib/seo';
 import { dateLong } from '@/lib/format';
 import { RichText } from '@/components/ui/rich-text';
 import { GalleryGrid } from '@/components/blocks/gallery';
@@ -26,10 +26,11 @@ export async function generateMetadata({ params }: Props) {
 
 export default async function ProgressPage({ params }: Props) {
   const { slug } = await params;
-  const u = await orNull(api.progressOne(slug));
+  const [site, u] = await Promise.all([api.site(), orNull(api.progressOne(slug))]);
   if (!u) notFound();
   return (
     <article className="pt-28 md:pt-36">
+      <JsonLd data={pageLd(site, { path: `/rising/${slug}`, name: t(u.title), image: u.media[0] ?? null })} />
       <div className="container-x max-w-4xl">
         <Link href="/rising" className="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg">
           <ArrowLeft className="size-4" /> Watch the hotel rise

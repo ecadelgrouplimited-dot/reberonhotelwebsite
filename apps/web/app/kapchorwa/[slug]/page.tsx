@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, Clock, MapPin } from 'lucide-react';
 import { t } from '@reberon/contracts';
 import { api, orNull } from '@/lib/api';
-import { buildMetadata, JsonLd, WEB_URL } from '@/lib/seo';
+import { buildMetadata, JsonLd, pageLd, WEB_URL } from '@/lib/seo';
 import { driveTime } from '@/lib/format';
 import { MediaImage } from '@/components/ui/media-image';
 import { RichText } from '@/components/ui/rich-text';
@@ -35,6 +35,7 @@ export default async function DestinationPage({ params }: Props) {
   const name = t(d.name);
   return (
     <article>
+      <JsonLd data={pageLd(site, { path: `/kapchorwa/${slug}`, name, description: t(d.tagline) || undefined, image: d.hero })} />
       {d.kind === 'PLACE' && (
         <JsonLd data={{ '@context': 'https://schema.org', '@type': 'TouristAttraction', name, description: t(d.tagline), url: `${WEB_URL}/kapchorwa/${slug}`, geo: d.lat ? { '@type': 'GeoCoordinates', latitude: d.lat, longitude: d.lng } : undefined }} />
       )}
