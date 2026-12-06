@@ -224,7 +224,7 @@ export function TypographySettings({ value, onChange, editable }: { value: unkno
                 return (
                   <button key={p.name} type="button" onClick={() => setW({ heading: p.heading, body: p.body, headingWeight: p.weight, headingTracking: p.tracking })} className={cn('rounded-xl border p-3 text-left transition hover:border-line-strong', on ? 'border-accent ring-1 ring-accent/40' : 'border-line')}>
                     <span className="block text-[22px] leading-tight" style={{ fontFamily: ff(p.heading), fontWeight: 'fixedWeight' in FONT_BY_KEY[p.heading] ? 400 : p.weight }}>Sleep on Elgon</span>
-                    <span className="mt-1 block text-[12px] text-fg-muted" style={{ fontFamily: ff(p.body) }}>Ten rooms above Sipi, among the coffee.</span>
+                    <span className="mt-1 block text-[12px] text-fg-muted" style={{ fontFamily: ff(p.body) }}>Twenty rooms above Sipi, among the coffee.</span>
                     <span className="mt-2 flex items-center justify-between text-[11px] font-semibold">
                       {p.name} {on && <Check className="size-3.5 text-success" />}
                     </span>
@@ -237,7 +237,7 @@ export function TypographySettings({ value, onChange, editable }: { value: unkno
 
           <div className="grid gap-5 lg:grid-cols-2">
             <FontPicker label="Headings" value={w.heading} onChange={(k) => setW({ heading: k })} prefer="serif" sample="Sleep on the shoulder of Elgon" />
-            <FontPicker label="Body text" value={w.body} onChange={(k) => setW({ body: k })} prefer="sans" sample="Ten rooms above Sipi Falls, among the coffee." />
+            <FontPicker label="Body text" value={w.body} onChange={(k) => setW({ body: k })} prefer="sans" sample="Twenty rooms above Sipi Falls, among the coffee." />
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">

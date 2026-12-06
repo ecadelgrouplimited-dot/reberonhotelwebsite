@@ -5,7 +5,7 @@ import { prisma, en, log } from '../lib.js';
 export const SETTING_DEFAULTS: { key: string; group: SettingGroup; value: unknown }[] = [
   { key: 'hotel.name', group: 'GENERAL', value: 'Reberon Hotel' },
   { key: 'hotel.legalName', group: 'GENERAL', value: 'Reberon Hotel Limited' },
-  { key: 'hotel.tagline', group: 'GENERAL', value: en('Ten rooms on the shoulder of Mount Elgon') },
+  { key: 'hotel.tagline', group: 'GENERAL', value: en('Twenty rooms on the shoulder of Mount Elgon') },
   { key: 'hotel.timezone', group: 'GENERAL', value: 'Africa/Kampala' },
   { key: 'hotel.currencies', group: 'GENERAL', value: ['UGX', 'USD'] },
   { key: 'hotel.defaultCurrency', group: 'GENERAL', value: 'UGX' },
@@ -29,7 +29,7 @@ export const SETTING_DEFAULTS: { key: string; group: SettingGroup; value: unknow
   {
     key: 'seo.defaultDescription',
     group: 'SEO',
-    value: en('A ten-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Claim a first stay.'),
+    value: en('A twenty-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Claim a first stay.'),
   },
   { key: 'seo.shareImageId', group: 'SEO', value: null },
   { key: 'features.bookingEnabled', group: 'FEATURES', value: false },

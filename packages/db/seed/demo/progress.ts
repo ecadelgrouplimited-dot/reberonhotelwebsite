@@ -4,7 +4,7 @@ import type { Milestone } from '../../src/index.js';
 import { prisma, en, log, seedImage, REFRESH } from '../lib.js';
 
 const UPDATES: { date: string; title: string; body: string; milestone?: Milestone; percent: number; photos: number }[] = [
-  { date: '2025-11-14', title: 'Ground broken', milestone: 'GROUNDBREAKING', percent: 2, photos: 3, body: 'A short prayer, a long lunch, and the first spade in red Kapchorwa soil. The surveyors have marked where ten rooms and a hall will stand.' },
+  { date: '2025-11-14', title: 'Ground broken', milestone: 'GROUNDBREAKING', percent: 2, photos: 3, body: 'A short prayer, a long lunch, and the first spade in red Kapchorwa soil. The surveyors have marked where twenty rooms and a hall will stand.' },
   { date: '2025-12-05', title: 'Clearing and setting out', percent: 5, photos: 2, body: 'The site is cleared and levelled. We kept the two old Nandi flame trees at the gate; the building moved two metres to let them stay.' },
   { date: '2026-01-16', title: 'Foundations poured', milestone: 'FOUNDATION', percent: 12, photos: 3, body: 'Foundations are in. The dry season helped: three weeks without rain and the concrete cured slowly and well.' },
   { date: '2026-02-20', title: 'Ground-floor columns', milestone: 'STRUCTURE', percent: 20, photos: 2, body: 'Columns for the ground floor are up. You can now stand where the restaurant will be and see which way breakfast will face.' },

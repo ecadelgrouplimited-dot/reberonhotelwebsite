@@ -56,6 +56,7 @@ const readTillFlag = () => {
 };
 import { shellAction } from '@/components/os/actions';
 import { Dock, useDockVisible } from '@/components/os/dock';
+import { GroupNav } from '@/components/os/group-nav';
 import { computeBadges, useAdminPulse, type BadgeInfo } from './badges';
 
 function NavBadge({ badge, compact = false }: { badge?: BadgeInfo; compact?: boolean }) {
@@ -713,6 +714,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <main className={cn('w-full max-w-none flex-1 px-4 py-4 sm:px-6 lg:px-7 lg:py-5', dockRoom && 'pb-28 lg:pb-28', till && '!p-3 sm:!p-4')}>
           {me ? (
             <MeProvider me={me}>
+              <GroupNav />
               <ConfirmProvider>{children}</ConfirmProvider>
             </MeProvider>
           ) : offlineNoMe ? (

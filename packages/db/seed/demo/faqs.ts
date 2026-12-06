@@ -31,7 +31,7 @@ const GROUPS: { key: string; title: string; items: [string, string][] }[] = [
     title: 'Groups and the hall',
     items: [
       ['How many people fit in the hall?', 'Forty theatre-style, twenty-four around tables, or more standing for a reception.'],
-      ['Can a group hold all the rooms?', 'Yes. Ten rooms sleep up to twenty-four people. Ask for a group quote.'],
+      ['Can a group hold all the rooms?', 'Yes. Twenty rooms can host large groups. Ask for a group quote.'],
       ['Do you cater for events?', 'Yes, from tea breaks to a full dinner. Tell us the numbers and any dietary needs.'],
       ['Can you send a quote we can forward?', 'Yes — one page with dates, rooms, hall and price, easy to forward to your office.'],
       ['Is there a screen and sound?', 'A screen, a projector, and sound for speeches. Bring your own adapter if you use an unusual laptop.'],

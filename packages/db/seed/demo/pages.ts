@@ -79,7 +79,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
         {
           eyebrow: en('Kapchorwa · 1,900 m · Mount Elgon'),
           heading: en('Sleep on the shoulder of Elgon.'),
-          sub: en('Ten rooms above Sipi, among the coffee. We are building now and open in 2027 — claim a first stay.'),
+          sub: en('Twenty rooms above Sipi, among the coffee. We are building now and open in 2027 — claim a first stay.'),
           media: [heroDawn, heroMist, heroDusk],
           ctas: [cta('Claim a first stay', 'waitlist'), cta('WhatsApp us', 'whatsapp', 'secondary')],
           showScrollCue: true,
@@ -101,7 +101,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
           eyebrow: en('Why Kapchorwa'),
           heading: en('People drive here for the mountain. The hotel is where they sleep.'),
           body: rt.md(
-            'Kapchorwa sits high on the northern slope of Mount Elgon, above Sipi Falls, in some of the best coffee country in East Africa. It is cool, green and quiet — and until now it has had few places to stay that match the view.\n\nReberon is a small house built for that view: ten rooms, a restaurant that opens early for walkers, a hall for forty, and people who know the road.',
+            'Kapchorwa sits high on the northern slope of Mount Elgon, above Sipi Falls, in some of the best coffee country in East Africa. It is cool, green and quiet — and until now it has had few places to stay that match the view.\n\nReberon is a small house built for that view: twenty rooms, a restaurant that opens early for walkers, a hall for forty, and people who know the road.',
           ),
           media: whyImg,
           ctas: [cta('About the house', 'link', 'ghost', '/about')],
@@ -156,7 +156,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
         media: ctaImg,
       }),
     ],
-    { description: 'A ten-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Opening 2027 — claim a first stay.' },
+    { description: 'A twenty-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Opening 2027 — claim a first stay.' },
     ownerId,
   );
 
@@ -166,7 +166,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
     'ROOMS_INDEX',
     'Accommodation',
     [
-      block('hero', { eyebrow: en('Accommodation'), heading: en('Ten rooms. Four kinds.'), sub: en('Each described as a place, with the facts you need to choose.'), media: [roomsHero], ctas: [] }, { variant: 'compact' }),
+      block('hero', { eyebrow: en('Accommodation'), heading: en('Twenty rooms. Four kinds.'), sub: en('Each described as a place, with the facts you need to choose.'), media: [roomsHero], ctas: [] }, { variant: 'compact' }),
       block('roomGrid', { heading: en('Choose by the view, the beds, or the people you bring'), roomTypeIds: [], showFromPrice: true }),
       block('features', {
         eyebrow: en('In every room'),

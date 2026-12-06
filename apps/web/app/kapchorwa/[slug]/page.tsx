@@ -98,7 +98,7 @@ export default async function DestinationPage({ params }: Props) {
       </section>
       <section className="pb-[clamp(4rem,10vw,9rem)]">
         <CtaBand
-          block={{ id: 'dest-cta', type: 'ctaBand', data: { heading: { en: 'Stay close to it' }, sub: { en: 'Ten rooms, a kitchen that opens early for walkers, and people who know the road.' }, ctas: [{ label: { en: 'Claim a first stay' }, action: 'waitlist', style: 'primary' }, { label: { en: 'Ask about a guide' }, action: 'enquire', style: 'secondary' }] } }}
+          block={{ id: 'dest-cta', type: 'ctaBand', data: { heading: { en: 'Stay close to it' }, sub: { en: 'Twenty rooms, a kitchen that opens early for walkers, and people who know the road.' }, ctas: [{ label: { en: 'Claim a first stay' }, action: 'waitlist', style: 'primary' }, { label: { en: 'Ask about a guide' }, action: 'enquire', style: 'secondary' }] } }}
           media={{}}
           site={site}
           ctx={{ pagePath: `/kapchorwa/${slug}` }}
