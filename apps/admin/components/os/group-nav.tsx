@@ -11,7 +11,7 @@ import { ALL_APPS, appsFor, type HouseApp } from './apps';
  * A slim strip above the page that lists the other apps in the same launcher group — Inventory,
  * Units, Stock IQ… or Staff, Rosters, Payroll… — so related screens are one tap apart without going
  * back to Home. It only reads the route and the launcher's own grouping: it adds no state, takes no
- * keyboard shortcuts, and is hidden on Home, in till mode, when printing, and when a group has
+ * keyboard shortcuts, and is hidden on Home, on the POS screen itself, in till mode, when printing, and when a group has
  * nothing else the person may open.
  */
 
@@ -43,7 +43,8 @@ function Strip() {
   const search = useSearchParams();
   const me = useMe();
   const till = useTillMode();
-  const here = useMemo(() => (pathname === '/' ? null : currentApp(pathname, new URLSearchParams(search.toString()))), [pathname, search]);
+  // The till screen is crowded already and mostly runs on dedicated machines: no strip on /pos itself.
+  const here = useMemo(() => (pathname === '/' || pathname === '/pos' ? null : currentApp(pathname, new URLSearchParams(search.toString()))), [pathname, search]);
   const siblings = useMemo(() => (here ? appsFor(me.permissions).filter((a) => a.groupId === here.groupId) : []), [here, me.permissions]);
   if (till || !here || siblings.length < 2) return null;
   return (
