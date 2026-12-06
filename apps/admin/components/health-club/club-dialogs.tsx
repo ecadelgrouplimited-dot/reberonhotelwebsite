@@ -324,13 +324,13 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
   useEffect(() => { if (pass && currency === 'USD' && !pass.priceMinorUSD) setCurrency('UGX'); }, [pass, currency]);
   const price = priceOf(pass, currency, discount);
   const pays = mode === 'WALK_IN';
-  const ok = guestName.trim().length >= 2 && (mode === 'MEMBER' ? !!member : !!pass) && (!pays || price?.total != null);
+  const ok = (mode === 'WALK_IN' || guestName.trim().length >= 2) && (mode === 'MEMBER' ? !!member : !!pass) && (!pays || price?.total != null);
 
   const save = useMutation({
     mutationFn: () => post<HealthClubAccessLogDTO>('/healthclub/checkin', {
       membershipId: mode === 'MEMBER' ? membershipId : undefined,
       packageId: mode === 'MEMBER' ? undefined : packageId,
-      guestName: guestName.trim(), guestPhone: guestPhone.trim() || undefined,
+      guestName: mode === 'WALK_IN' ? undefined : guestName.trim(), guestPhone: mode === 'WALK_IN' ? undefined : guestPhone.trim() || undefined,
       service: (mode === 'MEMBER' ? member?.service : pass?.service) ?? 'FULL_COMBO',
       tier: mode === 'MEMBER' ? member?.tier : mode === 'RESIDENT' ? 'RESIDENT_GUEST' : 'DAILY_PASS',
       currency, discountMinor: pays ? (price?.discount.toString() ?? '0') : '0',
@@ -367,11 +367,18 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
           </SelectInput>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <TextInput label="Guest name" required value={guestName} onChange={(e) => setGuestName(e.target.value)} />
-          <TextInput label="Phone" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
-          <TextInput label="Locker #" value={locker} onChange={(e) => setLocker(e.target.value)} placeholder="L-14" />
-        </div>
+        {mode === 'WALK_IN' ? (
+          <div className="grid gap-3 sm:grid-cols-[2fr_1fr] sm:items-end">
+            <p className="rounded-lg bg-surface-2 p-2.5 text-[12.5px] text-fg-muted">No name needed. The receipt carries its own unique tag.</p>
+            <TextInput label="Locker #" value={locker} onChange={(e) => setLocker(e.target.value)} placeholder="L-14" />
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <TextInput label="Guest name" required value={guestName} onChange={(e) => setGuestName(e.target.value)} />
+            <TextInput label="Phone" value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
+            <TextInput label="Locker #" value={locker} onChange={(e) => setLocker(e.target.value)} placeholder="L-14" />
+          </div>
+        )}
 
         {mode !== 'MEMBER' && (
           <div>

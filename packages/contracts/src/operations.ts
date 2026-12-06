@@ -512,7 +512,8 @@ export const zCheckInHealthClubInput = z.object({
   reservationId: z.string().uuid().optional().nullable(),
   /** A day pass the guest is buying (price from the package); left out for members and room guests */
   packageId: z.string().uuid().optional().nullable(),
-  guestName: z.string().trim().min(2).max(120),
+  /** Left out for a day pass: the receipt then carries a unique tag (DP-DDMMYY-001) instead of a name */
+  guestName: z.string().trim().min(2).max(120).optional(),
   guestPhone: z.string().trim().max(40).optional(),
   service: z.enum(HEALTH_CLUB_SERVICES),
   tier: z.enum(MEMBERSHIP_TIERS).default('DAILY_PASS'),

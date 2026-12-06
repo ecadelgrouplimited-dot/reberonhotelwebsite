@@ -2154,8 +2154,19 @@ export class OperationsService {
     return { deleted: true };
   }
 
-  async checkInHealthClub(input: z.infer<typeof zCheckInHealthClubInput>, actor: AuthUser): Promise<HealthClubAccessLogDTO> {
+  async checkInHealthClub(rawInput: z.infer<typeof zCheckInHealthClubInput>, actor: AuthUser): Promise<HealthClubAccessLogDTO> {
     const now = new Date();
+    // A day pass needs no name: each one gets its own tag (DP-DDMMYY-001, numbered per day in Kampala time).
+    let guestName = rawInput.guestName?.trim();
+    if (!guestName) {
+      if (rawInput.membershipId || rawInput.reservationId) throw badRequest('A guest name is needed');
+      const k = new Date(now.getTime() + 3 * 3600_000).toISOString().slice(2, 10).split('-'); // YY-MM-DD
+      const prefix = `DP-${k[2]}${k[1]}${k[0]}-`;
+      const used = await this.prisma.healthClubAccessLog.findMany({ where: { guestName: { startsWith: prefix } }, select: { guestName: true } });
+      const top = used.reduce((m, r) => Math.max(m, Number(r.guestName.slice(prefix.length)) || 0), 0);
+      guestName = `${prefix}${String(top + 1).padStart(3, '0')}`;
+    }
+    const input = { ...rawInput, guestName };
     let documentId: string | null = null;
     let amount = BigInt(input.amountPaidMinor || '0');
     let { service, tier } = input;
