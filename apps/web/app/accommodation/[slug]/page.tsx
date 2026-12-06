@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   const [site, room] = await Promise.all([api.site(), orNull(api.roomType(slug))]);
   if (!room) return {};
-  return buildMetadata(site, { title: room.name, seo: room.seo, path: `/rooms/${slug}`, image: room.hero, description: t(room.tagline) });
+  return buildMetadata(site, { title: room.name, seo: room.seo, path: `/accommodation/${slug}`, image: room.hero, description: t(room.tagline) });
 }
 
 const CATEGORY: Record<AmenityCategory, string> = { VIEW: 'The view', COMFORT: 'Comfort', BATH: 'Bathroom', TECH: 'Power & connection', ACCESS: 'Access' };
@@ -51,7 +51,7 @@ export default async function RoomPage({ params }: Props) {
           '@type': 'HotelRoom',
           name,
           description: t(room.tagline),
-          url: `${WEB_URL}/rooms/${slug}`,
+          url: `${WEB_URL}/accommodation/${slug}`,
           occupancy: { '@type': 'QuantitativeValue', maxValue: room.sleepsAdults + room.sleepsChildren },
           bed: t(room.bedConfig),
           floorSize: room.sizeSqm ? { '@type': 'QuantitativeValue', value: room.sizeSqm, unitCode: 'MTK' } : undefined,
@@ -60,8 +60,8 @@ export default async function RoomPage({ params }: Props) {
         }}
       />
       <div className="container-x pt-24 md:pt-28">
-        <Link href="/rooms" className="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg">
-          <ArrowLeft className="size-4" /> All rooms
+        <Link href="/accommodation" className="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg">
+          <ArrowLeft className="size-4" /> All accommodation
         </Link>
         <div className="mt-6">
           <RoomGallery slug={slug} roomName={name} photos={photos} />
@@ -127,7 +127,7 @@ export default async function RoomPage({ params }: Props) {
         <section className="section-y">
           <div className="container-x">
             <Contour className="mb-12 h-16" lines={4} seed={5} />
-            <h2 className="mb-12 text-step-4">Other rooms</h2>
+            <h2 className="mb-12 text-step-4">More accommodation</h2>
             <div className="grid gap-10 md:grid-cols-3">
               {room.related.map((r, i) => (
                 <RoomCard key={r.id} room={r} i={i} />

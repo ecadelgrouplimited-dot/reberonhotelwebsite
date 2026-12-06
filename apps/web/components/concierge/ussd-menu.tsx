@@ -187,7 +187,7 @@ export function UssdMenu({
           lines: 'Reply with a number.',
           options: [
             { label: 'Book a room', sub: 'Live prices for your dates', tone: 'accent', go: () => go({ k: 'rooms', book: true }) },
-            { label: 'Rooms & prices', sub: `${rooms.length} kinds of room`, go: () => go({ k: 'rooms', book: false }) },
+            { label: 'Accommodation & prices', sub: `${rooms.length} kinds of room`, go: () => go({ k: 'rooms', book: false }) },
             { label: 'Find my booking', sub: 'With your code and phone', go: () => go({ k: 'find', step: 'code' }) },
             { label: 'Food, hikes & transfers', go: () => go({ k: 'more' }) },
             { label: 'Talk to a person', sub: 'WhatsApp or a call', go: () => (site.contact.whatsapp ? window.open(whatsappLink(site.contact.whatsapp, 'Hello Reberon Hotel, I have a question.'), '_blank', 'noopener') : (window.location.href = '/contact')) },
@@ -195,7 +195,7 @@ export function UssdMenu({
         };
       case 'rooms':
         return {
-          title: s.book ? 'Book · which room?' : 'Rooms & prices',
+          title: s.book ? 'Book · which room?' : 'Accommodation & prices',
           lines: s.book ? 'Prices are from, per night. You see the exact price for your dates next.' : 'Choose one to see it.',
           options: rooms.map((r) => ({
             label: t(r.name),
@@ -224,7 +224,7 @@ export function UssdMenu({
           ),
           options: [
             { label: 'Book this room', tone: 'accent', go: () => startBooking(s.room) },
-            { label: 'See photos & details', go: () => void (window.location.href = `/rooms/${s.room.slug}`) },
+            { label: 'See photos & details', go: () => void (window.location.href = `/accommodation/${s.room.slug}`) },
           ],
         };
       case 'when': {
@@ -476,7 +476,7 @@ export function UssdMenu({
     void o.go();
   };
 
-  const trail = stack.slice(1).map((s) => (s.k === 'rooms' ? (s.book ? 'Book' : 'Rooms') : s.k === 'room' ? t(s.room.name) : s.k === 'when' ? t(s.stay.room!.name) : s.k === 'who' ? `${short(s.stay.arrival!)}` : s.k === 'plans' ? 'Prices' : s.k === 'find' ? 'My booking' : s.k === 'more' ? 'More' : s.k === 'confirm' ? 'Confirm' : null)).filter(Boolean);
+  const trail = stack.slice(1).map((s) => (s.k === 'rooms' ? (s.book ? 'Book' : 'Accommodation') : s.k === 'room' ? t(s.room.name) : s.k === 'when' ? t(s.stay.room!.name) : s.k === 'who' ? `${short(s.stay.arrival!)}` : s.k === 'plans' ? 'Prices' : s.k === 'find' ? 'My booking' : s.k === 'more' ? 'More' : s.k === 'confirm' ? 'Confirm' : null)).filter(Boolean);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

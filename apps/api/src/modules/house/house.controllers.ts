@@ -21,6 +21,7 @@ import { ReportsService } from './reports.service.js';
 import { FinanceService } from './finance.service.js';
 import { DayCloseService } from './day-close.service.js';
 import { UpkeepService } from './upkeep.service.js';
+import { ReviewsService } from './reviews.service.js';
 import { sendDocument } from '../documents/letterhead.js';
 
 const dateParam = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : hotelToday());
@@ -225,6 +226,7 @@ export class GuestsController {
     private readonly guests: GuestsService,
     private readonly reports: ReportsService,
     private readonly finance: FinanceService,
+    private readonly reviews: ReviewsService,
   ) {}
 
   @Get('guests')
@@ -269,21 +271,21 @@ export class GuestsController {
   @HttpCode(200)
   @Requires('feedback:manage')
   handled(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    return this.guests.handleFeedback(id, user);
+    return this.reviews.handled(id, user);
   }
 
   @Post('feedback/:id/publish')
   @HttpCode(200)
   @Requires('feedback:manage')
   publish(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    return this.guests.publishFeedback(id, user);
+    return this.reviews.moderate(id, 'APPROVE', undefined, user);
   }
 
   @Post('feedback/:id/unpublish')
   @HttpCode(200)
   @Requires('feedback:manage')
   unpublish(@Param('id') id: string, @CurrentUser() user: AuthUser) {
-    return this.guests.unpublishFeedback(id, user);
+    return this.reviews.moderate(id, 'HIDE', undefined, user);
   }
 
   @Get('reports/house')
@@ -321,7 +323,7 @@ export class GuestsController {
 @Controller('v1/public')
 export class PublicFeedbackController {
   constructor(
-    private readonly guests: GuestsService,
+    private readonly reviews: ReviewsService,
     private readonly booking: BookingService,
   ) {}
 
@@ -330,7 +332,8 @@ export class PublicFeedbackController {
   @Throttle({ default: { limit: 6, ttl: 60_000 } })
   submit(@Param('code') code: string, @Body(new ZodPipe(zFeedbackInput)) body: z.infer<typeof zFeedbackInput>) {
     if (!this.booking.verifyAccess(code, body.t)) throw notFound('Booking');
-    return this.guests.submitFeedback(code, body);
+    // Older stay pages send three faces; they become stars.
+    return this.reviews.submit(code, { rating: body.score === 'GOOD' ? 5 : body.score === 'OK' ? 3 : 1, ratings: {}, comment: body.comment, allowPublic: body.allowPublic }, 'STAY_PORTAL');
   }
 }
 

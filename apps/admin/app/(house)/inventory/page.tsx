@@ -57,6 +57,8 @@ import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
 import { SelectInput, TextInput } from '@/components/ui/field';
 import { BarcodeField, type BarcodeRow } from '@/components/ui/barcode-field';
 import { StockScanDialog, type ScanMode } from '@/components/inventory/stock-scan';
+import { useSupplierNames } from '@/components/inventory/requisition-steps';
+import { WasteDialog } from '@/components/stock/stock-ui';
 import { useBarcodeScanner } from '@/lib/barcode-scan';
 
 const CATEGORY_SHORT: Record<InventoryCategory, string> = {
@@ -217,6 +219,8 @@ export default function InventoryPage() {
       : null;
 
 
+  const [wasteOpen, setWasteOpen] = useState(false);
+
   return (
     <div className="fade-in">
       <PageHeader
@@ -248,6 +252,9 @@ export default function InventoryPage() {
                   onClick={() => setNewSkuOpen(true)}
                 >
                   Add SKU
+                </Button>
+                <Button size="sm" variant="secondary" icon={<SI.Trash2 className="size-3.5" />} onClick={() => setWasteOpen(true)} title="Spoiled, broken, staff meals, given free">
+                  Record waste
                 </Button>
                 <Button
                   size="sm"
@@ -783,6 +790,7 @@ export default function InventoryPage() {
         }}
       />
 
+      <WasteDialog open={wasteOpen} stock={items} onClose={() => setWasteOpen(false)} />
       <StockScanDialog
         open={!!scan}
         items={items}
@@ -1133,8 +1141,13 @@ function EditInventoryItemDialog({
   const [unit, setUnit] = useState(item.unit);
   const [parLevel, setParLevel] = useState(String(item.parLevel));
   const [unitCostMajor, setUnitCostMajor] = useState(
-    String(Math.round(Number(item.unitCostMinor) / 100)),
+    // UGX has no minor unit: the stored figure is already shillings.
+    String(Number(item.avgCostMinor || item.unitCostMinor)),
   );
+  const [packUnit, setPackUnit] = useState(item.packUnit ?? '');
+  const [packSize, setPackSize] = useState(item.packSize ? String(item.packSize) : '');
+  const [supplierId, setSupplierId] = useState(item.supplierId ?? '');
+  const { data: suppliers } = useSupplierNames(open);
   const [location, setLocation] = useState(item.location ?? '');
   const [condition, setCondition] = useState(item.condition ?? 'GOOD');
   const [barcodes, setBarcodes] = useState<BarcodeRow[]>(item.barcodes);
@@ -1148,6 +1161,9 @@ function EditInventoryItemDialog({
         unit: unit.trim(),
         parLevel: Number(parLevel) || 0,
         unitCostMinor: toMinorStr(unitCostMajor, 'UGX') ?? '0',
+        packUnit: packUnit.trim() || null,
+        packSize: packUnit.trim() && Number(packSize) > 0 ? Number(packSize) : null,
+        supplierId: supplierId || null,
         location: location.trim() || null,
         condition: condition.trim(),
         barcodes,
@@ -1232,8 +1248,11 @@ function EditInventoryItemDialog({
             type="number"
             value={unitCostMajor}
             onChange={(e) => setUnitCostMajor(e.target.value)}
+            hint={item.lastPurchasedAt ? 'Average of what was paid — purchases keep it up to date' : undefined}
           />
         </div>
+
+        <PackFields unit={unit} packUnit={packUnit} packSize={packSize} onPackUnit={setPackUnit} onPackSize={setPackSize} supplierId={supplierId} onSupplier={setSupplierId} suppliers={suppliers ?? []} />
 
         <div className="grid grid-cols-2 gap-2.5">
           <TextInput
@@ -1391,6 +1410,10 @@ function CreateInventoryItemDialog({
   const [unitCostMajor, setUnitCostMajor] = useState('5000');
   const [location, setLocation] = useState('');
   const [barcodes, setBarcodes] = useState<BarcodeRow[]>([]);
+  const [packUnit, setPackUnit] = useState('');
+  const [packSize, setPackSize] = useState('');
+  const [supplierId, setSupplierId] = useState('');
+  const { data: suppliers } = useSupplierNames(open);
 
   // Fresh form each time it opens; from a scan, with that barcode and nothing on hand yet.
   const wasOpen = useRef(false);
@@ -1417,6 +1440,9 @@ function CreateInventoryItemDialog({
         parLevel: Number(parLevel) || 0,
         unitCostMinor: toMinorStr(unitCostMajor, 'UGX') ?? '0',
         location: location.trim() || undefined,
+        packUnit: packUnit.trim() || undefined,
+        packSize: packUnit.trim() && Number(packSize) > 0 ? Number(packSize) : undefined,
+        supplierId: supplierId || undefined,
         barcodes,
       }),
     onSuccess: (it) => {
@@ -1528,6 +1554,8 @@ function CreateInventoryItemDialog({
           />
         </div>
 
+        <PackFields unit={unit} packUnit={packUnit} packSize={packSize} onPackUnit={setPackUnit} onPackSize={setPackSize} supplierId={supplierId} onSupplier={setSupplierId} suppliers={suppliers ?? []} />
+
         <BarcodeField
           value={barcodes}
           onChange={setBarcodes}
@@ -1537,5 +1565,37 @@ function CreateInventoryItemDialog({
         />
       </div>
     </Dialog>
+  );
+}
+
+/** "Bought by the bag of 100 kg" — lets reports say "3 bags" and not only "300 kg". */
+function PackFields({ unit, packUnit, packSize, onPackUnit, onPackSize, supplierId, onSupplier, suppliers }: {
+  unit: string;
+  packUnit: string;
+  packSize: string;
+  onPackUnit: (v: string) => void;
+  onPackSize: (v: string) => void;
+  supplierId: string;
+  onSupplier: (v: string) => void;
+  suppliers: { id: string; name: string }[];
+}) {
+  return (
+    <div className="grid grid-cols-3 gap-2.5">
+      <TextInput label="Bought by the…" placeholder="e.g. bag, crate, jerrycan" value={packUnit} onChange={(e) => onPackUnit(e.target.value)} maxLength={24} />
+      <TextInput
+        label={`${unit || 'units'} in one ${packUnit || 'pack'}`}
+        inputMode="numeric"
+        placeholder="e.g. 100"
+        value={packSize}
+        onChange={(e) => onPackSize(e.target.value.replace(/\D/g, ''))}
+        disabled={!packUnit.trim()}
+      />
+      <SelectInput label="Usual supplier" value={supplierId} onChange={(e) => onSupplier(e.target.value)}>
+        <option value="">— None —</option>
+        {suppliers.map((s) => (
+          <option key={s.id} value={s.id}>{s.name}</option>
+        ))}
+      </SelectInput>
+    </div>
   );
 }

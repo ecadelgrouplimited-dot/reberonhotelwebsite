@@ -156,7 +156,7 @@ export function RoomCorridor({ rooms, showPrice = true }: { rooms: RoomTypeCardD
                     <span className="btn-label">{booking ? 'See dates & prices' : 'Claim a first stay'}</span>
                     <ArrowRight className="btn-arrow size-4" aria-hidden />
                   </Link>
-                  <Link href={`/rooms/${r.slug}`} tabIndex={isOpen ? 0 : -1} className="btn btn-ghost text-mist-50">
+                  <Link href={`/accommodation/${r.slug}`} tabIndex={isOpen ? 0 : -1} className="btn btn-ghost text-mist-50">
                     <span className="btn-label">Look inside</span>
                   </Link>
                   {showPrice && <Price price={r.fromPrice} className="ml-auto text-mist-50/80 [&_.text-fg]:!text-mist-50 [&_.text-fg-subtle]:!text-mist-50/65" />}

@@ -68,7 +68,7 @@ export type InventoryCategory = (typeof INVENTORY_CATEGORIES)[number] | (string 
 export const STOCK_MOVEMENT_TYPES = ['STOCK_IN', 'STOCK_OUT', 'LAUNDRY_SEND', 'LAUNDRY_RETURN', 'DAMAGED_LOST', 'ADJUSTMENT'] as const;
 export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
 
-export const REQUISITION_STATUSES = ['PENDING', 'MANAGER_APPROVED', 'DIRECTOR_APPROVED', 'DISBURSED', 'REJECTED'] as const;
+export const REQUISITION_STATUSES = ['PENDING', 'MANAGER_APPROVED', 'DIRECTOR_APPROVED', 'PURCHASED', 'RECEIVED', 'DISBURSED', 'REJECTED'] as const;
 export type RequisitionStatus = (typeof REQUISITION_STATUSES)[number];
 
 export const DEPARTMENTS = [
@@ -622,6 +622,15 @@ export interface InventoryItemDTO {
   inUseOrLaundry: number;
   parLevel: number;
   unitCostMinor: string;
+  /** Weighted average purchase cost per stock unit */
+  avgCostMinor: string;
+  currency: string;
+  lastPurchaseMinor: string | null;
+  lastPurchasedAt: string | null;
+  packUnit: string | null;
+  packSize: number | null;
+  supplierId: string | null;
+  supplierName: string | null;
   location: string | null;
   condition: string;
   isLowStock: boolean;
@@ -680,6 +689,10 @@ export const zCreateInventoryItemInput = z.object({
   unitCostMinor: z.string().regex(/^\d+$/).default('0'),
   location: z.string().trim().max(80).optional(),
   barcodes: zBarcodeList.optional(),
+  /** Bought in packs: packSize stock units per packUnit (1 BAG = 100 KG) */
+  packUnit: z.string().trim().max(24).optional().nullable(),
+  packSize: z.number().int().min(1).max(100_000).optional().nullable(),
+  supplierId: z.string().uuid().optional().nullable(),
 });
 
 export const zUpdateInventoryItemInput = z.object({
@@ -689,6 +702,9 @@ export const zUpdateInventoryItemInput = z.object({
   unit: z.string().trim().max(24).optional(),
   parLevel: z.number().int().min(0).optional(),
   unitCostMinor: z.string().regex(/^\d+$/).optional(),
+  packUnit: z.string().trim().max(24).optional().nullable(),
+  packSize: z.number().int().min(1).max(100_000).optional().nullable(),
+  supplierId: z.string().uuid().optional().nullable(),
   location: z.string().trim().max(80).optional().nullable(),
   condition: z.string().trim().max(40).optional(),
   /** Replaces the item's barcodes when given */
@@ -711,6 +727,9 @@ export interface RequisitionItemDTO {
   quantityApproved: number | null;
   estimatedUnitMinor: string;
   totalEstimatedMinor: string;
+  actualUnitMinor?: string | null;
+  actualTotalMinor?: string | null;
+  quantityReceived?: number | null;
 }
 
 export interface RequisitionDTO {
@@ -732,6 +751,16 @@ export interface RequisitionDTO {
   directorApprovedAt: string | null;
   disbursedBy: string | null;
   disbursedAt: string | null;
+  /** Bought: who recorded the actual prices, and the total actually paid */
+  purchasedBy: string | null;
+  purchasedAt: string | null;
+  receivedBy: string | null;
+  receivedAt: string | null;
+  totalActualMinor: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  receiptMediaId: string | null;
+  expenseId: string | null;
   items: RequisitionItemDTO[];
   createdAt: string;
 }

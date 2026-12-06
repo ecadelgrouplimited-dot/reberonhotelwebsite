@@ -140,7 +140,7 @@ export class ConciergeService {
       `- IDENTITY: Never mention "DeepSeek" or external AI vendors. You are Sipi Concierge, built for Reberon Hotel.`,
       ``,
       `### Deep Links & Tables:`,
-      `- Suites: [Elgon View King](/rooms/elgon-view-king), [Sipi Twin](/rooms/sipi-twin), [Coffee Terrace Family](/rooms/coffee-terrace-family), [Summit Suite](/rooms/summit-suite)`,
+      `- Suites: [Elgon View King](/accommodation/elgon-view-king), [Sipi Twin](/accommodation/sipi-twin), [Coffee Terrace Family](/accommodation/coffee-terrace-family), [Summit Suite](/accommodation/summit-suite)`,
       `- Facilities: [Athletic Gym & Health Club](/facilities/gym), [Highland Restaurant](/facilities/restaurant), [The Hall](/facilities/hall)`,
       `- Hikes: [Sipi Falls](/kapchorwa/sipi-falls), [Mount Elgon](/kapchorwa/mount-elgon), [Arabica Coffee](/kapchorwa/kapchorwa-coffee), [The Road](/kapchorwa/the-road)`,
       ``,

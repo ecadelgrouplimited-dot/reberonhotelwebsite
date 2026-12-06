@@ -819,7 +819,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                   >
                     <span>
                       Just booking or browsing? Open the menu <span className="font-mono">*247#</span>
-                      <span className="block text-[11px] font-normal text-fg-muted">Rooms, live prices, book — no name needed until you book.</span>
+                      <span className="block text-[11px] font-normal text-fg-muted">Accommodation, live prices, book — no name needed until you book.</span>
                     </span>
                     <ChevronRight className="size-3.5" />
                   </button>
@@ -2044,7 +2044,7 @@ function ConciergeCardView({
               48h Hold
             </button>
             <Link
-              href={card.actionUrl || `/rooms/${card.slug || ''}`}
+              href={card.actionUrl || `/accommodation/${card.slug || ''}`}
               className="rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] font-medium text-fg-muted hover:text-fg"
             >
               Suite

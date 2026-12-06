@@ -28,7 +28,7 @@ export class SettingsService {
     const hrefFor = (i: NavigationItem) => {
       if (i.target === 'URL') return i.url ?? '/';
       if (i.target === 'PAGE') return `/${pages.find((p) => p.id === i.targetId)?.slug ?? ''}`;
-      if (i.target === 'ROOM_TYPE') return `/rooms/${rooms.find((p) => p.id === i.targetId)?.slug ?? ''}`;
+      if (i.target === 'ROOM_TYPE') return `/accommodation/${rooms.find((p) => p.id === i.targetId)?.slug ?? ''}`;
       return `/kapchorwa/${dests.find((p) => p.id === i.targetId)?.slug ?? ''}`;
     };
     const build = (parentId: string | null, menu: NavMenuKey): NavItemDTO[] =>
@@ -60,6 +60,7 @@ export class SettingsService {
       defaultCurrency: get('hotel.defaultCurrency', 'UGX'),
       checkInTime: get('hotel.checkInTime', '14:00'),
       checkOutTime: get('hotel.checkOutTime', '10:30'),
+      travelFrom: get<{ name?: string }[]>('travel.routes', []).map((r) => r?.name).filter((n): n is string => typeof n === 'string' && !!n),
       openingLabel: lt(s['hotel.openingLabel']),
       features: {
         bookingEnabled: get('features.bookingEnabled', false),

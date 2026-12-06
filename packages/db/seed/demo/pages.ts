@@ -109,7 +109,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
         { variant: 'right' },
       ),
       block('roomGrid', {
-        eyebrow: en('Rooms'),
+        eyebrow: en('Accommodation'),
         heading: en('Four ways to wake up here'),
         intro: en('Every room faces the mountain or the garden. Prices are starting figures; bookings open with the calendar.'),
         roomTypeIds: roomIds,
@@ -162,11 +162,11 @@ export async function seedPages(refs: Refs, ownerId: string) {
 
   // ── Rooms index ──────────────────────────────────────
   await upsertPublishedPage(
-    'rooms',
+    'accommodation',
     'ROOMS_INDEX',
-    'Rooms',
+    'Accommodation',
     [
-      block('hero', { eyebrow: en('Rooms'), heading: en('Ten rooms. Four kinds.'), sub: en('Each described as a place, with the facts you need to choose.'), media: [roomsHero], ctas: [] }, { variant: 'compact' }),
+      block('hero', { eyebrow: en('Accommodation'), heading: en('Ten rooms. Four kinds.'), sub: en('Each described as a place, with the facts you need to choose.'), media: [roomsHero], ctas: [] }, { variant: 'compact' }),
       block('roomGrid', { heading: en('Choose by the view, the beds, or the people you bring'), roomTypeIds: [], showFromPrice: true }),
       block('features', {
         eyebrow: en('In every room'),
@@ -182,7 +182,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
       }, { variant: 'trail', tone: 'warm' }),
       block('ctaBand', { heading: en('Have dates in mind?'), sub: en('Tell us the room and the dates; we will hold your name for the first calendar.'), ctas: [cta('Claim a first stay', 'waitlist'), cta('WhatsApp us', 'whatsapp', 'secondary')] }),
     ],
-    { description: 'Rooms at Reberon Hotel, Kapchorwa: Elgon View King, Sipi Twin, Coffee Terrace Family and the Summit Suite.' },
+    { description: 'Accommodation at Reberon Hotel, Kapchorwa: Elgon View King, Sipi Twin, Coffee Terrace Family and the Summit Suite.' },
     ownerId,
   );
 
@@ -200,7 +200,7 @@ export async function seedPages(refs: Refs, ownerId: string) {
           sub: en('Ten panoramic suites, honest highland hospitality, and a quiet retreat above the clouds in Kapchorwa. Built with local hands, powered by mountain sun and fresh spring water.'),
           media: [aboutHero],
           ctas: [
-            cta('Explore rooms', 'link', 'primary', '/rooms'),
+            cta('Explore accommodation', 'link', 'primary', '/accommodation'),
             cta('WhatsApp concierge', 'whatsapp', 'secondary'),
             cta('Our facilities', 'link', 'ghost', '/facilities'),
           ],

@@ -10,13 +10,16 @@ import { FinanceService } from './finance.service.js';
 import { DayCloseService } from './day-close.service.js';
 import { DayCloseController, DeskController, GuestsController, LostFoundController, MaintenanceController, PublicFeedbackController, RoomsHouseController } from './house.controllers.js';
 import { UpkeepService } from './upkeep.service.js';
+import { ReviewsService } from './reviews.service.js';
+import { ReviewsAdminController, ReviewsPublicController } from './reviews.controller.js';
 import { PushModule } from '../push/push.module.js';
+import { ContentModule } from '../content/content.module.js';
 
 /** Movement IV — the House. */
 @Module({
-  imports: [NotificationsModule, BookingModule, DocumentsModule, PushModule],
-  controllers: [DayCloseController, DeskController, RoomsHouseController, GuestsController, PublicFeedbackController, MaintenanceController, LostFoundController],
-  providers: [DeskService, RackService, GuestsService, ReportsService, FinanceService, DayCloseService, UpkeepService],
+  imports: [NotificationsModule, BookingModule, DocumentsModule, PushModule, ContentModule],
+  controllers: [DayCloseController, DeskController, RoomsHouseController, GuestsController, PublicFeedbackController, MaintenanceController, LostFoundController, ReviewsAdminController, ReviewsPublicController],
+  providers: [ReviewsService, DeskService, RackService, GuestsService, ReportsService, FinanceService, DayCloseService, UpkeepService],
   exports: [DayCloseService, UpkeepService],
 })
 export class HouseModule {}

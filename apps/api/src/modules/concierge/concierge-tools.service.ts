@@ -582,6 +582,7 @@ export class ConciergeToolsService {
               phone: { type: 'string', description: 'Contact phone number (WhatsApp preferred).' },
               email: { type: 'string', description: 'Contact email address.' },
               specialRequests: { type: 'string', description: 'Special requests, dietary preferences, or arrival notes.' },
+              comingFrom: { type: 'string', description: 'Where the guest is travelling from (e.g. Kampala, Mbale, Nairobi), if they said — used to send them the right route.' },
             },
             required: ['roomSlug', 'arrival', 'departure'],
           },
@@ -929,7 +930,7 @@ export class ConciergeToolsService {
           imageUrl: getMediaUrl(first.hero?.id),
           galleryUrls: (first.galleryIds || []).slice(0, 3).map((gid: string) => getMediaUrl(gid)).filter(Boolean) as string[],
           viewAspect: tr(first.view, 'Mount Elgon Ridge View'),
-          actionUrl: `/rooms/${first.slug}`,
+          actionUrl: `/accommodation/${first.slug}`,
           actionLabel: `Inspect ${tr(first.name)}`,
           secondaryActionUrl: `/book?room=${first.slug}&arrival=${arrival}&departure=${departure}`,
           secondaryActionLabel: 'Instant 48h Hold',
@@ -998,7 +999,7 @@ export class ConciergeToolsService {
       bedSetup: `${rt.sleepsAdults} adults, ${rt.sleepsChildren} children`,
       actionUrl: `/book?room=${rt.slug}`,
       actionLabel: `Book ${tr(rt.name)}`,
-      secondaryActionUrl: `/rooms/${rt.slug}`,
+      secondaryActionUrl: `/accommodation/${rt.slug}`,
       secondaryActionLabel: 'Floor Plan & Photos',
     };
 
@@ -1107,6 +1108,7 @@ export class ConciergeToolsService {
     const phone = String(args.phone || '').trim();
     const email = String(args.email || '').trim().toLowerCase();
     const specialRequests = String(args.specialRequests || '');
+    const comingFrom = String(args.comingFrom || '').trim().slice(0, 80);
     const currency = (args.currency === 'USD' ? 'USD' : 'UGX') as 'UGX' | 'USD';
 
     let rt = await this.prisma.roomType.findFirst({
@@ -1175,6 +1177,8 @@ export class ConciergeToolsService {
         notes: specialRequests
           ? `Sipi Concierge AI Hold: ${specialRequests}`
           : 'Booked via Sipi Concierge AI (48-hr complimentary hold / Pay at premises)',
+        comingFrom: comingFrom || undefined,
+        requests: [],
         consent: true,
       });
 

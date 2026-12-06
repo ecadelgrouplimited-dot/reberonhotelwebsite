@@ -138,6 +138,39 @@ export interface IntegrationDTO {
   updatedAt: string | null;
 }
 
+/* ───────── Travel routes (setting `travel.routes`, docs/planning/15 C.1) ───────── */
+
+const optS = (n: number) => z.string().trim().max(n).nullable().optional().transform((v) => v || null);
+export const zTravelRoute = z.object({
+  name: z.string().trim().min(2).max(60),
+  aliases: z.array(z.string().trim().min(2).max(40)).max(12).default([]),
+  distanceKm: z.number().int().min(0).max(5000).nullable().optional().transform((v) => v ?? null),
+  driveTime: optS(40),
+  /** "06:30" — when to leave to arrive in daylight */
+  leaveBy: optS(20),
+  advice: optS(600),
+  roadNotes: optS(300),
+  stops: optS(200),
+  transport: optS(300),
+});
+export const zTravelRoutes = z.array(zTravelRoute).max(40);
+export type TravelRoute = z.output<typeof zTravelRoute>;
+
+const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+/** The route for what a guest typed ("from Mbale town" → Mbale), by name or alias; null when unknown. */
+export function matchRoute(routes: TravelRoute[], from: string | null | undefined): TravelRoute | null {
+  if (!from?.trim()) return null;
+  const f = ` ${fold(from)} `;
+  let best: { r: TravelRoute; len: number } | null = null;
+  for (const r of routes) {
+    for (const k of [r.name, ...r.aliases]) {
+      const kk = fold(k);
+      if (kk && f.includes(` ${kk} `) && (!best || kk.length > best.len)) best = { r, len: kk.length };
+    }
+  }
+  return best?.r ?? null;
+}
+
 /* ───────── Message templates ───────── */
 
 export interface TemplateVar {
@@ -154,6 +187,8 @@ export interface TemplateDef {
   vars: TemplateVar[];
   /** Whether an email shows the booking facts table under the text. */
   facts?: boolean;
+  /** Whether an email carries the stay sections: requests, getting here, reach us (docs/planning/15 C.2). */
+  sections?: boolean;
 }
 
 const v = (name: string, label: string, sample: string): TemplateVar => ({ name, label, sample });
@@ -166,15 +201,34 @@ const HOTEL = v('hotelName', 'Hotel name', 'Reberon Hotel');
 const WA = v('whatsapp', 'Hotel WhatsApp', '+256 700 000 000');
 const LINK = v('stayLink', 'Link to their stay page', 'https://reberonhotel.com/stay?code=RB-7KQ2M&t=…');
 const CHECKIN = v('checkInTime', 'Check-in time', '14:00');
+const CHECKOUT = v('checkOutTime', 'Check-out time', '10:30');
+const FROM = v('comingFrom', 'Travelling from', 'Mbale');
+const TRAVEL = [
+  FROM,
+  v('driveTime', 'Drive time from there', 'about 1.5 hours'),
+  v('distanceKm', 'Distance (km)', '65'),
+  v('bestTimeToLeave', 'Best time to leave', '06:30'),
+  v('routeAdvice', 'Route advice', 'Take the Kapchorwa road north-east past Sipi Falls…'),
+];
+const REQS = [v('specialRequests', 'Their requests', 'Early check-in; a celebration — anniversary'), v('eta', 'Arriving around', '16:00'), v('guests', 'Guests', '2 adults')];
+const REACH = [
+  v('phone', 'Hotel phone', '+256 700 000 000'),
+  v('email', 'Hotel email', 'hello@reberonhotel.com'),
+  v('address', 'Hotel address', 'Kapchorwa, on the Mbale–Kapchorwa road'),
+  v('mapLink', 'Map / directions link', 'https://www.google.com/maps/dir/?api=1&destination=1.396,34.45'),
+  v('whatsappLink', 'One-tap WhatsApp link', 'https://wa.me/256700000000'),
+  v('callLink', 'One-tap call link', 'tel:+256700000000'),
+];
 
 export const TEMPLATES: TemplateDef[] = [
-  { key: 'booking.confirmed', label: 'Booking confirmed', when: 'The moment a booking is confirmed (paid online, or confirmed by staff).', channels: ['EMAIL', 'SMS', 'WHATSAPP'], facts: true, vars: [GUEST, CODE, ARRIVE, LEAVE, v('nights', 'Nights', '2'), ROOM, v('total', 'Total', 'UGX 640,000'), v('paid', 'Paid', 'UGX 192,000'), v('balance', 'Balance', 'UGX 448,000'), CHECKIN, v('checkOutTime', 'Check-out time', '10:30'), LINK, HOTEL, WA] },
+  { key: 'booking.confirmed', label: 'Booking confirmed', when: 'The moment a booking is confirmed (paid online, or confirmed by staff).', channels: ['EMAIL', 'SMS', 'WHATSAPP'], facts: true, sections: true, vars: [GUEST, CODE, ARRIVE, LEAVE, v('nights', 'Nights', '2'), ROOM, v('total', 'Total', 'UGX 640,000'), v('paid', 'Paid', 'UGX 192,000'), v('balance', 'Balance', 'UGX 448,000'), CHECKIN, CHECKOUT, v('cancellationPolicy', 'Cancellation policy', 'Free cancellation up to 7 days before arrival.'), LINK, HOTEL, WA, ...TRAVEL, ...REQS, ...REACH] },
   { key: 'booking.payment_failed', label: 'Payment did not go through', when: 'A payment attempt fails while the rooms are still held.', channels: ['EMAIL', 'SMS'], vars: [GUEST, CODE, v('holdUntil', 'Hold ends', '15:40'), LINK, WA] },
   { key: 'booking.hold_expired', label: 'Hold ended', when: 'Nobody paid in time and the rooms were released.', channels: ['EMAIL', 'SMS'], vars: [GUEST, CODE, v('bookAgainLink', 'Link to start again', 'https://reberonhotel.com/book?…'), WA] },
   { key: 'booking.cancelled', label: 'Booking cancelled', when: 'A confirmed booking is cancelled.', channels: ['EMAIL', 'SMS'], vars: [GUEST, CODE, ARRIVE, LEAVE, v('refund', 'Refund due', 'UGX 192,000'), WA] },
-  { key: 'stay.pre_arrival', label: 'Before you come', when: 'Sent automatically the day before arrival, at 10:00.', channels: ['EMAIL', 'SMS', 'WHATSAPP'], vars: [GUEST, CODE, ARRIVE, CHECKIN, v('balance', 'Balance', 'UGX 448,000'), v('directionsLink', 'Directions link', 'https://reberonhotel.com/kapchorwa/getting-here'), LINK, WA] },
-  { key: 'stay.running_late', label: 'Are you still coming?', when: 'Sent by the desk when a guest has not arrived by evening.', channels: ['SMS', 'WHATSAPP'], vars: [GUEST, CODE, HOTEL, WA] },
-  { key: 'stay.thank_you', label: 'Thank you', when: 'After check-out, when the desk did not record feedback.', channels: ['EMAIL', 'SMS', 'WHATSAPP'], vars: [GUEST, v('feedbackLink', 'Feedback link', 'https://reberonhotel.com/stay?…#feedback'), HOTEL] },
+  { key: 'stay.pre_arrival', label: 'Before you come', when: 'Sent automatically the day before arrival, at 10:00.', channels: ['EMAIL', 'SMS', 'WHATSAPP'], sections: true, vars: [GUEST, CODE, ARRIVE, CHECKIN, ROOM, HOTEL, v('balance', 'Balance', 'UGX 448,000'), v('directionsLink', 'Directions link', 'https://reberonhotel.com/kapchorwa/getting-here'), LINK, WA, ...TRAVEL, ...REQS, ...REACH] },
+  { key: 'stay.running_late', label: 'Are you still coming?', when: 'Sent by the desk when a guest has not arrived by evening.', channels: ['SMS', 'WHATSAPP'], vars: [GUEST, CODE, HOTEL, WA, FROM, v('mapLink', 'Map / directions link', 'https://www.google.com/maps/dir/?api=1&destination=1.396,34.45'), v('phone', 'Hotel phone', '+256 700 000 000')] },
+  { key: 'stay.thank_you', label: 'Thank you & rate your stay', when: 'After check-out, unless the guest already left a rating at the desk.', channels: ['EMAIL', 'SMS', 'WHATSAPP'], vars: [GUEST, v('reviewLink', 'Rate-your-stay link', 'https://reberonhotel.com/review?code=…'), v('feedbackLink', 'Stay page link (feedback card)', 'https://reberonhotel.com/stay?…#feedback'), HOTEL, CODE] },
+  { key: 'stay.review_reminder', label: 'Rating reminder', when: 'Two days after check-out, once, if the guest has not rated the stay yet.', channels: ['EMAIL', 'SMS', 'WHATSAPP'], vars: [GUEST, v('reviewLink', 'Rate-your-stay link', 'https://reberonhotel.com/review?code=…'), HOTEL, CODE] },
   { key: 'document.issued', label: 'Receipt or invoice', when: 'When a receipt, refund note or invoice is sent to a guest (automatically after an online payment, or by the desk).', channels: ['EMAIL', 'SMS', 'WHATSAPP'], vars: [GUEST, v('documentName', 'Document', 'receipt RCT-2026-00042'), v('amount', 'Amount', 'UGX 448,000'), v('documentLink', 'Link to the document', 'https://api.reberonhotel.com/v1/public/documents/…'), CODE, HOTEL] },
   { key: 'stay.otp', label: 'One-time code', when: 'A guest looks up their stay by phone (only when SMS is live).', channels: ['SMS'], vars: [v('otp', 'Code', '482913'), HOTEL] },
 ];

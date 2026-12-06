@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Ban, BedDouble, CalendarClock, CalendarDays, CheckCircle2, Copy, HandCoins, Mail, MessageSquareText, PencilLine, Phone, RotateCcw, Send, Trash2, Undo2, Users } from 'lucide-react';
 import { whatsappLink } from '@reberon/utils';
+import { REQUEST_TAGS, REQUEST_TAG_LABEL, type RequestTag } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { dateRange, dateShort, dateTime } from '@/lib/format';
@@ -23,7 +24,7 @@ import { publishCustomerView } from '@/lib/customer-display';
 
 type Detail = {
   id: string; code: string; status: string; source: string; currency: string; arrival: string; departure: string; nights: number; adults: number; children: number;
-  totalMinor: string; paidMinor: string; balanceMinor: string; depositMinor: string; holdExpiresAt: string | null; eta: string | null; guestNotes: string | null; staffNotes: string | null;
+  totalMinor: string; paidMinor: string; balanceMinor: string; depositMinor: string; holdExpiresAt: string | null; eta: string | null; guestNotes: string | null; staffNotes: string | null; comingFrom: string | null; requestTags: string[];
   cancelReason: string | null; confirmedAt: string | null; cancelledAt: string | null; createdAt: string; guestLink: string;
   contact: { id: string; name: string; phone: string | null; email: string | null; country: string | null };
   ratePlan: { id: string; code: string; name: { en?: string }; mealPlan: string; depositPercent: number };
@@ -52,12 +53,16 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
   const confirm = useConfirm();
   const [notes, setNotes] = useState('');
   const [eta, setEta] = useState('');
+  const [from, setFrom] = useState('');
+  const [tags, setTags] = useState<RequestTag[]>([]);
   useEffect(() => {
     if (r) {
       setNotes(r.staffNotes ?? '');
       setEta(r.eta ?? '');
+      setFrom(r.comingFrom ?? '');
+      setTags((r.requestTags ?? []) as RequestTag[]);
     }
-  }, [r?.staffNotes, r?.eta]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r?.staffNotes, r?.eta, r?.comingFrom, r?.requestTags?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!r || !['HELD', 'CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'].includes(r.status)) {
       publishCustomerView(null);
@@ -94,7 +99,7 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
     else qc.invalidateQueries({ queryKey: ['reservation', id] });
     qc.invalidateQueries({ queryKey: ['reservations'] });
   };
-  const saveNotes = useMutation({ mutationFn: () => patch<Detail>(`/reservations/${id}`, { staffNotes: notes || null, eta: eta || null }), onSuccess: (d) => { refresh(d); toast.success('Saved'); } });
+  const saveNotes = useMutation({ mutationFn: () => patch<Detail>(`/reservations/${id}`, { staffNotes: notes || null, eta: eta || null, comingFrom: from.trim() || null, requestTags: tags }), onSuccess: (d) => { refresh(d); toast.success('Saved'); } });
   const resend = useMutation({ mutationFn: () => post(`/reservations/${id}/resend-confirmation`), onSuccess: () => toast.success('Confirmation sent again') });
   const failed = (e: unknown) => toast.error(e instanceof ApiError ? e.message : (e as Error).message);
   const confirmHeld = useMutation({ mutationFn: (reason: string) => post<Detail>(`/reservations/${id}/confirm`, { reason: reason || undefined }), onSuccess: (d) => { refresh(d); toast.success('Confirmed — rooms are sold'); }, onError: failed });
@@ -149,6 +154,12 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
               <div className="flex gap-3"><HandCoins className="mt-0.5 size-4 text-fg-subtle" /><div><dt className="text-fg-muted">Rate</dt><dd className="font-medium">{r.ratePlan.name.en} · {MEAL[r.ratePlan.mealPlan]}</dd></div></div>
             </dl>
             {r.extras.length > 0 && <p className="mt-4 text-[13px]"><span className="text-fg-muted">Extras:</span> {r.extras.map((e) => `${e.name} × ${e.quantity}`).join(', ')}</p>}
+            {(r.comingFrom || r.requestTags?.length > 0) && (
+              <p className="mt-4 flex flex-wrap items-center gap-1.5 text-[13px]">
+                {r.comingFrom && <span><span className="text-fg-muted">Travelling from</span> <b>{r.comingFrom}</b></span>}
+                {r.requestTags?.map((k) => <Pill key={k} tone="blue">{REQUEST_TAG_LABEL[k as RequestTag] ?? k}</Pill>)}
+              </p>
+            )}
             {r.guestNotes && <blockquote className="mt-4 rounded-xl border-l-2 border-accent bg-surface-2/60 px-4 py-3 text-[13px] italic">“{r.guestNotes}”</blockquote>}
             {r.cancelReason && <p className="mt-4 text-[13px] text-fg-muted">Cancelled {r.cancelledAt && dateShort(r.cancelledAt)}: {r.cancelReason}</p>}
           </Section>
@@ -223,8 +234,22 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
           </div>
           <div className="card grid gap-3 p-5">
             <TextInput label="Expected arrival" placeholder="e.g. around 16:00" value={eta} onChange={(e) => setEta(e.target.value)} disabled={!can('bookings:write')} />
+            <TextInput label="Travelling from" placeholder="e.g. Kampala, Mbale" value={from} onChange={(e) => setFrom(e.target.value)} maxLength={80} hint="Messages send the route from here" disabled={!can('bookings:write')} />
+            <div className="grid gap-1.5">
+              <span className="text-[12px] font-medium">Requests</span>
+              <div className="flex flex-wrap gap-1.5">
+                {REQUEST_TAGS.map((k) => {
+                  const on = tags.includes(k);
+                  return (
+                    <button key={k} type="button" disabled={!can('bookings:write')} aria-pressed={on} onClick={() => setTags(on ? tags.filter((x) => x !== k) : [...tags, k])} className={`rounded-full border px-2.5 py-1 text-[11.5px] ${on ? 'border-fg bg-fg text-bg' : 'border-line text-fg-muted hover:text-fg'}`}>
+                      {REQUEST_TAG_LABEL[k]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <TextArea label="Staff notes" rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Allergies, driver, anything the desk should know" disabled={!can('bookings:write')} />
-            {can('bookings:write') && <Button variant="dark" loading={saveNotes.isPending} disabled={notes === (r.staffNotes ?? '') && eta === (r.eta ?? '')} onClick={() => saveNotes.mutate()}>Save</Button>}
+            {can('bookings:write') && <Button variant="dark" loading={saveNotes.isPending} disabled={notes === (r.staffNotes ?? '') && eta === (r.eta ?? '') && from === (r.comingFrom ?? '') && tags.join() === (r.requestTags ?? []).join()} onClick={() => saveNotes.mutate()}>Save</Button>}
           </div>
           {r.cancellation.text?.en && <p className="px-1 text-[12px] leading-relaxed text-fg-muted"><b>Cancellation terms at booking:</b> {r.cancellation.text.en}</p>}
         </aside>

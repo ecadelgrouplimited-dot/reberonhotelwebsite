@@ -269,8 +269,8 @@ export class ReservationsAdminController {
       action: 'reservation.update',
       entityType: 'Reservation',
       entityId: id,
-      summary: `Updated reservation ${before.code} (${before.contact.name}) notes/ETA`,
-      before: { code: before.code, eta: before.eta, staffNotes: before.staffNotes, guestNotes: before.guestNotes },
+      summary: `Updated reservation ${before.code} (${before.contact.name}) notes/ETA/travel`,
+      before: { code: before.code, eta: before.eta, staffNotes: before.staffNotes, guestNotes: before.guestNotes, comingFrom: before.comingFrom, requestTags: before.requestTags },
       after: body,
       req,
     });

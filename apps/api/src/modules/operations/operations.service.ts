@@ -78,6 +78,7 @@ import { has, type AuthUser } from '../../common/auth.js';
 import { permissionsOf } from '../../common/access.js';
 import { badRequest, forbidden, notFound } from '../../common/errors.js';
 import { env } from '../../config.js';
+import { stockIn } from '../stock/costing.js';
 import { DocumentsService } from '../documents/documents.service.js';
 import { renderQrSvg } from '../documents/qr.js';
 import { posSlip } from '../documents/slip.js';
@@ -2609,7 +2610,7 @@ export class OperationsService {
   /* ───────────────────────── 4. Inventory, Segregated Linen & Fixed Assets ───────────────────────── */
 
   private invItemDto(
-    i: Prisma.InventoryItemGetPayload<{ include: { barcodes: true } }>,
+    i: Prisma.InventoryItemGetPayload<{ include: { barcodes: true } }> & { supplier?: { name: string } | null },
   ): InventoryItemDTO {
     return {
       id: i.id,
@@ -2622,6 +2623,14 @@ export class OperationsService {
       inUseOrLaundry: i.inUseOrLaundry,
       parLevel: i.parLevel,
       unitCostMinor: i.unitCostMinor.toString(),
+      avgCostMinor: i.avgCostMinor.toString(),
+      currency: i.currency,
+      lastPurchaseMinor: i.lastPurchaseMinor?.toString() ?? null,
+      lastPurchasedAt: i.lastPurchasedAt?.toISOString() ?? null,
+      packUnit: i.packUnit,
+      packSize: i.packSize,
+      supplierId: i.supplierId,
+      supplierName: i.supplier?.name ?? null,
       location: i.location,
       condition: i.condition,
       isLowStock: i.category !== 'FIXED_ASSET' && i.onHand <= i.parLevel,
@@ -2651,7 +2660,7 @@ export class OperationsService {
     const [items, movements] = await Promise.all([
       this.prisma.inventoryItem.findMany({
         orderBy: [{ category: 'asc' }, { name: 'asc' }],
-        include: { barcodes: { orderBy: { createdAt: 'asc' } } },
+        include: { barcodes: { orderBy: { createdAt: 'asc' } }, supplier: { select: { name: true } } },
       }),
       this.prisma.stockMovement.findMany({
         include: { item: { select: { name: true, sku: true, category: true } } },
@@ -2711,12 +2720,16 @@ export class OperationsService {
           onHand: input.onHand,
           parLevel: input.parLevel,
           unitCostMinor: BigInt(input.unitCostMinor || '0'),
+          avgCostMinor: BigInt(input.unitCostMinor || '0'),
+          packUnit: input.packUnit || null,
+          packSize: input.packUnit ? (input.packSize ?? null) : null,
+          supplierId: input.supplierId ?? null,
           location: input.location ?? null,
           lastCountedAt: new Date(),
         },
       });
       if (input.barcodes?.length) await setInventoryBarcodes(tx, created.id, input.barcodes);
-      return tx.inventoryItem.findUniqueOrThrow({ where: { id: created.id }, include: { barcodes: true } });
+      return tx.inventoryItem.findUniqueOrThrow({ where: { id: created.id }, include: { barcodes: true, supplier: { select: { name: true } } } });
     });
     await this.audit.record({
       actor,
@@ -2738,14 +2751,21 @@ export class OperationsService {
     if (input.department !== undefined) data.department = input.department;
     if (input.unit !== undefined) data.unit = input.unit;
     if (input.parLevel !== undefined) data.parLevel = input.parLevel;
-    if (input.unitCostMinor !== undefined) data.unitCostMinor = BigInt(input.unitCostMinor);
+    if (input.unitCostMinor !== undefined) {
+      data.unitCostMinor = BigInt(input.unitCostMinor);
+      // No purchase recorded yet: the cost typed in is the best average we have.
+      if (existing.avgCostMinor === 0n || !existing.lastPurchasedAt) data.avgCostMinor = BigInt(input.unitCostMinor);
+    }
+    if (input.packUnit !== undefined) data.packUnit = input.packUnit || null;
+    if (input.packSize !== undefined) data.packSize = input.packSize ?? null;
+    if (input.supplierId !== undefined) data.supplierId = input.supplierId ?? null;
     if (input.location !== undefined) data.location = input.location;
     if (input.condition !== undefined) data.condition = input.condition;
 
     const item = await this.prisma.$transaction(async (tx) => {
       await tx.inventoryItem.update({ where: { id }, data });
       if (input.barcodes) await setInventoryBarcodes(tx, id, input.barcodes);
-      return tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { barcodes: true } });
+      return tx.inventoryItem.findUniqueOrThrow({ where: { id }, include: { barcodes: true, supplier: { select: { name: true } } } });
     });
 
     const fmt = (l: { code: string; packQuantity: number }[]) =>
@@ -2805,6 +2825,8 @@ export class OperationsService {
         quantity: Math.abs(diff),
         balanceAfter: input.actualCount,
         department: item.department,
+        reason: 'COUNT',
+        expectedQty: item.onHand,
         reference: 'STOCK_COUNT',
         notes,
         recordedById: actor.id,
@@ -2875,7 +2897,8 @@ export class OperationsService {
       data: {
         onHand: nextOnHand,
         inUseOrLaundry: nextInUse,
-        lastCountedAt: new Date(),
+        // Only setting the figure is a count; receiving or issuing is not (stock reconciliation relies on this).
+        ...(input.type === 'ADJUSTMENT' ? { lastCountedAt: new Date() } : {}),
       },
     });
 
@@ -2886,6 +2909,8 @@ export class OperationsService {
         quantity: input.quantity,
         balanceAfter: nextOnHand,
         department: input.department ?? item.department,
+        reason: input.type === 'ADJUSTMENT' ? 'COUNT' : null,
+        expectedQty: input.type === 'ADJUSTMENT' ? item.onHand : null,
         reference: input.reference ?? null,
         notes: input.notes ?? null,
         recordedById: actor.id,
@@ -2930,11 +2955,14 @@ export class OperationsService {
   /** Scan-to-receive: a whole delivery in one go, one Stock In movement per item. */
   async receiveStock(input: z.infer<typeof zReceiveStockInput>, actor: AuthUser): Promise<StockBatchResultDTO> {
     // The same item scanned in two places on the list counts once, added up.
-    const merged = new Map<string, { quantity: number; unitCostMinor?: string }>();
+    const merged = new Map<string, { quantity: number; cost: bigint | null }>();
     for (const l of input.lines) {
       const m = merged.get(l.itemId);
-      merged.set(l.itemId, { quantity: (m?.quantity ?? 0) + l.quantity, unitCostMinor: l.unitCostMinor ?? m?.unitCostMinor });
+      // What this line cost: the total when given (exact), else unit price × quantity.
+      const lineCost = l.totalCostMinor ? BigInt(l.totalCostMinor) : l.unitCostMinor ? BigInt(l.unitCostMinor) * BigInt(l.quantity) : null;
+      merged.set(l.itemId, { quantity: (m?.quantity ?? 0) + l.quantity, cost: lineCost == null && m?.cost == null ? null : (m?.cost ?? 0n) + (lineCost ?? 0n) });
     }
+    if (input.supplierId && !(await this.prisma.supplier.findUnique({ where: { id: input.supplierId } }))) throw notFound('Supplier');
     const reference = input.reference || 'DELIVERY';
     const notes = [input.supplier ? `From ${input.supplier}` : '', input.notes ?? ''].filter(Boolean).join(' · ') || 'Received by scanning';
     const lines = await this.prisma.$transaction(async (tx) => {
@@ -2942,18 +2970,8 @@ export class OperationsService {
       const out: StockBatchResultDTO['lines'] = [];
       for (const [itemId, l] of merged) {
         const it = items.get(itemId)!;
-        const after = await tx.inventoryItem.update({
-          where: { id: itemId },
-          data: { onHand: { increment: l.quantity }, ...(l.unitCostMinor ? { unitCostMinor: BigInt(l.unitCostMinor) } : {}) },
-          select: { onHand: true },
-        });
-        await tx.stockMovement.create({
-          data: {
-            itemId, type: 'STOCK_IN', quantity: l.quantity, balanceAfter: after.onHand, department: it.department,
-            reference, notes, recordedById: actor.id, recordedByName: actor.name,
-          },
-        });
-        out.push({ itemId, name: it.name, sku: it.sku, quantity: l.quantity, before: it.onHand, after: after.onHand });
+        const r = await stockIn(tx, { itemId, quantity: l.quantity, costMinor: l.cost, supplierId: input.supplierId ?? null, reference, notes, actor });
+        out.push({ itemId, name: it.name, sku: it.sku, quantity: l.quantity, before: r.before, after: r.after });
       }
       const units = out.reduce((a, x) => a + x.quantity, 0);
       await this.audit.record(
@@ -2987,6 +3005,7 @@ export class OperationsService {
           await tx.stockMovement.create({
             data: {
               itemId, type: 'ADJUSTMENT', quantity: Math.abs(diff), balanceAfter: actual, department: it.department,
+              reason: 'COUNT', expectedQty: actual - diff,
               reference: 'STOCK_COUNT',
               notes: input.notes || (diff > 0 ? `Stock count surplus (+${diff})` : `Stock count deficit (${diff})`),
               recordedById: actor.id, recordedByName: actor.name,
@@ -3040,7 +3059,7 @@ export class OperationsService {
     }
     const rows = await this.prisma.requisition.findMany({
       where,
-      include: { items: true },
+      include: { items: true, supplier: { select: { name: true } } },
       orderBy: { createdAt: 'desc' },
     });
     return rows.map((r) => this.mapRequisition(r));
@@ -3049,7 +3068,7 @@ export class OperationsService {
   async getRequisition(id: string): Promise<RequisitionDTO> {
     const req = await this.prisma.requisition.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: true, supplier: { select: { name: true } } },
     });
     if (!req) throw notFound('Requisition');
     return this.mapRequisition(req);
@@ -3075,6 +3094,15 @@ export class OperationsService {
       directorApprovedAt: r.directorApprovedAt?.toISOString() ?? null,
       disbursedBy: r.disbursedBy,
       disbursedAt: r.disbursedAt?.toISOString() ?? null,
+      purchasedBy: r.purchasedBy ?? null,
+      purchasedAt: r.purchasedAt?.toISOString() ?? null,
+      receivedBy: r.receivedBy ?? null,
+      receivedAt: r.receivedAt?.toISOString() ?? null,
+      totalActualMinor: r.totalActualMinor?.toString() ?? null,
+      supplierId: r.supplierId ?? null,
+      supplierName: r.supplier?.name ?? null,
+      receiptMediaId: r.receiptMediaId ?? null,
+      expenseId: r.expenseId ?? null,
       items: r.items.map((i: any) => ({
         id: i.id,
         inventoryItemId: i.inventoryItemId,
@@ -3084,6 +3112,9 @@ export class OperationsService {
         quantityApproved: i.quantityApproved,
         estimatedUnitMinor: i.estimatedUnitMinor.toString(),
         totalEstimatedMinor: i.totalEstimatedMinor.toString(),
+        actualUnitMinor: i.actualUnitMinor?.toString() ?? null,
+        actualTotalMinor: i.actualTotalMinor?.toString() ?? null,
+        quantityReceived: i.quantityReceived ?? null,
       })),
       createdAt: r.createdAt.toISOString(),
     };
@@ -3121,7 +3152,7 @@ export class OperationsService {
         requestedByName: actor.name,
         items: { create: items },
       },
-      include: { items: true },
+      include: { items: true, supplier: { select: { name: true } } },
     });
 
     await this.audit.record({
@@ -3214,32 +3245,26 @@ export class OperationsService {
           disbursedBy: actor.name,
           disbursedAt: now,
         };
-        // Automatically restock any linked inventory SKUs upon disbursement
-        for (const item of req.items) {
-          if (item.inventoryItemId) {
-            const inv = await this.prisma.inventoryItem.findUnique({ where: { id: item.inventoryItemId } });
-            if (inv) {
+        if (req.status !== 'DIRECTOR_APPROVED' && req.status !== 'PURCHASED' && req.status !== 'RECEIVED') throw badRequest('Only an approved requisition can be completed');
+        // Linked stock arrives (unless it was already received line by line), valued at what was paid — or the estimate.
+        if (req.status !== 'RECEIVED') {
+          await this.prisma.$transaction(async (tx) => {
+            for (const item of req.items) {
+              if (!item.inventoryItemId) continue;
               const qty = item.quantityApproved ?? item.quantityRequested;
-              const nextOnHand = inv.onHand + qty;
-              await this.prisma.inventoryItem.update({
-                where: { id: inv.id },
-                data: { onHand: nextOnHand },
-              });
-              await this.prisma.stockMovement.create({
-                data: {
-                  itemId: inv.id,
-                  type: 'STOCK_IN',
-                  quantity: qty,
-                  balanceAfter: nextOnHand,
-                  department: req.department,
-                  reference: req.number,
-                  notes: `Requisition ${req.number} disbursed`,
-                  recordedById: actor.id,
-                  recordedByName: actor.name,
-                },
+              if (qty <= 0) continue;
+              await stockIn(tx, {
+                itemId: item.inventoryItemId,
+                quantity: qty,
+                costMinor: item.actualTotalMinor ?? item.estimatedUnitMinor * BigInt(qty),
+                supplierId: item.supplierId ?? req.supplierId,
+                requisitionId: req.id,
+                reference: req.number,
+                notes: `Requisition ${req.number} disbursed`,
+                actor,
               });
             }
-          }
+          });
         }
       } else if (input.action === 'REJECT') {
         data = {
@@ -3262,7 +3287,7 @@ export class OperationsService {
     const updated = await this.prisma.requisition.update({
       where: { id },
       data,
-      include: { items: true },
+      include: { items: true, supplier: { select: { name: true } } },
     });
 
     await this.audit.record({

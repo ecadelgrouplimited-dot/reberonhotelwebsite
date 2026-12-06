@@ -207,6 +207,7 @@ export function ruleIdForAction(action: string): string | null {
 /** Where tapping an alert should land. */
 export function hrefForAction(action: string, entityType: string | null, entityId: string | null): string {
   if (entityType === 'Reservation' && entityId) return `/reservations/${entityId}`;
+  if (entityType === 'Feedback' && entityId) return `/feedback?open=${entityId}`;
   if (entityType === 'WorkOrder' && entityId) return `/maintenance?open=${entityId}`;
   if (entityType === 'JobApplication' && entityId) return `/careers?open=${entityId}`;
   if (entityType === 'Event' && entityId) return `/website/events/${entityId}/guests`;

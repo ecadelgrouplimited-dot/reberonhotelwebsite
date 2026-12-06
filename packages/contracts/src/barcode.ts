@@ -83,6 +83,7 @@ export const zReceiveStockInput = z.object({
   /** Delivery note / invoice number from the supplier */
   reference: z.string().trim().max(80).optional(),
   supplier: z.string().trim().max(80).optional(),
+  supplierId: z.string().uuid().optional(),
   notes: z.string().trim().max(300).optional(),
   lines: z
     .array(
@@ -91,6 +92,8 @@ export const zReceiveStockInput = z.object({
         quantity: z.number().int().min(1).max(100_000),
         /** New cost per unit (UGX minor units), when the delivery note shows one */
         unitCostMinor: z.string().regex(/^\d+$/).optional(),
+        /** What was paid for this line in total (preferred: exact for cheap units) */
+        totalCostMinor: z.string().regex(/^\d+$/).optional(),
       }),
     )
     .min(1)

@@ -129,7 +129,8 @@ export default function SettingsPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Link href="/settings/notifications"><Button size="sm" variant="secondary">Notifications & Recipients</Button></Link>
             <Link href="/settings/users"><Button size="sm" variant="secondary">People & Access</Button></Link>
-            <Link href="/settings/messages"><Button size="sm" variant="secondary">Email Templates</Button></Link>
+            <Link href="/settings/messages"><Button size="sm" variant="secondary">Guest Messages</Button></Link>
+            <Link href="/settings/travel"><Button size="sm" variant="secondary">Travel Routes</Button></Link>
             <Link href="/settings/integrations"><Button size="sm" variant="secondary"><PlugZap className="size-3.5" /> All Integrations</Button></Link>
             {can('launch:reset') && <Link href="/settings/launch"><Button size="sm" variant="secondary"><Rocket className="size-3.5" /> Launch</Button></Link>}
             {editable && (

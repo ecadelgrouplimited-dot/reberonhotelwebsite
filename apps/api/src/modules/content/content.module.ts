@@ -14,6 +14,7 @@ import { SiteOverviewController } from './overview.controller.js';
 import { RevalidationListener, SiteStatusController } from './revalidation.listener.js';
 import { SchedulerService } from './scheduler.service.js';
 import { ToursService } from './tours.service.js';
+import { ReviewsReadService } from './reviews-read.service.js';
 import { PublicToursController, ToursAdminController } from './tours.controller.js';
 
 @Module({
@@ -22,7 +23,7 @@ import { PublicToursController, ToursAdminController } from './tours.controller.
     ProgressAdminController, FaqAdminController, SiteStructureAdminController, SettingsAdminController, SiteStatusController, MediaReplaceController, SiteOverviewController,
     PublicToursController, ToursAdminController,
   ],
-  providers: [ResolverService, SettingsService, PagesService, ContentOps, RevalidationListener, SchedulerService, ToursService],
-  exports: [ResolverService, SettingsService, ToursService],
+  providers: [ResolverService, SettingsService, PagesService, ContentOps, RevalidationListener, SchedulerService, ToursService, ReviewsReadService],
+  exports: [ResolverService, SettingsService, ToursService, ReviewsReadService],
 })
 export class ContentModule {}

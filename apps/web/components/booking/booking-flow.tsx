@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, BedDouble, Building2, CalendarDays, Check, LoaderCircle, Minus, Plus, Rotate3d, ShieldCheck, Sparkles, Users } from 'lucide-react';
-import type { AvailabilityDTO, BookingStartedDTO, OfferDTO, OfferPlanDTO, TourDTO } from '@reberon/contracts';
+import { REQUEST_TAGS, REQUEST_TAG_LABEL, type AvailabilityDTO, type BookingStartedDTO, type OfferDTO, type OfferPlanDTO, type RequestTag, type TourDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
 import { formatMoney, type Currency } from '@reberon/utils';
 import { cn } from '@/lib/cn';
@@ -55,7 +55,8 @@ export function BookingFlow() {
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<{ offer: OfferDTO; plan: OfferPlanDTO } | null>(null);
   const [extras, setExtras] = useState<Record<string, number>>({});
-  const [guest, setGuest] = useState({ name: '', phone: '', email: '', eta: '', notes: '' });
+  const [guest, setGuest] = useState({ name: '', phone: '', email: '', eta: '', notes: '', from: '', country: '' });
+  const [requests, setRequests] = useState<RequestTag[]>([]);
   const [payOption, setPayOption] = useState<'premises' | 'deposit' | 'full'>('premises');
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -157,8 +158,9 @@ export function BookingFlow() {
           extras: Object.entries(extras).filter(([, n]) => n > 0).map(([extraId, quantity]) => ({ extraId, quantity })),
           payAtPremises: payOption === 'premises',
           payInFull: payOption === 'full' || (payOption !== 'premises' && depositPct >= 100),
-          guest: { name: guest.name, phone: guest.phone, email: guest.email },
+          guest: { name: guest.name, phone: guest.phone, email: guest.email, country: guest.country.trim() || undefined },
           eta: guest.eta || undefined, notes: guest.notes || undefined, consent, tourSessionId: walkedSession(),
+          comingFrom: guest.from.trim() || undefined, requests,
         }),
       });
       const j = await res.json();
@@ -305,7 +307,7 @@ export function BookingFlow() {
                 </div>
                 <button type="button" className="btn shrink-0" disabled={loading} onClick={() => void search()}>
                   {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                  <span className="btn-label">See rooms</span>
+                  <span className="btn-label">See accommodation</span>
                 </button>
               </div>
             </div>
@@ -317,7 +319,7 @@ export function BookingFlow() {
         <section className="grid gap-10 lg:grid-cols-[1fr_22rem]">
           <div>
             <button type="button" onClick={() => setStep('search')} className="mb-6 inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="size-4" /> Change dates</button>
-            <h1 className="text-step-4">Rooms for {fmt(data.arrival)} → {fmt(data.departure)}</h1>
+            <h1 className="text-step-4">Accommodation for {fmt(data.arrival)} → {fmt(data.departure)}</h1>
             {nothingFree && (
               <div className="mt-6 rounded-[var(--r-lg)] border border-line bg-surface-2 p-5">
                 <p className="font-medium">Nothing is free for all of those nights.</p>
@@ -344,7 +346,7 @@ export function BookingFlow() {
                             const tour = tours.find((x) => x.space === 'ROOM_TYPE' && x.roomTypeId === o.roomType.id);
                             return tour ? <TourPlayer tour={tour} context="CHECKOUT">{(open) => <button type="button" onClick={open} className="flex items-center gap-1.5 text-sm font-medium text-brand underline-offset-4 hover:underline"><Rotate3d className="size-4" aria-hidden /> Walk it</button>}</TourPlayer> : null;
                           })()}
-                          <Link href={`/rooms/${o.roomType.slug}`} target="_blank" className="text-sm text-fg-muted underline-offset-4 hover:underline">About this room</Link>
+                          <Link href={`/accommodation/${o.roomType.slug}`} target="_blank" className="text-sm text-fg-muted underline-offset-4 hover:underline">About this room</Link>
                         </span>
                       </div>
                       <p className="mt-1 flex flex-wrap gap-x-4 text-sm text-fg-muted"><span className="flex items-center gap-1"><Users className="size-4" /> sleeps {o.roomType.sleepsAdults}{o.roomType.sleepsChildren ? ` + ${o.roomType.sleepsChildren}` : ''}</span><span className="flex items-center gap-1"><BedDouble className="size-4" /> {t(o.roomType.bedConfig)}</span></p>
@@ -416,8 +418,29 @@ export function BookingFlow() {
                 <label className="field sm:col-span-2"><span className="text-sm font-semibold">Full name *</span><input className="input" autoComplete="name" value={guest.name} onChange={(e) => setGuest({ ...guest, name: e.target.value })} aria-invalid={!!fieldErrors['guest.name']} />{fieldErrors['guest.name'] && <span className="error">{fieldErrors['guest.name']}</span>}</label>
                 <label className="field"><span className="text-sm font-semibold">Phone / WhatsApp *</span><input className="input" type="tel" inputMode="tel" autoComplete="tel" placeholder="07xx xxx xxx" value={guest.phone} onChange={(e) => setGuest({ ...guest, phone: e.target.value })} aria-invalid={!!fieldErrors['guest.phone']} />{fieldErrors['guest.phone'] && <span className="error">{fieldErrors['guest.phone']}</span>}</label>
                 <label className="field"><span className="text-sm font-semibold">Email *</span><input className="input" type="email" autoComplete="email" value={guest.email} onChange={(e) => setGuest({ ...guest, email: e.target.value })} aria-invalid={!!fieldErrors['guest.email']} /><span className="hint">Your confirmation goes here.</span></label>
+                <label className="field">
+                  <span className="text-sm font-semibold">Travelling from</span>
+                  <input className="input" list="rb-travel-from" autoComplete="address-level2" placeholder="e.g. Kampala, Mbale, Nairobi" maxLength={80} value={guest.from} onChange={(e) => setGuest({ ...guest, from: e.target.value })} />
+                  <datalist id="rb-travel-from">{(site.travelFrom ?? []).map((n) => <option key={n} value={n} />)}</datalist>
+                  <span className="hint">We’ll send you the best road and when to leave.</span>
+                </label>
                 <label className="field"><span className="text-sm font-semibold">Arriving around</span><input className="input" placeholder="e.g. 16:00" value={guest.eta} onChange={(e) => setGuest({ ...guest, eta: e.target.value })} /></label>
-                <label className="field"><span className="text-sm font-semibold">Anything we should know</span><input className="input" placeholder="Vegetarian, an anniversary…" value={guest.notes} onChange={(e) => setGuest({ ...guest, notes: e.target.value })} /></label>
+                <label className="field"><span className="text-sm font-semibold">Country</span><input className="input" autoComplete="country-name" placeholder="Uganda" maxLength={60} value={guest.country} onChange={(e) => setGuest({ ...guest, country: e.target.value })} /></label>
+                <label className="field"><span className="text-sm font-semibold">Anything else we should know</span><input className="input" placeholder="Vegetarian, an anniversary, a surprise…" maxLength={1000} value={guest.notes} onChange={(e) => setGuest({ ...guest, notes: e.target.value })} /></label>
+                <div className="field sm:col-span-2" role="group" aria-label="Requests">
+                  <span className="text-sm font-semibold">Anything we can arrange? <span className="font-normal text-fg-muted">Tap all that apply</span></span>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {REQUEST_TAGS.map((k) => {
+                      const on = requests.includes(k);
+                      return (
+                        <button key={k} type="button" aria-pressed={on} onClick={() => setRequests(on ? requests.filter((x) => x !== k) : [...requests, k])} className={cn('rounded-full border px-3 py-1.5 text-sm transition', on ? 'border-fg bg-fg text-bg' : 'border-line hover:border-fg')}>
+                          {on && <Check className="mr-1 inline size-3.5" aria-hidden />}
+                          {REQUEST_TAG_LABEL[k]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </fieldset>
             <fieldset className="grid gap-3">

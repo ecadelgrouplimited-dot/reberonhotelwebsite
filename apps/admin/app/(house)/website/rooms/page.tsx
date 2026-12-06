@@ -20,7 +20,7 @@ export default function RoomsPage() {
   return (
     <div className="fade-in">
       <PageHeader
-        title="Rooms"
+        title="Accommodation"
         description="Each room type as a place. Drag to set the order guests see. Physical room numbers arrive with the desk (Movement IV)."
         actions={
           <>

@@ -108,6 +108,20 @@ export interface ExtraDTO {
   isExperience: boolean;
 }
 
+/** Things a guest can ask for with one tap when booking; echoed back in every message (docs/planning/15 C.1). */
+export const REQUEST_TAGS = ['AIRPORT_PICKUP', 'EARLY_CHECKIN', 'LATE_CHECKOUT', 'COT', 'DIETARY', 'CELEBRATION', 'QUIET_ROOM', 'ACCESSIBLE'] as const;
+export type RequestTag = (typeof REQUEST_TAGS)[number];
+export const REQUEST_TAG_LABEL: Record<RequestTag, string> = {
+  AIRPORT_PICKUP: 'Pick-up (airport, Mbale or Kapchorwa town)',
+  EARLY_CHECKIN: 'Early check-in',
+  LATE_CHECKOUT: 'Late check-out',
+  COT: 'A cot for a baby',
+  DIETARY: 'Dietary needs',
+  CELEBRATION: 'A celebration (birthday, anniversary…)',
+  QUIET_ROOM: 'A quiet room',
+  ACCESSIBLE: 'Step-free / accessible room',
+};
+
 export const zBookingInput = z.object({
   arrival: isoDate,
   departure: isoDate,
@@ -128,6 +142,9 @@ export const zBookingInput = z.object({
   }),
   eta: z.string().max(40).optional(),
   notes: z.string().max(1000).optional(),
+  /** Where they are travelling from (free text; matched against the travel routes in settings) */
+  comingFrom: z.string().trim().max(80).optional(),
+  requests: z.array(z.enum(REQUEST_TAGS)).max(REQUEST_TAGS.length).default([]),
   /** Movement III: the anonymous tour session, when the guest walked a tour first. */
   tourSessionId: z.string().regex(/^[A-Za-z0-9_-]{12,64}$/).optional(),
   consent: z.literal(true, { error: 'Please accept the booking terms' }),
@@ -288,7 +305,7 @@ export const zRecordPaymentInput = z.object({
 });
 
 export const zCancelInput = z.object({ reason: z.string().trim().min(3).max(300), waivePenalty: z.boolean().default(false) });
-export const zReservationPatch = z.object({ staffNotes: z.string().max(4000).nullable().optional(), eta: z.string().max(40).nullable().optional() });
+export const zReservationPatch = z.object({ staffNotes: z.string().max(4000).nullable().optional(), eta: z.string().max(40).nullable().optional(), comingFrom: z.string().trim().max(80).nullable().optional(), requestTags: z.array(z.enum(REQUEST_TAGS)).max(REQUEST_TAGS.length).optional() });
 
 export interface ReservationSummaryDTO {
   id: string;

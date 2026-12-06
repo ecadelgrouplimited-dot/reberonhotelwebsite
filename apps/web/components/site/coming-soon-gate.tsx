@@ -503,7 +503,7 @@ export function ComingSoonGate({ site, rooms = [] }: { site: SiteDTO; rooms?: Ro
             >
               <Bed className="size-3.5" />
               <span>Suites &amp; Sanctuary Preview</span>
-              <span className="rounded-full bg-black/20 px-1.5 py-0.2 font-mono text-[10px]">{allRooms.length || 4} Rooms</span>
+              <span className="rounded-full bg-black/20 px-1.5 py-0.2 font-mono text-[10px]">{allRooms.length || 4} Suites</span>
             </button>
 
             <button

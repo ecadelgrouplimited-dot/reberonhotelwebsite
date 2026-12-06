@@ -56,6 +56,7 @@ function NewReservation() {
   const [source, setSource] = useState(walkIn ? 'WALK_IN' : 'PHONE');
   const [confirmNow, setConfirmNow] = useState(walkIn);
   const [eta, setEta] = useState('');
+  const [comingFrom, setComingFrom] = useState('');
   const [requests, setRequests] = useState('');
   const [notes, setNotes] = useState('');
   const [showNightly, setShowNightly] = useState(false);
@@ -157,6 +158,7 @@ function NewReservation() {
         guest: { name: guest.name, phone: guest.phone, email: guest.email, country: guest.country || undefined },
         source, confirmNow,
         eta: eta || undefined,
+        comingFrom: comingFrom.trim() || undefined,
         notes: requests || undefined,
         staffNotes: notes || undefined,
         fromWaitlistId: fromWaitlist ?? undefined,
@@ -239,6 +241,7 @@ function NewReservation() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <SelectInput label="Booked by" value={source} onChange={(e) => setSource(e.target.value)}>{SOURCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</SelectInput>
               <TextInput label="Expected arrival" value={eta} onChange={(e) => setEta(e.target.value)} placeholder={walkIn ? 'Now' : 'e.g. around 16:00'} />
+              <TextInput label="Travelling from" value={comingFrom} onChange={(e) => setComingFrom(e.target.value)} placeholder="e.g. Kampala, Mbale" maxLength={80} hint="Their confirmation gives the route from here" />
               <TextArea label="Guest requests" wrapClassName="sm:col-span-2" rows={1} value={requests} onChange={(e) => setRequests(e.target.value)} placeholder="Ground floor, extra blanket, vegetarian…" />
               <TextArea label="Notes for the desk (staff only)" wrapClassName="sm:col-span-2 lg:col-span-4" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Company paying, driver waiting, allergies…" />
             </div>

@@ -50,6 +50,8 @@ export interface SiteDTO {
   defaultCurrency: string;
   checkInTime: string;
   checkOutTime: string;
+  /** Places guests often travel from (Settings → Travel routes), for the booking form's suggestions */
+  travelFrom?: string[];
   openingLabel: LText;
   features: { bookingEnabled: boolean; waitlistEnabled: boolean; progressEnabled: boolean; toursEnabled: boolean; maintenanceMode?: boolean };
   seo: { titleTemplate: string; defaultTitle: string; defaultDescription: LText; shareImage: MediaRef | null };

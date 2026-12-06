@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { zSendMessageInput, zTemplateInput, zTestMessageInput } from '@reberon/contracts';
-import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
+import { CurrentUser, Requires, has, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { IntegrationsService } from '../integrations/integrations.service.js';
 import { MessagingService } from './messaging.service.js';
@@ -25,6 +25,14 @@ export class MessagingController {
   @Requires('settings:read')
   templates() {
     return this.messaging.templates();
+  }
+
+  /** The message as the guest gets it — with a real recent booking for people who may see bookings, sample values otherwise. */
+  @Get('message-templates/:id/preview')
+  @Requires('settings:read')
+  preview(@Param('id') id: string, @Query('reservationId') reservationId: string | undefined, @Query('sample') sample: string | undefined, @CurrentUser() user: AuthUser) {
+    const real = has(user, 'bookings:read') && sample !== '1';
+    return this.messaging.preview(id, real ? reservationId || undefined : undefined, !real);
   }
 
   @Put('message-templates/:id')

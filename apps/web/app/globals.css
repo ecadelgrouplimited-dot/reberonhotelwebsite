@@ -413,3 +413,6 @@ html[data-a11y-noimg] main :is(img, picture, video, iframe), html[data-a11y-noim
 
 /* Read-aloud: the paragraph being read */
 .rb-reading { background: rgb(255 214 0 / 0.35) !important; outline: 3px solid rgb(255 214 0 / 0.6); border-radius: 4px; }
+
+/* Reviews page: "Guests from …" ticker (ADR-079) */
+@keyframes reviews-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }

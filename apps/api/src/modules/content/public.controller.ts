@@ -41,7 +41,7 @@ export class PublicContentController {
       ]);
       return [
         ...pages.filter((p) => !toSeo(p.draftSeo).noindex).map((p) => ({ path: `/${p.slug}`, updatedAt: p.updatedAt })),
-        ...rooms.map((r) => ({ path: `/rooms/${r.slug}`, updatedAt: r.updatedAt })),
+        ...rooms.map((r) => ({ path: `/accommodation/${r.slug}`, updatedAt: r.updatedAt })),
         ...dests.map((d) => ({ path: `/kapchorwa/${d.slug}`, updatedAt: d.updatedAt })),
         ...progress.map((p) => ({ path: `/rising/${p.slug}`, updatedAt: p.updatedAt })),
         ...facilities.map((f) => ({ path: `/facilities/${f.slug}`, updatedAt: f.updatedAt })),

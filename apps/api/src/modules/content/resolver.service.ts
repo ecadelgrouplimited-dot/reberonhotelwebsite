@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/prisma.service.js';
 import { ToursService } from './tours.service.js';
 import { toMediaRef, toRoomCard, toFacility, toProgress, toDestinationCard, toFaqGroup, pick, toAmenity, lr, lt } from './mappers.js';
 import { eventCard, jobCard } from '../public-life/cards.js';
+import { ReviewsReadService } from './reviews-read.service.js';
 
 const roomInclude = { hero: true, _count: { select: { rooms: { where: { isActive: true } } } } } as const;
 
@@ -16,6 +17,7 @@ export class ResolverService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly tours: ToursService,
+    private readonly reviews: ReviewsReadService,
   ) {}
 
   async mediaMap(ids: Iterable<string>): Promise<Map<string, MediaRef>> {
@@ -103,6 +105,14 @@ export class ResolverService {
         const rows = await this.prisma.testimonial.findMany({ where: { isPublished: true }, orderBy: { createdAt: 'desc' }, take: limit });
         if (!rows.length) return undefined;
         return { voices: rows.map((v) => ({ id: v.id, author: v.author, origin: v.origin, text: lt(v.text), rating: v.rating })) };
+      }
+      case 'reviewWall': {
+        const limit = typeof b.data.perPage === 'number' ? b.data.perPage : 9;
+        return { ...(await this.reviews.publicList({ sort: 'newest', offset: 0, limit })), perPage: limit };
+      }
+      case 'reviewStrip': {
+        const r = await this.reviews.publicList({ sort: 'newest', offset: 0, limit: 3 });
+        return r.total ? { ...r } : undefined;
       }
       case 'eventList': {
         const cards = b.data.layout === 'cards';

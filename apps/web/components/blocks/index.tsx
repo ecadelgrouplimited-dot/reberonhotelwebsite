@@ -9,6 +9,7 @@ import { Quote, Faq, ContactCard, MapBlock, FormBlock, CtaBand, RichTextBlock, S
 import { GalleryGrid } from './gallery';
 import { NowStrip } from './now-strip';
 import { Voices } from './voices';
+import { ReviewStrip, ReviewWall } from './reviews';
 import { TourEmbed } from './tour-embed';
 import { Cards } from './cards';
 import { Video } from './video';
@@ -49,6 +50,8 @@ const REGISTRY: Record<string, (p: BlockProps<never, never>) => React.ReactNode>
   spacer: Spacer as never,
   nowStrip: NowStrip as never,
   voices: Voices as never,
+  reviewWall: ReviewWall as never,
+  reviewStrip: ReviewStrip as never,
   tourEmbed: TourEmbed as never,
   cards: Cards as never,
   video: Video as never,

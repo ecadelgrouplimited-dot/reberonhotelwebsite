@@ -27,7 +27,7 @@ export default function MessagesSettingsPage() {
 
   return (
     <div className="fade-in">
-      <PageHeader title="Messages" description="The words guests receive by email, SMS and WhatsApp. Change them any time; {{fields}} are filled in for each guest when the message goes out." />
+      <PageHeader title="Messages" actions={<a href="/settings/travel"><Button size="sm" variant="secondary">Travel routes</Button></a>} description="The words guests receive by email, SMS and WhatsApp. Change them any time; {{fields}} are filled in for each guest when the message goes out." />
       <div className="grid items-start gap-5 xl:grid-cols-[18rem_1fr]">
         <nav className="card p-2" aria-label="Messages">
           {TEMPLATES.map((t) => (
@@ -101,7 +101,7 @@ function Editor({ tpl, connected }: { tpl: MessageTemplateDTO; connected: boolea
   const parts = tpl.channel === 'SMS' ? smsParts(body) : null;
 
   return (
-    <div className="grid items-start gap-4 2xl:grid-cols-[1fr_24rem]">
+    <div className="grid items-start gap-4 2xl:grid-cols-[1fr_27rem]">
       <div className="card grid gap-4 p-5">
         {!connected && tpl.channel !== 'EMAIL' && <p className="rounded-xl bg-warning/10 px-3 py-2 text-[12.5px]">{CH[tpl.channel].label} is not connected yet. Until it is, each message is written to <b>Sent messages</b>{tpl.channel === 'WHATSAPP' ? ' with a one-tap link staff can use to send it from the hotel phone' : ''}.</p>}
         {tpl.channel === 'EMAIL' && (
@@ -131,7 +131,11 @@ function Editor({ tpl, connected }: { tpl: MessageTemplateDTO; connected: boolea
       </div>
 
       <aside className="grid gap-3 2xl:sticky 2xl:top-20">
-        <p className="text-[12px] font-semibold uppercase tracking-wider text-fg-subtle">Preview with sample values</p>
+        {!dirty ? (
+          <LivePreview tpl={tpl} canBookings={can('bookings:read')} />
+        ) : (
+        <>
+        <p className="text-[12px] font-semibold uppercase tracking-wider text-fg-subtle">Quick preview · save to see the full message</p>
         {tpl.channel === 'EMAIL' ? (
           <div className="overflow-hidden rounded-2xl border border-line bg-[#F4F1EA] text-[#121513]">
             <div className="border-b border-black/10 bg-white/70 px-4 py-2 text-[12px]"><b>{fillTemplate(f.subject, sample) || '(no subject)'}</b></div>
@@ -147,6 +151,8 @@ function Editor({ tpl, connected }: { tpl: MessageTemplateDTO; connected: boolea
             <div className={cn('ml-auto max-w-[92%] whitespace-pre-line rounded-2xl rounded-tr-sm px-3 py-2 text-[13px] leading-relaxed shadow-sm', tpl.channel === 'WHATSAPP' ? 'bg-[#D9FDD3] text-[#111B21]' : 'bg-surface text-fg')}>{body}</div>
           </div>
         )}
+        </>
+        )}
         {edit && (
           <div className="card grid gap-2 p-4">
             <TextInput label={tpl.channel === 'EMAIL' ? 'Send a test to' : 'Send a test to (phone)'} value={to} onChange={(e) => setTo(e.target.value)} placeholder={tpl.channel === 'EMAIL' ? 'you@example.com' : '07xx xxx xxx'} />
@@ -155,6 +161,71 @@ function Editor({ tpl, connected }: { tpl: MessageTemplateDTO; connected: boolea
           </div>
         )}
       </aside>
+    </div>
+  );
+}
+
+type Preview = { channel: MessageChannel; subject: string | null; html: string | null; text: string; reservation: { id: string; code: string; guest: string } | null };
+
+/** The saved message exactly as it goes out — built by the API from a real recent booking (or sample values). */
+function LivePreview({ tpl, canBookings }: { tpl: MessageTemplateDTO; canBookings: boolean }) {
+  const [sampleOnly, setSampleOnly] = useState(!canBookings);
+  const [code, setCode] = useState('');
+  const [resId, setResId] = useState<string | undefined>();
+  const [device, setDevice] = useState<'phone' | 'desktop'>('phone');
+  const q = useQuery({
+    queryKey: ['message-preview', tpl.id, tpl.updatedAt, sampleOnly, resId],
+    queryFn: () => get<Preview>(`/message-templates/${tpl.id}/preview?${new URLSearchParams({ ...(sampleOnly ? { sample: '1' } : {}), ...(resId ? { reservationId: resId } : {}) })}`),
+  });
+  const find = useMutation({
+    mutationFn: () => get<{ data: { id: string; code: string }[] }>(`/reservations?status=all&q=${encodeURIComponent(code.trim())}`),
+    onSuccess: (d) => {
+      const rows = d.data;
+      const hit = rows.find((r) => r.code.toLowerCase() === code.trim().toLowerCase()) ?? rows[0];
+      if (hit) { setResId(hit.id); setSampleOnly(false); } else toast.error('No booking with that code');
+    },
+    onError: () => toast.error('Could not look that booking up'),
+  });
+  const p = q.data;
+
+  return (
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="mr-auto text-[12px] font-semibold uppercase tracking-wider text-fg-subtle">As the guest gets it</p>
+        {tpl.channel === 'EMAIL' && (
+          <div className="flex rounded-full border border-line p-0.5 text-[11.5px]">
+            {(['phone', 'desktop'] as const).map((d) => <button key={d} type="button" onClick={() => setDevice(d)} className={cn('rounded-full px-2.5 py-1 capitalize', device === d ? 'bg-fg text-bg' : 'text-fg-muted')}>{d}</button>)}
+          </div>
+        )}
+      </div>
+      {canBookings && (
+        <div className="card grid gap-2 p-3 text-[12.5px]">
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" onClick={() => { setSampleOnly(false); setResId(undefined); }} className={cn('rounded-full border px-2.5 py-1', !sampleOnly && !resId ? 'border-fg bg-fg text-bg' : 'border-line')}>Latest booking</button>
+            <button type="button" onClick={() => { setSampleOnly(true); setResId(undefined); }} className={cn('rounded-full border px-2.5 py-1', sampleOnly ? 'border-fg bg-fg text-bg' : 'border-line')}>Sample guest</button>
+          </div>
+          <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (code.trim()) find.mutate(); }}>
+            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Or a booking code, e.g. RB-4F7K" className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 text-[12.5px]" />
+            <Button size="sm" variant="ghost" loading={find.isPending} type="submit">Show</Button>
+          </form>
+          {p && <p className="text-fg-muted">{p.reservation ? <>Using <b className="text-fg">{p.reservation.code}</b> · {p.reservation.guest}. Nothing is sent.</> : 'Using sample values. Nothing is sent.'}</p>}
+        </div>
+      )}
+      {!p ? (
+        <Skeleton className="h-[32rem]" />
+      ) : p.html ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-white">
+          <div className="border-b border-line bg-surface-2/60 px-4 py-2 text-[12px] text-fg"><b>{p.subject || '(no subject)'}</b></div>
+          <div className="flex justify-center bg-[#F4F5F8]">
+            <iframe title="Email preview" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={p.html.replace('<head>', '<head><base target="_blank">')} className={cn('h-[44rem] border-0 bg-[#F4F5F8]', device === 'phone' ? 'w-[390px] max-w-full' : 'w-full')} />
+          </div>
+        </div>
+      ) : (
+        <div className={cn('rounded-[1.6rem] border-[6px] border-fg/85 p-3', p.channel === 'WHATSAPP' ? 'bg-[#E9E1D6]' : 'bg-surface-2')}>
+          <div className={cn('ml-auto max-w-[92%] whitespace-pre-line break-words rounded-2xl rounded-tr-sm px-3 py-2 text-[13px] leading-relaxed shadow-sm', p.channel === 'WHATSAPP' ? 'bg-[#D9FDD3] text-[#111B21]' : 'bg-surface text-fg')}>{p.text}</div>
+          {p.channel === 'SMS' && (() => { const s = smsParts(p.text); return <p className="mt-2 text-center text-[11.5px] text-fg-muted">{s.chars} characters · {s.parts} SMS part{s.parts > 1 ? 's' : ''}</p>; })()}
+        </div>
+      )}
     </div>
   );
 }

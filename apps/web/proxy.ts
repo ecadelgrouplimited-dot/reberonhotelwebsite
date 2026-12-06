@@ -18,8 +18,18 @@ async function redirects() {
   return cache.map;
 }
 
+/** Addresses that moved for good (ADR-075: "Rooms" became "Accommodation"). */
+const MOVED: [from: string, to: string][] = [['/rooms', '/accommodation']];
+
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname.replace(/\/$/, '') || '/';
+  for (const [from, to] of MOVED) {
+    if (path === from || path.startsWith(`${from}/`)) {
+      const url = req.nextUrl.clone();
+      url.pathname = to + path.slice(from.length);
+      return NextResponse.redirect(url, 301);
+    }
+  }
   const hit = (await redirects()).get(path);
   if (hit) return NextResponse.redirect(new URL(hit.to, req.url), hit.code);
   return NextResponse.next();

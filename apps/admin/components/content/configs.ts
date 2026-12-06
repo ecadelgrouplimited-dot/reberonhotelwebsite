@@ -16,7 +16,7 @@ export const roomConfig: EntityConfig = {
   noun: 'Room type',
   crumbs: [{ label: 'Website' }, { label: 'Rooms', href: '/website/rooms' }],
   title: (v) => en(v.name),
-  viewUrl: (v) => (v.status === 'PUBLISHED' ? `${WEB_URL}/rooms/${v.slug}` : null),
+  viewUrl: (v) => (v.status === 'PUBLISHED' ? `${WEB_URL}/accommodation/${v.slug}` : null),
   empty: { name: {}, slug: '', tagline: {}, sleepsAdults: 2, sleepsChildren: 0, bedConfig: {}, galleryIds: [], amenityIds: [], status: 'DRAFT' },
   toForm: (r) => ({ ...r, ...seoToForm(r) }),
   toInput: (v) => {

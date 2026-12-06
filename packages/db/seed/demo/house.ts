@@ -141,7 +141,7 @@ export async function seedHouse(ids: { ownerId: string; deskId: string; housekee
       await prisma.folioLine.create({ data: { folioId: r.folio!.id, kind: 'PAYMENT', description: `Payment ${intent.merchantReference} — ${method.toLowerCase().replace('_', ' ')}`, date: day(when.toISOString().slice(0, 10)), amountMinor: -amount, paymentId: intent.id, createdAt: when } });
     }
     if (o.feedback && checkedOut) {
-      await prisma.feedback.create({ data: { reservationId: r.id, score: o.feedback.score, comment: o.feedback.comment, allowPublic: o.feedback.allowPublic, handledAt: o.feedback.handled ? new Date(checkedOut.getTime() + 86_400_000) : null, handledById: o.feedback.handled ? ids.ownerId : null, isSeed: true, createdAt: new Date(checkedOut.getTime() + 5 * 3600_000) } });
+      await prisma.feedback.create({ data: { reservationId: r.id, score: o.feedback.score, rating: o.feedback.score === 'GOOD' ? 5 : o.feedback.score === 'OK' ? 3 : 1, comment: o.feedback.comment, allowPublic: o.feedback.allowPublic, handledAt: o.feedback.handled ? new Date(checkedOut.getTime() + 86_400_000) : null, handledById: o.feedback.handled ? ids.ownerId : null, isSeed: true, createdAt: new Date(checkedOut.getTime() + 5 * 3600_000) } });
     }
     return r;
   }

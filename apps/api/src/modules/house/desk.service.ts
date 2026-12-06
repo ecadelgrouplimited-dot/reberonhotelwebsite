@@ -561,7 +561,7 @@ export class DeskService {
       }
       await tx.reservation.update({ where: { id }, data: { status: 'CHECKED_OUT', checkedOutAt: new Date(), checkedOutById: actor.id, version: { increment: 1 } } });
       await tx.folio.update({ where: { id: r.folio!.id }, data: { isClosed: true } });
-      if (body.feedback) await tx.feedback.upsert({ where: { reservationId: id }, create: { reservationId: id, score: body.feedback.score, comment: body.feedback.comment ?? null }, update: { score: body.feedback.score, comment: body.feedback.comment ?? null } });
+      if (body.feedback) { const rating = body.feedback.score === 'GOOD' ? 5 : body.feedback.score === 'OK' ? 3 : 1; await tx.feedback.upsert({ where: { reservationId: id }, create: { reservationId: id, score: body.feedback.score, rating, comment: body.feedback.comment ?? null, source: 'DESK_TABLET' }, update: { score: body.feedback.score, rating, comment: body.feedback.comment ?? null } }); }
       await this.booking.change(tx, id, 'checked_out', `Checked out${early ? ` early (was due ${iso(r.departure)})` : ''}${balance > 0n ? ` — ${this.booking.money(balance, r.currency)} written off` : ''}`, actor.id);
       return { r, early };
     });
@@ -570,7 +570,8 @@ export class DeskService {
     await this.audit.record({ actor, action: 'desk.check_out', entityType: 'Reservation', entityId: id, summary: `Checked out ${pre.code}${out.early ? ' (early)' : ''}` });
 
     // 1. Immediate notification to the Client (Guest) via Email / SMS / WhatsApp
-    await this.messaging.forReservation('stay.thank_you', id).catch(() => undefined);
+    // …with the rate-your-stay link, unless they already rated at the desk.
+    if (!(await this.prisma.feedback.count({ where: { reservationId: id } }))) await this.messaging.forReservation('stay.thank_you', id).catch(() => undefined);
 
     // 2. Automated notifications to Housekeeping & the Hotel Hierarchy (Owner & Managers)
     const roomNumbers = out.r.assignments.map((a) => a.room.number).sort().join(', ') || 'Unassigned';

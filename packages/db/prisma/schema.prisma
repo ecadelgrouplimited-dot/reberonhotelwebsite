@@ -932,6 +932,10 @@ model Reservation {
   cancellationSnapshot Json
   eta                  String?
   guestNotes           String?
+  /// Where the guest is travelling from (Kampala, Mbale…) — drives the route advice in messages (docs/planning/15 C.1)
+  comingFrom           String?
+  /// Request chips chosen when booking: AIRPORT_PICKUP, EARLY_CHECKIN… (REQUEST_TAGS in contracts)
+  requestTags          String[]          @default([])
   staffNotes           String?
   holdExpiresAt        DateTime?
   confirmedAt          DateTime?
@@ -1229,19 +1233,58 @@ enum FeedbackScore {
   BAD
 }
 
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  HIDDEN
+}
+
+enum ReviewSource {
+  DESK_TABLET
+  EMAIL_LINK
+  WHATSAPP_LINK
+  STAY_PORTAL
+  CONCIERGE
+}
+
+/// A guest's rating and review of one stay (ADR-079). `score` is kept for older screens and derived from `rating`.
+/// Only APPROVED reviews the guest allowed to be public are ever shown on the website.
 model Feedback {
-  id            String        @id @default(uuid(7)) @db.Uuid
-  reservationId String        @unique @db.Uuid
-  score         FeedbackScore
-  comment       String?
-  allowPublic   Boolean       @default(false)
-  testimonialId String?       @db.Uuid
-  handledAt     DateTime?
-  handledById   String?       @db.Uuid
-  isSeed        Boolean       @default(false)
-  createdAt     DateTime      @default(now())
+  id              String        @id @default(uuid(7)) @db.Uuid
+  reservationId   String        @unique @db.Uuid
+  score           FeedbackScore
+  /// 1–5 overall
+  rating          Int           @default(3) @db.SmallInt
+  /// per category 1–5: cleanliness, comfort, service, food, location, value, wifi
+  ratings         Json          @default("{}")
+  title           String?
+  comment         String?
+  wouldRecommend  Boolean?
+  /// COUPLE | FAMILY | BUSINESS | FRIENDS | SOLO
+  travelType      String?
+  /// how the guest is shown publicly ("Amina K.")
+  displayName     String?
+  comingFrom      String?
+  allowPublic     Boolean       @default(false)
+  status          ReviewStatus  @default(PENDING)
+  source          ReviewSource  @default(STAY_PORTAL)
+  moderatedById   String?       @db.Uuid
+  moderatedAt     DateTime?
+  rejectionReason String?
+  reply           String?
+  repliedById     String?       @db.Uuid
+  repliedAt       DateTime?
+  testimonialId   String?       @db.Uuid
+  handledAt       DateTime?
+  handledById     String?       @db.Uuid
+  isSeed          Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @default(now()) @updatedAt
 
   reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@index([status, allowPublic, createdAt])
 }
 
 // ═════════════════════ Integrations vault & messaging (M22, M09, M10) ═════════════════════
@@ -1594,6 +1637,11 @@ enum RequisitionStatus {
   PENDING
   MANAGER_APPROVED
   DIRECTOR_APPROVED
+  /// Bought: actual prices and the supplier are recorded (stock requisitions)
+  PURCHASED
+  /// Received into stock, with the quantities actually delivered
+  RECEIVED
+  /// Done — older requisitions, and ones that are not for stock (cash for a service)
   DISBURSED
   REJECTED
 }
@@ -1664,6 +1712,7 @@ model PosItem {
   category   PosCategory      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   orderItems PosOrderItem[]
   barcodes   ProductBarcode[]
+  recipe     RecipeLine[]
 
   @@index([categoryId])
 }
@@ -1924,6 +1973,16 @@ model InventoryItem {
   inUseOrLaundry Int               @default(0)
   parLevel       Int               @default(10)
   unitCostMinor  BigInt            @default(0)
+  /// How it is bought: packSize stock units per packUnit (1 BAG = 100 KG). Null = bought by the unit.
+  packUnit       String?
+  packSize       Int?
+  /// Weighted average purchase cost per stock unit (rounded), kept as receipts arrive
+  avgCostMinor   BigInt            @default(0)
+  currency       Currency          @default(UGX)
+  /// Price per stock unit at the last purchase, and when
+  lastPurchaseMinor BigInt?
+  lastPurchasedAt   DateTime?
+  supplierId     String?           @db.Uuid
   location       String?
   condition      String            @default("GOOD")
   lastCountedAt  DateTime?
@@ -1931,8 +1990,10 @@ model InventoryItem {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
-  movements StockMovement[]
-  barcodes  ProductBarcode[]
+  movements   StockMovement[]
+  barcodes    ProductBarcode[]
+  recipeLines RecipeLine[]
+  supplier    Supplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   @@index([category, department])
 }
@@ -1969,12 +2030,112 @@ model StockMovement {
   notes          String?
   recordedById   String?           @db.Uuid
   recordedByName String?
+  /// Value of the line: what was paid for a receipt, average cost for issues, waste and counts.
+  /// Kept as a line total (UGX has no minor unit; a per-gram cost would lose precision).
+  costMinor      BigInt?
+  currency       Currency          @default(UGX)
+  supplierId     String?           @db.Uuid
+  requisitionId  String?           @db.Uuid
+  expenseId      String?           @db.Uuid
+  posOrderId     String?           @db.Uuid
+  countSessionId String?           @db.Uuid
+  /// What the system expected before a count (counts only)
+  expectedQty    Int?
+  /// Why stock left without a sale: SPOILED, EXPIRED, BROKEN, STAFF_MEAL, COMPLIMENTARY, THEFT_SUSPECTED, ISSUE, COUNT_CORRECTION…
+  reason         String?
   isSeed         Boolean           @default(false)
   createdAt      DateTime          @default(now())
 
-  item InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item     InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplier Supplier?     @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   @@index([itemId, createdAt])
+  @@index([createdAt])
+  @@index([requisitionId])
+  @@index([countSessionId])
+}
+
+/// What one sale of a menu item uses from stock: Chips = 0.25 KG Irish potatoes + 0.05 L oil.
+/// Quantity is in the stock item's unit. Whole-unit recipes (a bottle) are also taken off live at
+/// the till; fractional ones are worked out in the reconciliation (sales × recipe).
+model RecipeLine {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  posItemId       String   @db.Uuid
+  inventoryItemId String   @db.Uuid
+  quantity        Decimal  @db.Decimal(12, 3)
+  note            String?
+  isSeed          Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  posItem       PosItem       @relation(fields: [posItemId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@unique([posItemId, inventoryItemId])
+  @@index([inventoryItemId])
+}
+
+enum StockCountStatus {
+  OPEN
+  CLOSED
+}
+
+/// One stock-take. Its lines are ADJUSTMENT movements carrying countSessionId and expectedQty.
+model StockCountSession {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  number          String           @unique
+  department      Department?
+  status          StockCountStatus @default(OPEN)
+  notes           String?
+  startedById     String?          @db.Uuid
+  startedByName   String
+  closedById      String?          @db.Uuid
+  closedByName    String?
+  closedAt        DateTime?
+  /// Totals when closed: items counted, value of the gap (counted − expected) at average cost
+  itemsCounted    Int              @default(0)
+  gapValueMinor   BigInt           @default(0)
+  isSeed          Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+
+  @@index([status, createdAt])
+}
+
+enum StockInsightKind {
+  VARIANCE
+  PRICE_JUMP
+  LOW_STOCK
+  DEAD_STOCK
+  NO_RECIPE
+  MARGIN_DROP
+  OVER_ORDER
+}
+
+/// A finding of the automatic reconciliation (nightly, and when stock is received or counted).
+model StockInsight {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  kind             StockInsightKind
+  /// The stock item or menu item it is about, or "all"
+  subjectKey       String
+  itemId           String?          @db.Uuid
+  posItemId        String?          @db.Uuid
+  periodFrom       DateTime         @db.Date
+  periodTo         DateTime         @db.Date
+  /// INFO, WARN or BAD
+  severity         String           @default("WARN")
+  title            String
+  detail           String
+  data             Json             @default("{}")
+  valueMinor       BigInt?
+  currency         Currency         @default(UGX)
+  acknowledgedById String?          @db.Uuid
+  acknowledgedBy   String?
+  acknowledgedAt   DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([kind, subjectKey, periodFrom, periodTo])
+  @@index([acknowledgedAt, createdAt])
 }
 
 model Requisition {
@@ -1988,6 +2149,19 @@ model Requisition {
   totalEstimatedMinor  BigInt
   notes                String?
   rejectionReason      String?
+  supplierId           String?           @db.Uuid
+  purchasedById        String?           @db.Uuid
+  purchasedBy          String?
+  purchasedAt          DateTime?
+  receivedById         String?           @db.Uuid
+  receivedBy           String?
+  receivedAt           DateTime?
+  /// Photo or scan of the supplier's receipt (media library)
+  receiptMediaId       String?           @db.Uuid
+  /// The expense created from the actual total when received
+  expenseId            String?           @db.Uuid
+  /// Actual total paid (sum of the lines' actual totals)
+  totalActualMinor     BigInt?
   requestedById        String?           @db.Uuid
   requestedByName      String
   managerApprovedById  String?           @db.Uuid
@@ -2003,7 +2177,8 @@ model Requisition {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
-  items RequisitionItem[]
+  items    RequisitionItem[]
+  supplier Supplier?         @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([department])
@@ -2019,6 +2194,12 @@ model RequisitionItem {
   quantityApproved    Int?
   estimatedUnitMinor  BigInt
   totalEstimatedMinor BigInt
+  /// What was actually bought and delivered
+  actualUnitMinor     BigInt?
+  actualTotalMinor    BigInt?
+  quantityReceived    Int?
+  supplierId          String?  @db.Uuid
+  receivedAt          DateTime?
 
   requisition Requisition @relation(fields: [requisitionId], references: [id], onDelete: Cascade)
 
@@ -2102,6 +2283,9 @@ model Supplier {
   updatedAt           DateTime  @updatedAt
 
   expenses            Expense[]
+  inventoryItems      InventoryItem[]
+  stockMovements      StockMovement[]
+  requisitions        Requisition[]
 
   @@index([isActive, name])
 }

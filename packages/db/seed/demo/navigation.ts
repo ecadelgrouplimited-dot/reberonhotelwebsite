@@ -5,7 +5,7 @@ type Item = { label: string; url: string; children?: Item[] };
 
 const MENUS: Record<NavMenuKey, Item[]> = {
   HEADER: [
-    { label: 'Rooms', url: '/rooms' },
+    { label: 'Accommodation', url: '/accommodation' },
     { label: 'Kapchorwa', url: '/kapchorwa', children: [
       { label: 'Sipi Falls', url: '/kapchorwa/sipi-falls' },
       { label: 'Mount Elgon', url: '/kapchorwa/mount-elgon' },
@@ -19,7 +19,7 @@ const MENUS: Record<NavMenuKey, Item[]> = {
     { label: 'Contact', url: '/contact' },
   ],
   MOBILE: [
-    { label: 'Rooms', url: '/rooms' },
+    { label: 'Accommodation', url: '/accommodation' },
     { label: 'Kapchorwa', url: '/kapchorwa' },
     { label: 'Facilities', url: '/facilities' },
     { label: 'The house rising', url: '/rising' },
@@ -28,8 +28,8 @@ const MENUS: Record<NavMenuKey, Item[]> = {
     { label: 'Contact', url: '/contact' },
   ],
   FOOTER_PRIMARY: [
-    { label: 'Stay', url: '/rooms', children: [
-      { label: 'Rooms', url: '/rooms' },
+    { label: 'Stay', url: '/accommodation', children: [
+      { label: 'Accommodation', url: '/accommodation' },
       { label: 'Claim a first stay', url: '/first-stay' },
       { label: 'Facilities', url: '/facilities' },
     ] },

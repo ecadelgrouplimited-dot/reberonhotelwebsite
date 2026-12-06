@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { Queue, Worker } from 'bullmq';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import type { MessageChannel, MessageTemplateDTO, OutboundMessageDTO } from '@reberon/contracts';
-import { fillTemplate, t, templateDef, templateVars } from '@reberon/contracts';
+import { REQUEST_TAG_LABEL, fillTemplate, matchRoute, t, templateDef, templateVars, zTravelRoutes, type RequestTag, type TravelRoute } from '@reberon/contracts';
 import { formatMoney, hotelToday, normalizePhone, whatsappLink, type Currency } from '@reberon/utils';
 import type { MessageTemplate, OutboundMessage, Prisma } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -11,12 +11,13 @@ import { RedisService } from '../../common/redis.service.js';
 import { AuditService } from '../../common/audit.service.js';
 import type { AuthUser } from '../../common/auth.js';
 import { AppError, badRequest, notFound } from '../../common/errors.js';
-import { stayLink } from '../../common/stay-token.js';
+import { reviewLink, stayLink } from '../../common/stay-token.js';
 import { env } from '../../config.js';
 import { lt } from '../content/mappers.js';
 import { GRAPH, IntegrationsService, africasTalkingBase, type ResolvedIntegration } from '../integrations/integrations.service.js';
 import { NotificationsService } from './notifications.service.js';
-import { ACTION_VAR, DEFAULT_TEMPLATES } from './template-defaults.js';
+import { ACTION_VAR, DEFAULT_TEMPLATES, LEGACY_DEFAULTS } from './template-defaults.js';
+import { renderEmail, type EmailBrand, type EmailSections } from './email-template.js';
 
 const QUEUE = 'messages';
 type Vars = Record<string, string>;
@@ -67,30 +68,72 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       skipDuplicates: true,
     });
     if (res.count) this.log.log(`created ${res.count} default message templates`);
+    // Templates still holding an old default (never edited by the owner) move to the new words.
+    let upgraded = 0;
+    for (const old of LEGACY_DEFAULTS) {
+      const d = DEFAULT_TEMPLATES.find((x) => x.key === old.key && x.channel === old.channel);
+      if (!d) continue;
+      const u = await this.prisma.messageTemplate.updateMany({
+        where: { key: old.key, channel: old.channel, body: old.body },
+        data: { subject: d.subject ?? null, heading: d.heading ?? null, body: d.body, actionLabel: d.actionLabel ?? null },
+      });
+      upgraded += u.count;
+    }
+    if (upgraded) this.log.log(`moved ${upgraded} untouched message template(s) to the new defaults`);
   }
 
   /* ───────── variables ───────── */
 
   private async settings() {
-    const rows = await this.prisma.setting.findMany({ where: { key: { in: ['hotel.name', 'contact.whatsapp', 'contact.phones', 'hotel.checkInTime', 'hotel.checkOutTime'] } } });
+    const rows = await this.prisma.setting.findMany({ where: { key: { in: ['hotel.name', 'hotel.tagline', 'contact.whatsapp', 'contact.phones', 'contact.email', 'contact.address', 'contact.geo', 'contact.hours', 'hotel.checkInTime', 'hotel.checkOutTime', 'travel.routes'] } } });
     const s = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    const text = (v: unknown) => (typeof v === 'string' ? v : t(lt(v)));
+    const phone = String((s['contact.phones'] as string[] | undefined)?.[0] ?? s['contact.whatsapp'] ?? '');
+    const wa = String(s['contact.whatsapp'] ?? phone);
+    const geo = s['contact.geo'] as { lat?: number; lng?: number } | undefined;
+    const routes = zTravelRoutes.safeParse(s['travel.routes'] ?? []);
     return {
-      hotelName: typeof s['hotel.name'] === 'string' ? s['hotel.name'] : t(lt(s['hotel.name'])) || 'Reberon Hotel',
-      whatsapp: String(s['contact.whatsapp'] ?? (s['contact.phones'] as string[] | undefined)?.[0] ?? ''),
-      checkInTime: String(s['hotel.checkInTime'] ?? '14:00'),
-      checkOutTime: String(s['hotel.checkOutTime'] ?? '10:30'),
+      vars: {
+        hotelName: text(s['hotel.name']) || 'Reberon Hotel',
+        whatsapp: wa,
+        checkInTime: String(s['hotel.checkInTime'] ?? '14:00'),
+        checkOutTime: String(s['hotel.checkOutTime'] ?? '10:30'),
+        phone,
+        email: String(s['contact.email'] ?? ''),
+        address: text(s['contact.address']),
+        mapLink: geo?.lat != null && geo?.lng != null ? `https://www.google.com/maps/dir/?api=1&destination=${geo.lat},${geo.lng}` : `${env.WEB_URL}/kapchorwa/getting-here`,
+        whatsappLink: wa ? `https://wa.me/${digits(wa)}` : '',
+        callLink: phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : '',
+      } satisfies Vars,
+      tagline: text(s['hotel.tagline']),
+      hours: text(s['contact.hours']),
+      routes: routes.success ? routes.data : ([] as TravelRoute[]),
     };
+  }
+
+  /** The hotel's look for an email: name, tagline, address, map. */
+  private brand(st: Awaited<ReturnType<MessagingService['settings']>>): EmailBrand {
+    return { name: st.vars.hotelName, tagline: st.tagline || null, address: st.vars.address || null, mapLink: st.vars.mapLink, site: env.WEB_URL };
   }
 
   /** Everything a reservation message may say, already formatted. */
   async reservationContext(reservationId: string) {
     const r = await this.prisma.reservation.findUniqueOrThrow({ where: { id: reservationId }, include: { contact: true, rooms: true, ratePlan: true, extras: true } });
-    const [s, types] = await Promise.all([this.settings(), this.prisma.roomType.findMany({ where: { id: { in: r.rooms.map((x) => x.roomTypeId) } }, select: { id: true, name: true } })]);
+    const [st, types] = await Promise.all([this.settings(), this.prisma.roomType.findMany({ where: { id: { in: r.rooms.map((x) => x.roomTypeId) } }, select: { id: true, name: true } })]);
+    const s = st.vars;
+    const route = matchRoute(st.routes, r.comingFrom);
+    const requestItems = [
+      ...r.requestTags.map((k) => REQUEST_TAG_LABEL[k as RequestTag] ?? k),
+      ...(r.guestNotes?.trim() ? [r.guestNotes.trim()] : []),
+    ];
+    const guests = `${r.adults} adult${r.adults > 1 ? 's' : ''}${r.children ? `, ${r.children} child${r.children > 1 ? 'ren' : ''}` : ''}`;
+    // Directions from where they are, when we know it.
+    const mapLink = r.comingFrom && s.mapLink.includes('google.com/maps') ? `${s.mapLink}&origin=${encodeURIComponent(`${route?.name ?? r.comingFrom}, Uganda`)}` : s.mapLink;
     const nights = Math.round((r.departure.getTime() - r.arrival.getTime()) / 86_400_000);
-    const room = r.rooms.map((x) => `${x.quantity > 1 ? `${x.quantity} × ` : ''}${t(lt(types.find((y) => y.id === x.roomTypeId)?.name))}`).join(', ');
+    const room = r.rooms.map((x) => { const n = t(lt(types.find((y) => y.id === x.roomTypeId)?.name)); return n ? `${x.quantity > 1 ? `${x.quantity} × ` : ''}${n}` : ''; }).filter(Boolean).join(', ') || 'Your room';
     const vars: Vars = {
       ...s,
-      guestFirstName: r.contact.name.trim().split(/\s+/)[0] ?? r.contact.name,
+      guestFirstName: ((f) => f.charAt(0).toUpperCase() + f.slice(1))(r.contact.name.trim().split(/\s+/)[0] ?? r.contact.name),
       code: r.code,
       arrival: long(iso(r.arrival)),
       departure: long(iso(r.departure)),
@@ -101,9 +144,36 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       balance: money(r.totalMinor - r.paidMinor > 0n ? r.totalMinor - r.paidMinor : 0n, r.currency),
       stayLink: stayLink(r.code),
       feedbackLink: stayLink(r.code, '#feedback'),
+      reviewLink: reviewLink(r.code),
       bookAgainLink: `${env.WEB_URL}/book?arrival=${iso(r.arrival)}&departure=${iso(r.departure)}&adults=${r.adults}`,
       directionsLink: `${env.WEB_URL}/kapchorwa/getting-here`,
       holdUntil: r.holdExpiresAt ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(r.holdExpiresAt) : '',
+      mapLink,
+      comingFrom: route?.name ?? r.comingFrom ?? '',
+      driveTime: route?.driveTime ?? '',
+      distanceKm: route?.distanceKm != null ? String(route.distanceKm) : '',
+      bestTimeToLeave: route?.leaveBy ?? '',
+      routeAdvice: route?.advice ?? '',
+      specialRequests: requestItems.join('; ') || 'none',
+      eta: r.eta ?? '',
+      guests,
+      cancellationPolicy: ((x) => (typeof x === 'string' ? x : t(lt(x))) || '')((r.cancellationSnapshot as { text?: unknown } | null)?.text),
+    };
+    const sections: EmailSections = {
+      requests: { items: requestItems, eta: r.eta, emptyText: `No special requests yet — reply to this email or WhatsApp ${s.whatsapp} to add one (pick-up, early check-in, a celebration…).` },
+      route: {
+        from: route?.name ?? r.comingFrom ?? null,
+        distanceKm: route?.distanceKm != null ? String(route.distanceKm) : null,
+        driveTime: route?.driveTime ?? null,
+        leaveBy: route?.leaveBy ?? null,
+        advice: route?.advice ?? null,
+        roadNotes: route?.roadNotes ?? null,
+        stops: route?.stops ?? null,
+        transport: route?.transport ?? null,
+        mapLink,
+        askText: `Tell us where you are travelling from (reply or WhatsApp ${s.whatsapp}) and we will send you the best route and when to leave.`,
+      },
+      reach: { whatsapp: s.whatsappLink || null, call: s.callLink || null, callLabel: s.phone || null, email: s.email ? `mailto:${s.email}?subject=${encodeURIComponent(r.code)}` : null, emailLabel: s.email || null, hours: st.hours || null },
     };
     const facts: [string, string][] = [
       ['Booking', r.code],
@@ -111,7 +181,8 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       ['Leave', `${vars.departure} by ${s.checkOutTime}`],
       ['Room', room],
       ['Rate', t(lt(r.ratePlan.name))],
-      ['Guests', `${r.adults} adult${r.adults > 1 ? 's' : ''}${r.children ? `, ${r.children} child${r.children > 1 ? 'ren' : ''}` : ''}`],
+      ['Guests', guests],
+      ...(r.comingFrom ? [['Travelling from', route?.name ?? r.comingFrom] as [string, string]] : []),
       ...(r.extras.length ? (await this.prisma.extra.findMany({ where: { id: { in: r.extras.map((e) => e.extraId) } }, select: { id: true, name: true } })).map((e) => {
         const x = r.extras.find((y) => y.extraId === e.id)!;
         return [`${t(lt(e.name))} × ${x.quantity}`, money(x.totalMinor, r.currency)] as [string, string];
@@ -120,7 +191,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       ['Paid', vars.paid!],
       ['Balance at arrival', vars.balance!],
     ];
-    return { r, vars, facts, recipient: { email: r.contact.email, phone: r.contact.phone, whatsappOptIn: r.contact.whatsappOptIn } as Recipient };
+    return { r, vars, facts, sections, brand: this.brand(st), recipient: { email: r.contact.email, phone: r.contact.phone, whatsappOptIn: r.contact.whatsappOptIn } as Recipient };
   }
 
   /* ───────── sending ───────── */
@@ -137,7 +208,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
    * Write one outbox row per channel and queue delivery. `channels` defaults to
    * every channel that has an active template and a way to reach the guest.
    */
-  async send(key: string, o: { vars: Vars; to: Recipient; facts?: [string, string][]; channels?: MessageChannel[]; reservationId?: string; contactId?: string; sentBy?: AuthUser | null; dedupe?: boolean; immediate?: boolean }) {
+  async send(key: string, o: { vars: Vars; to: Recipient; facts?: [string, string][]; sections?: EmailSections; brand?: EmailBrand; channels?: MessageChannel[]; reservationId?: string; contactId?: string; sentBy?: AuthUser | null; dedupe?: boolean; immediate?: boolean }) {
     const tpls = await this.prisma.messageTemplate.findMany({ where: { key, locale: 'en', isActive: true, ...(o.channels ? { channel: { in: o.channels } } : {}) } });
     const out: OutboundMessage[] = [];
     for (const tpl of tpls) {
@@ -160,7 +231,8 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
         },
       });
       // What an email needs beyond its body, kept for retries.
-      await this.redis.client.set(`msg:${row.id}`, JSON.stringify({ heading: m.heading, facts: templateDef(key)?.facts ? (o.facts ?? []) : [], action: tpl.actionLabel && actionVar && o.vars[actionVar] ? { label: tpl.actionLabel, url: o.vars[actionVar] } : null }), 'EX', 7 * 86_400);
+      const def = templateDef(key);
+      await this.redis.client.set(`msg:${row.id}`, JSON.stringify({ heading: m.heading, facts: def?.facts ? (o.facts ?? []) : [], action: tpl.actionLabel && actionVar && o.vars[actionVar] ? { label: tpl.actionLabel, url: o.vars[actionVar] } : null, sections: def?.sections ? (o.sections ?? null) : null, brand: o.brand ?? null }), 'EX', 7 * 86_400);
       if (!o.immediate) await this.queue.add('deliver', { id: row.id }, { jobId: row.id });
       out.push(row);
     }
@@ -193,8 +265,9 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
 
   private async dispatch(m: OutboundMessage): Promise<{ status: 'SENT' | 'NOT_CONNECTED'; provider: string; providerRef?: string; fallbackUrl?: string; error?: string }> {
     if (m.channel === 'EMAIL') {
-      const extra = JSON.parse((await this.redis.client.get(`msg:${m.id}`)) ?? '{}') as { heading?: string; facts?: [string, string][]; action?: { label: string; url: string } | null };
-      const ref = await this.notifications.sendNow({ to: m.to, subject: m.subject ?? '', heading: extra.heading ?? m.subject ?? '', paragraphs: m.body.split(/\n{2,}/), facts: extra.facts, action: extra.action ?? undefined });
+      const extra = JSON.parse((await this.redis.client.get(`msg:${m.id}`)) ?? '{}') as { heading?: string; facts?: [string, string][]; action?: { label: string; url: string } | null; sections?: EmailSections | null; brand?: EmailBrand | null };
+      const brand = extra.brand ?? this.brand(await this.settings());
+      const ref = await this.notifications.sendNow({ to: m.to, subject: m.subject ?? '', heading: extra.heading ?? m.subject ?? '', paragraphs: m.body.split(/\n{2,}/), facts: extra.facts, action: extra.action ?? undefined, sections: extra.sections ?? undefined, brand });
       return { status: 'SENT', provider: 'SMTP', providerRef: ref };
     }
     if (m.channel === 'SMS') {
@@ -236,7 +309,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
 
   async forReservation(key: string, reservationId: string, extra: Vars = {}, opts: { channels?: MessageChannel[]; sentBy?: AuthUser | null; dedupe?: boolean } = {}) {
     const ctx = await this.reservationContext(reservationId);
-    return this.send(key, { vars: { ...ctx.vars, ...extra }, to: ctx.recipient, facts: ctx.facts, reservationId, contactId: ctx.r.contactId, ...opts });
+    return this.send(key, { vars: { ...ctx.vars, ...extra }, to: ctx.recipient, facts: ctx.facts, sections: ctx.sections, brand: ctx.brand, reservationId, contactId: ctx.r.contactId, ...opts });
   }
 
   /** The day before arrival, at 10:00 in Kapchorwa. Once per booking and channel. */
@@ -248,13 +321,25 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
     if (due.length) this.log.log(`pre-arrival notes queued for ${due.length} booking(s)`);
   }
 
+  /** Two days after check-out, once, when the guest has not rated the stay (ADR-079). */
+  @Cron('0 11 * * *', { timeZone: 'Africa/Kampala' })
+  async reviewReminder() {
+    const now = Date.now();
+    const due = await this.prisma.reservation.findMany({
+      where: { status: 'CHECKED_OUT', checkedOutAt: { gte: new Date(now - 72 * 3_600_000), lt: new Date(now - 48 * 3_600_000) }, feedback: null },
+      select: { id: true },
+    });
+    for (const r of due) await this.forReservation('stay.review_reminder', r.id, {}, { dedupe: true }).catch((e) => this.log.error(e));
+    if (due.length) this.log.log(`rating reminders queued for ${due.length} stay(s)`);
+  }
+
   /** A desk member sends a template on purpose. Returns what happened, with the wa.me link when not connected. */
   async sendByStaff(reservationId: string, key: string, channel: MessageChannel, actor: AuthUser): Promise<OutboundMessageDTO> {
     const def = templateDef(key);
     if (!def?.channels.includes(channel)) throw badRequest('That message is not available on this channel');
     const ctx = await this.reservationContext(reservationId);
     if (channel === 'EMAIL' ? !ctx.recipient.email : !ctx.recipient.phone) throw badRequest(`This guest has no ${channel === 'EMAIL' ? 'email address' : 'phone number'}`);
-    const [row] = await this.send(key, { vars: ctx.vars, to: ctx.recipient, facts: ctx.facts, reservationId, contactId: ctx.r.contactId, channels: [channel], sentBy: actor, immediate: true });
+    const [row] = await this.send(key, { vars: ctx.vars, to: ctx.recipient, facts: ctx.facts, sections: ctx.sections, brand: ctx.brand, reservationId, contactId: ctx.r.contactId, channels: [channel], sentBy: actor, immediate: true });
     if (!row) throw badRequest('That message is switched off in Settings → Messages');
     await this.audit.record({ actor, action: 'message.send', entityType: 'Reservation', entityId: reservationId, summary: `Sent "${def.label}" by ${channel.toLowerCase()} to ${ctx.r.contact.name}` });
     // Deliver now so the desk sees the result; the queue retries on failure.
@@ -296,14 +381,58 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
     const tpl = await this.prisma.messageTemplate.findUnique({ where: { id } });
     if (!tpl) throw notFound('Template');
     const def = templateDef(tpl.key)!;
-    const vars = { ...Object.fromEntries(def.vars.map((v) => [v.name, v.sample])), ...(await this.settings()) } as Vars;
+    const sample = await this.sampleContext(tpl.key, undefined, true); // never a real guest in a test sent to any address
     const recipient = tpl.channel === 'EMAIL' ? { email: to } : { phone: to };
-    const facts: [string, string][] = def.facts ? [['Booking', vars.code ?? 'RB-SAMPLE'], ['Arrive', vars.arrival ?? ''], ['Room', vars.room ?? '']] : [];
-    const [row] = await this.send(tpl.key, { vars, to: recipient, facts, channels: [tpl.channel], sentBy: actor, immediate: true });
+    const [row] = await this.send(tpl.key, { vars: sample.vars, to: recipient, facts: sample.facts, sections: sample.sections, brand: sample.brand, channels: [tpl.channel], sentBy: actor, immediate: true });
     if (!row) throw badRequest(tpl.channel === 'EMAIL' ? 'Enter an email address' : 'Enter a valid phone number');
     await this.prisma.outboundMessage.update({ where: { id: row.id }, data: { subject: `[TEST] ${row.subject ?? ''}`.trim() } });
     await this.now(row.id, false);
     return (await this.outbox({ id: row.id }))[0]!;
+  }
+
+  /**
+   * What a template looks like: with a real booking when one is given (the most recent confirmed
+   * one by default), otherwise with sample values. Nothing is sent.
+   */
+  private async sampleContext(key: string, reservationId?: string, sampleOnly = false) {
+    const def = templateDef(key);
+    const real = sampleOnly ? null : reservationId ?? (await this.prisma.reservation.findFirst({ where: { status: { in: ['CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'] } }, orderBy: { createdAt: 'desc' }, select: { id: true } }))?.id;
+    if (real) {
+      const ctx = await this.reservationContext(real).catch(() => null);
+      if (ctx) return { vars: { ...Object.fromEntries((def?.vars ?? []).map((v) => [v.name, v.sample])), ...ctx.vars }, facts: ctx.facts, sections: ctx.sections, brand: ctx.brand, reservation: { id: ctx.r.id, code: ctx.r.code, guest: ctx.r.contact.name } };
+    }
+    const st = await this.settings();
+    const vars = { ...Object.fromEntries((def?.vars ?? []).map((v) => [v.name, v.sample])), ...st.vars } as Vars;
+    const route = matchRoute(st.routes, vars.comingFrom);
+    const sections: EmailSections = {
+      requests: { items: (vars.specialRequests ?? '').split('; ').filter(Boolean), eta: vars.eta || null },
+      route: { from: route?.name ?? null, distanceKm: route?.distanceKm != null ? String(route.distanceKm) : null, driveTime: route?.driveTime ?? null, leaveBy: route?.leaveBy ?? null, advice: route?.advice ?? null, roadNotes: route?.roadNotes ?? null, stops: route?.stops ?? null, transport: route?.transport ?? null, mapLink: st.vars.mapLink },
+      reach: { whatsapp: st.vars.whatsappLink || null, call: st.vars.callLink || null, callLabel: st.vars.phone || null, email: st.vars.email ? `mailto:${st.vars.email}` : null, emailLabel: st.vars.email || null, hours: st.hours || null },
+    };
+    const facts: [string, string][] = def?.facts ? [['Booking', vars.code ?? 'RB-SAMPLE'], ['Arrive', vars.arrival ?? ''], ['Room', vars.room ?? ''], ['Guests', vars.guests ?? '']] : [];
+    return { vars, facts, sections, brand: this.brand(st), reservation: null };
+  }
+
+  /** Settings → Messages: the email exactly as the guest would get it (HTML), or the text of an SMS/WhatsApp. */
+  async preview(id: string, reservationId?: string, sampleOnly = false) {
+    const tpl = await this.prisma.messageTemplate.findUnique({ where: { id } });
+    if (!tpl) throw notFound('Template');
+    const def = templateDef(tpl.key);
+    const c = await this.sampleContext(tpl.key, reservationId, sampleOnly);
+    const m = this.render(tpl, c.vars);
+    const actionVar = ACTION_VAR[tpl.key];
+    if (tpl.channel !== 'EMAIL') return { channel: tpl.channel, subject: null, html: null, text: m.body, reservation: c.reservation };
+    const { html, text } = renderEmail({
+      to: 'preview',
+      subject: m.subject ?? '',
+      heading: m.heading ?? m.subject ?? '',
+      paragraphs: m.body.split(/\n{2,}/),
+      facts: def?.facts ? c.facts : undefined,
+      action: tpl.actionLabel && actionVar && c.vars[actionVar] ? { label: tpl.actionLabel, url: c.vars[actionVar]! } : undefined,
+      sections: def?.sections ? c.sections : undefined,
+      brand: c.brand,
+    });
+    return { channel: tpl.channel, subject: m.subject, html, text, reservation: c.reservation };
   }
 
   /* ───────── outbox ───────── */
@@ -359,7 +488,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
   async startOtp(code: string, phone: string, reservationId: string) {
     const otp = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.prisma.stayOtp.create({ data: { code, phone, codeHash: this.hash(code, phone, otp), expiresAt: new Date(Date.now() + 10 * 60_000) } });
-    const s = await this.settings();
+    const s = (await this.settings()).vars;
     const [row] = await this.send('stay.otp', { vars: { otp, hotelName: s.hotelName }, to: { phone }, channels: ['SMS'], reservationId, immediate: true });
     if (!row) return;
     // One try only: a late code is useless, and the outbox keeps a record, never the code itself.

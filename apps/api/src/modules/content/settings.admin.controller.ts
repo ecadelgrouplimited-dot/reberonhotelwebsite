@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Patch, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { readTypography, zSettingsPatch } from '@reberon/contracts';
+import { readTypography, zSettingsPatch, zTravelRoutes } from '@reberon/contracts';
 import type { z } from 'zod';
 import { PrismaService } from '../../common/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
@@ -44,6 +44,12 @@ export class SettingsAdminController {
       const n = normalizePhone(body['contact.whatsapp']);
       if (!n) throw badRequest('WhatsApp number is not valid', [{ path: 'contact.whatsapp', message: 'Not a valid phone number' }]);
       body['contact.whatsapp'] = n;
+    }
+    // Travel routes feed every guest message: stored clean and complete.
+    if ('travel.routes' in body) {
+      const r = zTravelRoutes.safeParse(body['travel.routes']);
+      if (!r.success) throw badRequest('A travel route is not complete', r.error.issues.map((i) => ({ path: `travel.routes.${i.path.join('.')}`, message: i.message })));
+      body['travel.routes'] = r.data;
     }
     // Typography is stored complete and valid, whatever a client sends.
     if ('appearance.typography' in body) body['appearance.typography'] = readTypography(body['appearance.typography']);

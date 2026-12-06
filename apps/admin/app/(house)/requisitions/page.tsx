@@ -49,11 +49,14 @@ import * as SI from 'lucide-react';
 import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
 import { downloadDoc, printDoc } from '@/lib/documents';
 import { SelectInput, Switch, TextArea, TextInput } from '@/components/ui/field';
+import { PurchaseDialog, ReceiveDialog } from '@/components/inventory/requisition-steps';
 
 const STATUS_TONE: Record<RequisitionStatus, 'amber' | 'blue' | 'green' | 'neutral' | 'red'> = {
   PENDING: 'amber',
   MANAGER_APPROVED: 'blue',
   DIRECTOR_APPROVED: 'green',
+  PURCHASED: 'blue',
+  RECEIVED: 'green',
   DISBURSED: 'green',
   REJECTED: 'red',
 };
@@ -115,6 +118,13 @@ export default function RequisitionsPage() {
   const [rejectingReq, setRejectingReq] = useState<RequisitionDTO | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [deletingReq, setDeletingReq] = useState<RequisitionDTO | null>(null);
+  const [buyingReq, setBuyingReq] = useState<RequisitionDTO | null>(null);
+  const [receivingReq, setReceivingReq] = useState<RequisitionDTO | null>(null);
+  const stepDone = (r: RequisitionDTO) => {
+    setBuyingReq(null);
+    setReceivingReq(null);
+    if (selectedReq?.id === r.id) setSelectedReq(r);
+  };
 
   const { data: requisitions, isLoading: reqLoading } = useQuery({
     queryKey: ['requisitions'],
@@ -173,7 +183,7 @@ export default function RequisitionsPage() {
     const list = requisitions ?? [];
     const pending = list.filter((r) => r.status === 'PENDING').length;
     const approved = list.filter((r) =>
-      ['MANAGER_APPROVED', 'DIRECTOR_APPROVED'].includes(r.status),
+      ['MANAGER_APPROVED', 'DIRECTOR_APPROVED', 'PURCHASED', 'RECEIVED'].includes(r.status),
     ).length;
     const disbursed = list.filter((r) => r.status === 'DISBURSED').length;
     const totalMinor = list
@@ -351,6 +361,8 @@ export default function RequisitionsPage() {
                     { v: 'PENDING', l: `Pending (${stats.pending})` },
                     { v: 'MANAGER_APPROVED', l: 'Manager Approved' },
                     { v: 'DIRECTOR_APPROVED', l: 'Director Approved' },
+                    { v: 'PURCHASED', l: 'Bought' },
+                    { v: 'RECEIVED', l: 'Received' },
                     { v: 'DISBURSED', l: 'Disbursed' },
                     { v: 'REJECTED', l: 'Rejected' },
                   ] as const
@@ -587,7 +599,17 @@ export default function RequisitionsPage() {
                                 </Button>
                               )}
 
-                              {canApprove && (r.status === 'MANAGER_APPROVED' || r.status === 'DIRECTOR_APPROVED') && (
+                              {canApprove && r.status === 'DIRECTOR_APPROVED' && (
+                                <Button size="sm" variant="secondary" icon={<SI.ShoppingCart className="size-3" />} onClick={() => setBuyingReq(r)}>
+                                  Bought
+                                </Button>
+                              )}
+                              {(canApprove || can('inventory:manage')) && r.status === 'PURCHASED' && (
+                                <Button size="sm" variant="primary" icon={<SI.PackagePlus className="size-3" />} onClick={() => setReceivingReq(r)}>
+                                  Receive
+                                </Button>
+                              )}
+                              {canApprove && (r.status === 'MANAGER_APPROVED' || r.status === 'DIRECTOR_APPROVED' || r.status === 'RECEIVED') && (
                                 <Button
                                   size="sm"
                                   variant="primary"
@@ -746,8 +768,12 @@ export default function RequisitionsPage() {
           }
         }}
         onDelete={(r) => setDeletingReq(r)}
+        onBuy={(r) => setBuyingReq(r)}
+        onReceive={(r) => setReceivingReq(r)}
         isPending={actOnReq.isPending}
       />
+      <PurchaseDialog req={buyingReq} onClose={() => setBuyingReq(null)} onDone={stepDone} />
+      <ReceiveDialog req={receivingReq} onClose={() => setReceivingReq(null)} onDone={stepDone} />
 
       {/* Reject Modal */}
       {rejectingReq && (
@@ -840,12 +866,16 @@ function RequisitionDetailDialog({
   onClose,
   onApprove,
   onDelete,
+  onBuy,
+  onReceive,
   isPending,
 }: {
   req: RequisitionDTO | null;
   onClose: () => void;
   onApprove: (action: 'MANAGER_APPROVE' | 'DIRECTOR_APPROVE' | 'DISBURSE' | 'CANCEL' | 'REJECT', reason?: string) => void;
   onDelete: (r: RequisitionDTO) => void;
+  onBuy: (r: RequisitionDTO) => void;
+  onReceive: (r: RequisitionDTO) => void;
   isPending: boolean;
 }) {
   const can = useCan();
@@ -961,13 +991,30 @@ function RequisitionDetailDialog({
             )}
 
             {canApprove && req.status === 'DIRECTOR_APPROVED' && (
-              <Button
-                variant="primary"
-                icon={<PackageCheck className="size-3.5" />}
-                loading={isPending}
-                onClick={() => onApprove('DISBURSE')}
-              >
-                Disburse & Restock
+              <>
+                <Button variant="ghost" icon={<PackageCheck className="size-3.5" />} loading={isPending} onClick={() => onApprove('DISBURSE')} title="Skip the purchase record: stock goes in at the estimate">
+                  Issue at estimate
+                </Button>
+                <Button variant="primary" icon={<SI.ShoppingCart className="size-3.5" />} onClick={() => onBuy(req)}>
+                  Record what was bought
+                </Button>
+              </>
+            )}
+            {(canApprove || can('inventory:manage')) && req.status === 'PURCHASED' && (
+              <>
+                {canApprove && (
+                  <Button variant="ghost" icon={<SI.Pencil className="size-3.5" />} onClick={() => onBuy(req)}>
+                    Correct prices
+                  </Button>
+                )}
+                <Button variant="primary" icon={<SI.PackagePlus className="size-3.5" />} onClick={() => onReceive(req)}>
+                  Receive into store
+                </Button>
+              </>
+            )}
+            {canApprove && req.status === 'RECEIVED' && (
+              <Button variant="primary" icon={<PackageCheck className="size-3.5" />} loading={isPending} onClick={() => onApprove('DISBURSE')}>
+                Issue to {DEPT_LABELS[req.department] ?? req.department}
               </Button>
             )}
           </div>
@@ -984,7 +1031,7 @@ function RequisitionDetailDialog({
             </Pill>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-2 border-t border-line text-[11px]">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-line text-[11px]">
             {/* 1. Initiated */}
             <div className="rounded-lg border border-line bg-surface p-2">
               <span className="font-semibold text-fg">1. Submitted</span>
@@ -1016,11 +1063,33 @@ function RequisitionDetailDialog({
               </p>
             </div>
 
-            {/* 4. Disbursed */}
+            {/* 4. Bought */}
+            <div className={`rounded-lg border p-2 ${
+              req.purchasedBy ? 'border-line bg-surface' : 'border-dashed border-line bg-surface-2/30 text-fg-subtle'
+            }`}>
+              <span className="font-semibold text-fg">4. Bought</span>
+              <p className="mt-0.5 font-medium">{req.purchasedBy ?? 'Not recorded'}</p>
+              <p className="text-[10px] text-fg-subtle">
+                {req.purchasedAt ? `${dateTime(req.purchasedAt)}${req.supplierName ? ` · ${req.supplierName}` : ''}` : 'Price paid unknown'}
+              </p>
+            </div>
+
+            {/* 5. Received */}
+            <div className={`rounded-lg border p-2 ${
+              req.receivedBy ? 'border-line bg-surface' : 'border-dashed border-line bg-surface-2/30 text-fg-subtle'
+            }`}>
+              <span className="font-semibold text-fg">5. Received</span>
+              <p className="mt-0.5 font-medium">{req.receivedBy ?? 'Not yet'}</p>
+              <p className="text-[10px] text-fg-subtle">
+                {req.receivedAt ? `${dateTime(req.receivedAt)}${req.expenseId ? ' · expense filed' : ''}` : 'Awaiting delivery'}
+              </p>
+            </div>
+
+            {/* 6. Disbursed */}
             <div className={`rounded-lg border p-2 ${
               req.disbursedBy ? 'border-line bg-surface' : 'border-dashed border-line bg-surface-2/30 text-fg-subtle'
             }`}>
-              <span className="font-semibold text-fg">4. Disbursed & Issued</span>
+              <span className="font-semibold text-fg">6. Issued</span>
               <p className="mt-0.5 font-medium">{req.disbursedBy ?? 'Awaiting Stores'}</p>
               <p className="text-[10px] text-fg-subtle">
                 {req.disbursedAt ? dateTime(req.disbursedAt) : 'Pending Issue'}
@@ -1051,8 +1120,13 @@ function RequisitionDetailDialog({
             <span className="font-semibold text-fg">{req.items.length} items</span>
           </div>
           <div>
-            <span className="block text-[10.5px] font-semibold text-fg-subtle uppercase">Total Estimated</span>
+            <span className="block text-[10.5px] font-semibold text-fg-subtle uppercase">{req.totalActualMinor != null ? 'Estimated → Paid' : 'Total Estimated'}</span>
             <span className="font-mono font-bold text-fg">{money(req.totalEstimatedMinor, req.currency)}</span>
+            {req.totalActualMinor != null && (
+              <span className={`ml-1 font-mono font-bold ${BigInt(req.totalActualMinor) > BigInt(req.totalEstimatedMinor) ? 'text-danger' : 'text-success'}`}>
+                → {money(req.totalActualMinor, req.currency)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1075,7 +1149,9 @@ function RequisitionDetailDialog({
                 <th className="px-3 py-2 text-center">Qty Req.</th>
                 <th className="px-3 py-2 text-center">Qty Appr.</th>
                 <th className="px-3 py-2 text-right">Unit Price</th>
-                <th className="px-3 py-2 text-right">Total (UGX)</th>
+                <th className="px-3 py-2 text-right">Total ({req.currency})</th>
+                {req.totalActualMinor != null && <th className="px-3 py-2 text-right">Paid</th>}
+                {req.receivedAt && <th className="px-3 py-2 text-center">Arrived</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -1099,6 +1175,17 @@ function RequisitionDetailDialog({
                   <td className="px-3 py-2 text-right font-mono font-bold text-fg">
                     {money(it.totalEstimatedMinor, req.currency)}
                   </td>
+                  {req.totalActualMinor != null && (
+                    <td className="px-3 py-2 text-right font-mono font-bold">
+                      {money(it.actualTotalMinor ?? '0', req.currency)}
+                      {it.actualUnitMinor && <span className="block text-[10px] font-normal text-fg-subtle">{money(it.actualUnitMinor, req.currency)} each</span>}
+                    </td>
+                  )}
+                  {req.receivedAt && (
+                    <td className={`px-3 py-2 text-center font-mono font-bold ${(it.quantityReceived ?? 0) < (it.quantityApproved ?? it.quantityRequested) ? 'text-danger' : 'text-success'}`}>
+                      {it.quantityReceived ?? '—'}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -1110,6 +1197,10 @@ function RequisitionDetailDialog({
                 <td className="px-3 py-2.5 text-right font-mono text-sm font-bold text-fg">
                   {money(req.totalEstimatedMinor, req.currency)}
                 </td>
+                {req.totalActualMinor != null && (
+                  <td className="px-3 py-2.5 text-right font-mono text-sm font-bold text-fg">{money(req.totalActualMinor, req.currency)}</td>
+                )}
+                {req.receivedAt && <td />}
               </tr>
             </tfoot>
           </table>

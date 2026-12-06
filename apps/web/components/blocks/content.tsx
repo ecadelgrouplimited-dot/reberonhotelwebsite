@@ -98,7 +98,7 @@ export { RoomFacts };
 
 export function RoomCard({ room, i, showPrice = true, size = 'md' }: { room: RoomTypeCardDTO; i: number; showPrice?: boolean; size?: 'md' | 'lg' }) {
   return (
-    <Link href={`/rooms/${room.slug}`} className="group zoom-on-hover block" data-reveal style={{ ['--i' as string]: i % 2 }}>
+    <Link href={`/accommodation/${room.slug}`} className="group zoom-on-hover block" data-reveal style={{ ['--i' as string]: i % 2 }}>
       <div className="relative overflow-hidden rounded-[var(--r-lg)]">
         <ViewTransition name={`room-${room.slug}`}>
           <MediaImage media={room.hero} sizes="(min-width: 1024px) 45vw, 100vw" className={size === 'lg' ? 'aspect-[16/11]' : 'aspect-[4/5] md:aspect-[5/6]'} badge />
@@ -165,7 +165,7 @@ export function RoomSpotlight({ block }: BlockProps<H, { roomType: RoomTypeCardD
           ))}
         </ul>
         <div className="mt-8 flex flex-wrap items-center gap-5">
-          <Link href={`/rooms/${r.slug}`} className="btn">
+          <Link href={`/accommodation/${r.slug}`} className="btn">
             <span className="btn-label">See the room</span>
           </Link>
           <Price price={r.fromPrice} />

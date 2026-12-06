@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Smile } from 'lucide-react';
+import { CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Smile, Star, TabletSmartphone } from 'lucide-react';
 import type { HkStatus } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { Switch, TextArea, TextInput } from '@/components/ui/field';
 import { HkBadge } from './hk';
+import { GuestRatingOverlay } from './guest-rating';
 import { printDocument } from '@/components/documents/documents-panel';
 import { publishCustomerView } from '@/lib/customer-display';
 import { printDoc } from '@/lib/documents';
@@ -297,6 +298,8 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
   const [reason, setReason] = useState('');
   const [score, setScore] = useState<'GOOD' | 'OK' | 'BAD' | null>(null);
   const [comment, setComment] = useState('');
+  const [tablet, setTablet] = useState(false);
+  const [rated, setRated] = useState<number | null>(null);
   const [done, setDone] = useState<{ receipt: { id: string; number: string } | null; invoice: { id: string; number: string } | null } | null>(null);
   useEffect(() => {
     if (!open || !stay) return;
@@ -307,6 +310,8 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
     setReason('');
     setScore(null);
     setComment('');
+    setRated(null);
+    setTablet(false);
   }, [open, stay?.id, d.data?.balanceMinor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
@@ -372,6 +377,14 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
               <Printer className="size-5 text-fg-muted" />
             </button>
           )}
+          {stay && rated == null && (
+            <button type="button" onClick={() => setTablet(true)} className="flex items-center gap-3 rounded-2xl border border-line-strong px-4 py-3 text-left hover:border-fg/40">
+              <TabletSmartphone className="size-6 text-fg-muted" />
+              <span><b className="block">Hand the tablet to the guest</b><span className="text-[12.5px] text-fg-muted">They rate the stay themselves — stars, a few words, and whether we may publish it</span></span>
+            </button>
+          )}
+          {rated != null && <p className="flex items-center gap-2 text-[13.5px] font-medium text-success"><Star className="size-4 fill-current" /> The guest rated the stay {rated}/5 — thank you.</p>}
+          {tablet && stay && <GuestRatingOverlay code={stay.code} guestName={stay.guest.name} onClose={() => setTablet(false)} onSaved={(n) => setRated(n)} />}
         </div>
       </Dialog>
     );
@@ -425,16 +438,25 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
         )}
 
         <section className="grid gap-3">
-          <p className="font-semibold">How was the stay? <span className="font-normal text-fg-muted">(ask at the desk — optional)</span></p>
-          <div className="grid grid-cols-3 gap-2" role="radiogroup">
+          <p className="font-semibold">How was the stay? <span className="font-normal text-fg-muted">(optional)</span></p>
+          {stay && rated == null && (
+            <button type="button" onClick={() => setTablet(true)} className="flex items-center gap-3 rounded-2xl border border-line-strong px-4 py-3 text-left hover:border-fg/40">
+              <TabletSmartphone className="size-6 text-fg-muted" />
+              <span><b className="block">Hand the tablet to the guest</b><span className="text-[12.5px] text-fg-muted">They rate the stay themselves — stars, a few words, and whether we may publish it</span></span>
+            </button>
+          )}
+          {rated != null && <p className="flex items-center gap-2 text-[13.5px] font-medium text-success"><Star className="size-4 fill-current" /> The guest rated the stay {rated}/5 — thank you.</p>}
+          {tablet && stay && <GuestRatingOverlay code={stay.code} guestName={stay.guest.name} onClose={() => setTablet(false)} onSaved={(n) => setRated(n)} />}
+          {rated == null && <p className="text-[12.5px] text-fg-muted">Or note what they told you:</p>}
+          {rated == null && <div className="grid grid-cols-3 gap-2" role="radiogroup">
             {FACES.map(([v, l, Icon]) => (
               <button key={v} type="button" role="radio" aria-checked={score === v} onClick={() => setScore(score === v ? null : v)} className={cn('flex h-16 flex-col items-center justify-center gap-1 rounded-2xl border text-[13px] font-medium transition', score === v ? 'border-fg bg-fg text-bg' : 'border-line-strong hover:border-fg/40')}>
                 <Icon className="size-5" aria-hidden /> {l}
               </button>
             ))}
-          </div>
+          </div>}
           {score && <TextArea rows={2} label="In their words" value={comment} onChange={(e) => setComment(e.target.value)} />}
-          {!score && <p className="text-[12.5px] text-fg-muted">If nothing is recorded here, the guest gets a thank-you email with a one-tap question.</p>}
+          {!score && rated == null && <p className="text-[12.5px] text-fg-muted">If nothing is recorded here, the guest gets a thank-you message with a link to rate the stay, and one reminder two days later.</p>}
         </section>
       </div>
     </Dialog>

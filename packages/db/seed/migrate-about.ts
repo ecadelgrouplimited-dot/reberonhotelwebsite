@@ -66,7 +66,7 @@ export async function run() {
         sub: en('Ten panoramic suites, honest highland hospitality, and a quiet retreat above the clouds in Kapchorwa. Built with local hands, powered by mountain sun and fresh spring water.'),
         media: heroMedia,
         ctas: [
-          cta('Explore rooms', 'link', 'primary', '/rooms'),
+          cta('Explore accommodation', 'link', 'primary', '/accommodation'),
           cta('WhatsApp concierge', 'whatsapp', 'secondary'),
           cta('Our facilities', 'link', 'ghost', '/facilities'),
         ],

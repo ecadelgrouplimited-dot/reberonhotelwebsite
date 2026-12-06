@@ -98,10 +98,10 @@ export function FacilityActions({
           Pair {facilityName.toLowerCase()} with one of our high-altitude escarpment suites.
         </p>
         <Link
-          href="/rooms"
+          href="/accommodation"
           className="mt-3 inline-flex items-center gap-1.5 font-semibold text-brand hover:underline"
         >
-          <span>See the rooms</span>
+          <span>See our accommodation</span>
           <ArrowRight className="size-3" />
         </Link>
       </div>

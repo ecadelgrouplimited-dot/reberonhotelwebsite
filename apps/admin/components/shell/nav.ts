@@ -1,6 +1,7 @@
 import type { Permission } from '@reberon/contracts';
 import {
   MonitorCog,
+  ScanSearch,
   Truck,
   Armchair,
   BedDouble,
@@ -129,7 +130,7 @@ export const NAV: NavGroup[] = [
       { label: 'Room Rack', href: '/rack', icon: LayoutGrid, perm: 'rooms:status', badge: 'rack' },
       { label: 'Housekeeping', href: '/housekeeping', icon: SprayCan, perm: 'rooms:status', badge: 'housekeeping' },
       { label: 'Guests & Profiles', href: '/guests', icon: Contact, perm: 'guests:read' },
-      { label: 'Guest Feedback', href: '/feedback', icon: MessageCircleHeart, perm: 'guests:read', badge: 'feedback' },
+      { label: 'Ratings & Reviews', href: '/feedback', icon: MessageCircleHeart, perm: 'guests:read', badge: 'feedback' },
       { label: 'Lost & Found', href: '/lost-found', icon: PackageSearch, perm: 'lostfound:manage', badge: 'lostfound' },
     ],
   },
@@ -163,6 +164,7 @@ export const NAV: NavGroup[] = [
       { label: 'Inventory & Linen', href: '/inventory', icon: Boxes, perm: 'inventory:manage', badge: 'inventory' },
       { label: 'Item Categories', href: '/inventory/categories', icon: Tags, perm: 'inventory:manage' },
       { label: 'Requisitions & Comms', href: '/requisitions', icon: ClipboardCheck, perm: 'requisitions:request', badge: 'requisitions' },
+      { label: 'Stock Intelligence', href: '/stock-intelligence', icon: ScanSearch, perm: 'reports:read' },
       { label: 'Maintenance', href: '/maintenance', icon: Wrench, perm: 'maintenance:report', badge: 'maintenance' },
     ],
   },
@@ -188,7 +190,7 @@ export const NAV: NavGroup[] = [
     items: [
       { label: 'Publishing', href: '/website/publishing', icon: Rocket, perm: 'content:read', badge: 'publishing' },
       { label: 'Pages', href: '/website/pages', icon: FileText, perm: 'content:read' },
-      { label: 'Rooms', href: '/website/rooms', icon: BedDouble, perm: 'content:read' },
+      { label: 'Accommodation', href: '/website/rooms', icon: BedDouble, perm: 'content:read' },
       { label: 'Facilities', href: '/website/facilities', icon: Building2, perm: 'content:read' },
       { label: 'Virtual Tours', href: '/website/tours', icon: Rotate3d, perm: 'content:read' },
       { label: 'Kapchorwa Guide', href: '/website/destinations', icon: Map, perm: 'content:read' },

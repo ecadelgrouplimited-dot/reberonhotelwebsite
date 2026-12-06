@@ -22,3 +22,5 @@ export * from './slip.js';
 export * from './barcode.js';
 export * from './devices.js';
 export * from './launch.js';
+export * from './stock.js';
+export * from './reviews.js';

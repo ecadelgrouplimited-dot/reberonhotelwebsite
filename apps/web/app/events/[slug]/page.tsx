@@ -155,7 +155,7 @@ export default async function EventPage({ params }: Props) {
               </div>
             )}
           </div>
-          <p className="mt-4 text-sm text-fg-subtle">Staying the night? <Link href="/rooms" className="underline underline-offset-4 hover:text-fg">See the rooms</Link> and make a night of it.</p>
+          <p className="mt-4 text-sm text-fg-subtle">Staying the night? <Link href="/accommodation" className="underline underline-offset-4 hover:text-fg">See our accommodation</Link> and make a night of it.</p>
         </aside>
       </div>
 
