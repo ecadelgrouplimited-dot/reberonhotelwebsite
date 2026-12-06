@@ -65,5 +65,52 @@ for p in d["platforms"].values():
 json.dump(d, open(path, "w"), indent=2)
 PY
 install -m 0644 "$TMP/update.json" "$DIR/update.json.new" && mv -f "$DIR/update.json.new" "$DIR/update.json"
+# The download page: point downloads.json at this server, refresh the unversioned Windows names, and
+# regenerate /desktop/ from it so the page always shows the version just published.
+python3 - "$DIR" "$BASE" "$VERSION" <<'PY'
+import json, os, shutil, sys
+d, base, version = sys.argv[1], sys.argv[2].rstrip("/"), sys.argv[3]
+path = os.path.join(d, "downloads.json")
+if not os.path.exists(path):
+    sys.exit("No downloads.json in this release; the /desktop page was not updated.")
+dl = json.load(open(path))
+if dl.get("version") != version:
+    sys.exit(f"downloads.json is for {dl.get('version')}, not {version}")
+rows = ""
+for f in dl["files"]:
+    f["url"] = f"{base}/{f['name']}"
+    if f["name"].endswith("-windows-x64-setup.exe"):
+        shutil.copy2(os.path.join(d, f["name"]), os.path.join(d, "The-House-windows-x64-setup.exe"))
+    if f["name"].endswith("-windows-x64.msi"):
+        shutil.copy2(os.path.join(d, f["name"]), os.path.join(d, "The-House-windows-x64.msi"))
+    rec = " · Recommended for hotel Windows PCs" if f["name"].endswith("-setup.exe") else ""
+    rows += f'<a class="row" href="{f["url"]}"><div><strong>{f["label"]}</strong><span>{f["name"]} · {f["size"]/1048576:.1f} MB{rec}</span></div><span class="btn">Download</span></a>'
+json.dump(dl, open(path, "w"), indent=2)
+html = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The House Desktop · Reberon Hotel</title>
+<style>
+body{margin:0;font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif;background:#121530;color:#f8fafc;display:grid;place-items:center;min-height:100vh;padding:24px}
+main{max-width:680px;width:100%;background:#1a1e43;border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:32px;box-shadow:0 24px 64px rgba(0,0,0,.35)}
+h1{margin:0 0 6px;font-size:26px}p.sub{margin:0 0 24px;color:rgba(255,255,255,.7);font-size:14px}
+.hero{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#d76e1b;color:#fff;text-decoration:none;padding:18px 22px;border-radius:14px;font-weight:600;margin-bottom:20px}
+.hero small{display:block;font-weight:400;opacity:.9;font-size:12.5px;margin-top:2px}
+.list{display:grid;gap:10px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.1);color:#f8fafc;text-decoration:none;background:rgba(255,255,255,.03)}
+.row:hover{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.06)}
+.row span{display:block;font-size:12px;color:rgba(255,255,255,.65);margin-top:2px}
+.row .btn{font-size:13px;font-weight:600;color:#f0a35e;white-space:nowrap}
+.note{margin-top:20px;font-size:12.5px;color:rgba(255,255,255,.65);border-top:1px solid rgba(255,255,255,.1);padding-top:16px}
+</style></head><body><main>
+<h1>The House Desktop @V@</h1>
+<p class="sub">Reberon Hotel staff application: Front Desk, Room Planner, Reservations, POS, Stock, Kitchen Screen, Housekeeping, HR &amp; Finance, with encrypted offline sync, receipt printing, cash drawer &amp; customer display.</p>
+<a class="hero" href="@B@/The-House-windows-x64-setup.exe"><div>Download for Windows 10 / 11 (.exe)<small>Version @V@ · No administrator password required · Automatic signed updates</small></div><span>Download .exe →</span></a>
+<div class="list">@ROWS@</div>
+<p class="note"><strong>First launch on Windows:</strong> if SmartScreen says &ldquo;Windows protected your PC&rdquo;, click <strong>More info → Run anyway</strong> once.</p>
+<p class="note"><strong>Linux:</strong> the AppImage updates itself. The .deb and .rpm packages do not: to update them, install the newer package over the old one.</p>
+</main></body></html>""".replace("@V@", version).replace("@B@", base).replace("@ROWS@", rows)
+open(os.path.join(d, "index.html"), "w").write(html)
+PY
+
 echo "✓ Published. Installed copies will offer $VERSION within the hour (and install it when nobody is working)."
 echo "  Check: curl -s $BASE/update.json | head"
