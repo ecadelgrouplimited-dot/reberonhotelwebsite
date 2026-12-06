@@ -42,9 +42,9 @@ import type {
   StockMovementDTO,
   StockMovementType,
 } from '@reberon/contracts';
-import { skuFromName } from '@reberon/contracts';
+import { skuFromName, type InventoryUnitDTO, type StoreLocationDTO } from '@reberon/contracts';
 import { cn } from '@/lib/cn';
-import { LocationSelect, UnitSelect } from '@/components/stock/pickers';
+import { LOCATIONS_KEY, LocationSelect, UNITS_KEY, UnitSelect } from '@/components/stock/pickers';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { money, toMinorStr } from '@/lib/money';
@@ -125,6 +125,9 @@ export default function InventoryPage() {
     { label: 'Stock movements', icon: SI.ArrowLeftRight, key: 'm', onSelect: () => setTab('MOVEMENTS') },
   ]);
 
+  // Kept warm so the item forms still have their pick-lists when the connection drops.
+  useQuery({ queryKey: UNITS_KEY, queryFn: () => get<InventoryUnitDTO[]>('/inventory/units'), staleTime: 60_000 });
+  useQuery({ queryKey: LOCATIONS_KEY, queryFn: () => get<StoreLocationDTO[]>('/inventory/locations'), staleTime: 60_000 });
   const { data, isLoading } = useQuery({
     queryKey: ['inventory'],
     queryFn: () => get<InventoryDashboardDTO>('/inventory'),
