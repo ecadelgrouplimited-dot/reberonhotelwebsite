@@ -255,20 +255,9 @@ export default function SettingsPage() {
                   label="Staff Alert Emails (one per line)"
                   hint="Every new reservation, guest enquiry, and payment alert is dispatched to these addresses from alerts@reberonhotel.com."
                 >
-                  <textarea
-                    className="input font-mono text-[12.5px]"
-                    rows={4}
-                    placeholder="alerts@reberonhotel.com&#10;info@reberonhotel.com"
-                    value={((v['notifications.staffEmails'] as string[]) ?? []).join('\n')}
-                    onChange={(e) =>
-                      setV({
-                        ...v,
-                        'notifications.staffEmails': e.target.value
-                          .split('\n')
-                          .map((x) => x.trim())
-                          .filter(Boolean),
-                      })
-                    }
+                  <EmailLines
+                    value={(v['notifications.staffEmails'] as string[]) ?? []}
+                    onChange={(list) => setV({ ...v, 'notifications.staffEmails': list })}
                   />
                 </FieldShell>
 
@@ -533,5 +522,34 @@ function SmtpConfigCard({ row }: { row: IntegrationDTO }) {
         </div>
       </div>
     </Section>
+  );
+}
+
+/**
+ * One address per line. The typed text is kept as typed (so Enter starts a new line
+ * and a half-written address is not swallowed); the saved list is the parsed addresses.
+ */
+function EmailLines({ value, onChange }: { value: string[]; onChange: (list: string[]) => void }) {
+  const parse = (t: string) => [...new Set(t.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean))];
+  const [text, setText] = useState(() => value.join('\n'));
+  // Follow changes made elsewhere (loading, discarding) without disturbing what is being typed.
+  useEffect(() => {
+    if (parse(text).join('\n') !== value.join('\n')) setText(value.join('\n'));
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bad = parse(text).filter((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+  return (
+    <>
+      <textarea
+        className="input font-mono text-[12.5px]"
+        rows={Math.max(4, text.split('\n').length + 1)}
+        placeholder={'alerts@reberonhotel.com\ninfo@reberonhotel.com'}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parse(e.target.value));
+        }}
+      />
+      {bad.length > 0 && <p className="mt-1 text-[11.5px] text-danger">Not an email address: {bad.join(', ')}</p>}
+    </>
   );
 }

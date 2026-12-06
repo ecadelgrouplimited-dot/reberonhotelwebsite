@@ -825,7 +825,7 @@ export class FinanceService {
     const te = kStart(plus(date, 1));
     const horizon = plus(date, 30);
 
-    const [h, hLm, hLy, c, cLm, cLy, cToday, made, cancels, rooms, stays, receivables, holds, late, overdueOut, occupiedRooms, arrivalsToday, unhandled] = await Promise.all([
+    const [h, hLm, hLy, c, cLm, cLy, cToday, made, cancels, rooms, stays, receivables, holds, late, overdueOut, occupiedRooms, arrivalsToday, unhandled, payToday, payMtd] = await Promise.all([
       this.reports.house(monthStart, date),
       this.reports.house(lmStart, lmEnd),
       this.reports.house(shiftYear(monthStart, -1), shiftYear(date, -1)),
@@ -844,6 +844,8 @@ export class FinanceService {
       this.prisma.roomAssignment.findMany({ where: { releasedAt: null, reservation: { status: 'IN_HOUSE' } }, select: { roomId: true } }),
       this.prisma.reservation.findMany({ where: { status: 'CONFIRMED', arrival: day(date) }, include: { rooms: true, contact: { select: { name: true } }, assignments: { where: { releasedAt: null } } } }),
       this.prisma.feedback.count({ where: { score: 'BAD', handledAt: null } }),
+      this.roomPayments(date, date),
+      this.roomPayments(monthStart, date),
     ]);
 
     const total = rooms.length;
@@ -908,7 +910,9 @@ export class FinanceService {
         bookingsValue: out(bookingsValue),
         cancellations: cancels,
         roomRevenueTonight: out(revTonight),
+        roomPayments: payToday,
       },
+      roomPaymentsMtd: payMtd,
       onBooksTonight: { rooms: inHouse + arriving, total, percent: total ? Math.round(((inHouse + arriving) / total) * 100) : 0, inHouse, arrivingStill: arriving },
       forecast30,
       forecast30Totals: { roomNights: fNights, occupancy: pct(fNights, total * 30), revenue: out(fRev) },

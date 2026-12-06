@@ -47,6 +47,20 @@ export const zCheckOutInput = z.object({
 
 export const zNoShowInput = z.object({ note: optText(300) });
 
+/**
+ * The guest stayed and has already gone, but nobody pressed Check In / Check Out
+ * (a booking typed in after the guest arrived). Records both in one step.
+ */
+export const zRecordStayInput = z.object({
+  /** When the guest actually arrived (ISO). Defaults to 14:00 Kampala on the arrival day. */
+  checkedInAt: z.string().datetime({ offset: true }).optional(),
+  /** When the guest left (ISO). Defaults to now (or 11:00 on the departure day if that has passed). */
+  checkedOutAt: z.string().datetime({ offset: true }).optional(),
+  payment: zPaymentTaken.optional(),
+  writeOffReason: optText(300),
+  note: optText(300),
+});
+
 export const zMoveRoomInput = z.object({ fromRoomId: z.string().uuid(), toRoomId: z.string().uuid(), reason: z.string().trim().min(3).max(200), allowDirty: z.boolean().default(false) });
 
 export const zFolioChargeInput = z.object({
@@ -551,10 +565,14 @@ export interface BriefInsightsDTO {
     bookingsValue: MoneyByCurrency;
     cancellations: number;
     roomRevenueTonight: MoneyByCurrency;
+    /** Room money received today, by where in the stay it came in. */
+    roomPayments: RoomPaymentsDTO;
   };
   onBooksTonight: { rooms: number; total: number; percent: number; inHouse: number; arrivingStill: number };
   forecast30: { date: string; rooms: number; percent: number; revenueUGX: string; arrivals: number; departures: number }[];
   forecast30Totals: { roomNights: number; occupancy: number; revenue: MoneyByCurrency };
+  /** Room money received month to date, by where in the stay it came in. */
+  roomPaymentsMtd: RoomPaymentsDTO;
   receivables: { total: MoneyByCurrency; overdue: MoneyByCurrency; overdueCount: number; advanceDeposits: MoneyByCurrency };
   attention: { tone: 'bad' | 'warn' | 'info'; title: string; detail: string; href?: string }[];
 }

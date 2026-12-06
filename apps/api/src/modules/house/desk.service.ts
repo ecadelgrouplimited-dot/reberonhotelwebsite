@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { z } from 'zod';
 import { randomBytes } from 'node:crypto';
-import type { AutoAssignItemDTO, AutoAssignPlanDTO, DeskBoardDTO, DeskStayDTO, GuestRegisterRowDTO, HkStatus, zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zMoveRoomInput } from '@reberon/contracts';
+import type { AutoAssignItemDTO, AutoAssignPlanDTO, DeskBoardDTO, DeskStayDTO, GuestRegisterRowDTO, HkStatus, zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zRecordStayInput, zMoveRoomInput } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { formatMoney, hotelToday, type Currency } from '@reberon/utils';
 import type { Prisma } from '@reberon/db';
@@ -667,6 +667,76 @@ export class DeskService {
   }
 
 
+
+  /* ───────── a stay nobody checked in or out ───────── */
+
+  /**
+   * The guest came, stayed and left, but the booking was never checked in (typed in
+   * after they arrived) — so it shows as an overdue arrival and still holds its rooms.
+   * Records the check-in and check-out together: the nights stay sold and charged,
+   * the rooms are released, the bill is closed and its final invoice issued.
+   */
+  async recordStay(id: string, body: z.infer<typeof zRecordStayInput>, actor: AuthUser) {
+    const today = hotelToday();
+    const pre = await this.prisma.reservation.findUnique({ where: { id } });
+    if (!pre) throw notFound('Reservation');
+    if (pre.status === 'HELD') throw badRequest('This booking is still waiting for its deposit — confirm it (or take the payment) first.');
+    if (pre.status !== 'CONFIRMED') throw badRequest(`A ${pre.status.toLowerCase().replace('_', ' ')} booking cannot be recorded as a past stay`);
+    if (iso(pre.arrival) > today) throw badRequest(`This guest arrives on ${iso(pre.arrival)}`);
+    if (body.writeOffReason && !has(actor, 'payments:refund')) throw forbidden('Only the owner or a manager can close a bill with money owed');
+    const now = new Date();
+    // Kampala is UTC+3 all year.
+    const at = (d: string, hh: number) => new Date(`${d}T${String(hh).padStart(2, '0')}:00:00+03:00`);
+    const outAt = body.checkedOutAt ? new Date(body.checkedOutAt) : iso(pre.departure) < today ? at(iso(pre.departure), 11) : now;
+    let inAt = body.checkedInAt ? new Date(body.checkedInAt) : at(iso(pre.arrival), 14);
+    if (!body.checkedInAt && inAt > outAt) inAt = new Date(outAt.getTime() - 60_000);
+    if (outAt > new Date(now.getTime() + 5 * 60_000)) throw badRequest('The check-out time cannot be in the future');
+    if (inAt >= outAt) throw badRequest('The guest must arrive before they leave');
+    if (body.payment) {
+      if (!has(actor, 'payments:record')) throw forbidden('You cannot take payments');
+      await this.booking.recordPayment(id, body.payment, actor);
+    }
+    const out = await this.prisma.$transaction(async (tx) => {
+      const r = await this.lock(tx, id);
+      if (r.status !== 'CONFIRMED') throw conflict('Someone else just changed this booking. Refresh.');
+      const balance = r.totalMinor - r.paidMinor;
+      if (balance > 0n && !body.writeOffReason) throw badRequest(`${this.booking.money(balance, r.currency)} is still owed. Take the balance first.`, [{ path: 'payment.amount', message: 'Balance outstanding' }]);
+      if (balance > 0n) {
+        await tx.folioLine.create({ data: { folioId: r.folio!.id, kind: 'ADJUSTMENT', description: `Written off: ${body.writeOffReason}`, date: day(today), amountMinor: -balance, postedById: actor.id } });
+        await tx.reservation.update({ where: { id }, data: { totalMinor: { decrement: balance } } });
+      }
+      // Left before the booked departure: the remaining nights go back on sale (still charged unless credited).
+      const leftOn = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(outAt);
+      const from = leftOn > iso(r.arrival) ? leftOn : today;
+      const early = from < iso(r.departure);
+      if (early) for (const rr of r.rooms) await this.inventory.release(tx, rr.roomTypeId, nightsOf(from, iso(r.departure)), rr.quantity, 'sold');
+      const freed: string[] = [];
+      for (const a of r.assignments) {
+        const end = early && from > iso(a.fromDate) && from < iso(a.toDate) ? from : null;
+        await tx.roomAssignment.update({ where: { id: a.id }, data: { releasedAt: now, ...(end ? { toDate: day(end) } : {}) } });
+        // Somebody else already in the room (or it was cleaned since) — leave its status alone.
+        const other = await tx.roomAssignment.count({ where: { roomId: a.roomId, releasedAt: null, reservation: { status: 'IN_HOUSE' } } });
+        if (other) continue;
+        if (a.room.hkStatus === 'OCCUPIED') {
+          await tx.room.update({ where: { id: a.roomId }, data: { hkStatus: 'VACANT_DIRTY' } });
+          await this.rack.ensureTask(a.roomId, today, 'DEPARTURE', tx, { priority: 1 });
+        }
+        freed.push(a.room.number);
+      }
+      await tx.reservation.update({
+        where: { id },
+        data: { status: 'CHECKED_OUT', checkedInAt: inAt, checkedInById: actor.id, checkedOutAt: outAt, checkedOutById: actor.id, version: { increment: 1 }, ...(body.note ? { staffNotes: `${r.staffNotes ? `${r.staffNotes}\n` : ''}${body.note}` } : {}) },
+      });
+      if (r.folio) await tx.folio.update({ where: { id: r.folio.id }, data: { isClosed: true } });
+      const when = (d: Date) => d.toLocaleString('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      await this.booking.change(tx, id, 'checked_out', `Stay recorded after the guest left — arrived ${when(inAt)}, left ${when(outAt)}${freed.length ? `; room${freed.length > 1 ? 's' : ''} ${freed.sort().join(', ')} released` : ''}${balance > 0n ? ` — ${this.booking.money(balance, r.currency)} written off` : ''}`, actor.id);
+      return { r, inAt, outAt };
+    });
+    await this.documents.invoice(id, actor, undefined, { refresh: true }).catch((e) => this.log.error(`invoice for ${pre.code}: ${(e as Error).message}`));
+    await this.audit.record({ actor, action: 'desk.record_stay', entityType: 'Reservation', entityId: id, summary: `Recorded the stay of ${pre.code} after the guest left (in ${out.inAt.toISOString()}, out ${out.outAt.toISOString()})` });
+    await this.rack.syncToday().catch(() => undefined);
+    return this.booking.detail(id);
+  }
 
   /* ───────── no-show ───────── */
 

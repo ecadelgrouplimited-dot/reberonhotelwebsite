@@ -35,7 +35,7 @@ import { m, type ExportSpec } from '@/lib/export';
 import { ExportMenu, PrintButton } from '@/components/ui/export-menu';
 import { Button } from '@/components/ui/button';
 import type { BriefInsightsDTO } from '@reberon/contracts';
-import { AttentionList, BriefKpis, Forecast30, MtdCompare, TodayRails } from '@/components/reports/brief-insights';
+import { AttentionList, BriefKpis, Forecast30, MtdCompare, RoomMoneyStages, TodayRails } from '@/components/reports/brief-insights';
 import { useRouter as useNavRouter } from 'next/navigation';
 import * as SI from 'lucide-react';
 import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
@@ -466,6 +466,7 @@ export default function BriefPage() {
           <Forecast30 x={x} />
         </div>
       )}
+      {x && <RoomMoneyStages x={x} />}
 
       {/* Financial Pulse + Suite Readiness Breakdown */}
       <div className="grid gap-4 xl:grid-cols-2">

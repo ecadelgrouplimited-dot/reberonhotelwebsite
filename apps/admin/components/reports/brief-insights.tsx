@@ -119,3 +119,45 @@ export function Forecast30({ x }: { x: BriefInsightsDTO }) {
     </Section>
   );
 }
+
+/** Room money by where in the stay it came in: today and month to date, plus today's payments. */
+export function RoomMoneyStages({ x }: { x: BriefInsightsDTO }) {
+  const t = x.today.roomPayments;
+  const mtd = x.roomPaymentsMtd;
+  const label = (k: string) => t.stages.find((s) => s.key === k)?.label ?? k;
+  return (
+    <Section title="When room money came in" description="Room bills by the day they were paid — before arrival, at check-in, during the stay, at check-out or after the guest left" actions={<Link href="/reports?tab=ROOMS" className="text-xs font-medium text-brand hover:underline">Rooms report →</Link>}>
+      <table className="w-full text-xs tabular" data-testid="brief-stages">
+        <thead className="text-[10.5px] uppercase tracking-wider text-fg-subtle">
+          <tr><th className="pb-2 text-left font-semibold">Paid</th><th className="pb-2 text-right font-semibold">Today</th><th className="pb-2 text-right font-semibold">Month to date</th></tr>
+        </thead>
+        <tbody>
+          {mtd.stages.map((s) => {
+            const d = t.stages.find((y) => y.key === s.key);
+            return (
+              <tr key={s.key} className="border-t border-line text-fg-muted">
+                <td className="py-1.5">{s.label}</td>
+                <td className={cn('py-1.5 text-right', d?.count && 'font-semibold text-fg')}>{d?.count ? <>{mm(d.amount)} <span className="text-fg-subtle">({d.count})</span></> : '—'}</td>
+                <td className="py-1.5 text-right">{s.count ? <>{mm(s.amount)} <span className="text-fg-subtle">({s.count})</span></> : '—'}</td>
+              </tr>
+            );
+          })}
+          <tr className="border-t border-line-strong font-semibold text-fg"><td className="py-1.5">Room money received</td><td className="py-1.5 text-right">{mm(t.total)}</td><td className="py-1.5 text-right">{mm(mtd.total)}</td></tr>
+        </tbody>
+      </table>
+      {t.list.length > 0 && (
+        <ul className="mt-3 grid gap-1 border-t border-line pt-2 text-xs">
+          {t.list.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-fg-subtle tabular">{new Date(p.paidAt).toLocaleTimeString('en-GB', { timeZone: 'Africa/Kampala', hour: '2-digit', minute: '2-digit' })}</span>
+              <Link href={`/reservations/${p.reservationId}`} className="font-medium hover:underline">{p.code}</Link>
+              <span>{p.guest}</span>
+              <span className="text-fg-muted">· {label(p.stage).toLowerCase()}</span>
+              <b className="ml-auto tabular">{money(p.amountMinor, p.currency)}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}

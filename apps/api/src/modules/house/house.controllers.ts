@@ -4,7 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import {
   zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
-  zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
+  zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zRecordStayInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
   zRoomCreateInput, zRoomUpdateInput, zDayCloseInput,
   zLostItemCreate, zLostItemDispose, zLostItemPatch, zLostItemReturn,
   zWorkOrderCreate, zWorkOrderNote, zWorkOrderOutOfService, zWorkOrderPatch, zWorkOrderStatus,
@@ -82,6 +82,13 @@ export class DeskController {
   @Requires('desk:operate')
   checkOut(@Param('id') id: string, @Body(new ZodPipe(zCheckOutInput)) body: z.infer<typeof zCheckOutInput>, @CurrentUser() user: AuthUser) {
     return this.desk.checkOut(id, body, user);
+  }
+
+  @Post('reservations/:id/record-stay')
+  @HttpCode(200)
+  @Requires('desk:operate')
+  recordStay(@Param('id') id: string, @Body(new ZodPipe(zRecordStayInput)) body: z.infer<typeof zRecordStayInput>, @CurrentUser() user: AuthUser) {
+    return this.desk.recordStay(id, body, user);
   }
 
   @Post('reservations/:id/no-show')

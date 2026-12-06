@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button';
 import { Empty, PageHeader, Pill, Skeleton, Status } from '@/components/ui/bits';
 import { useConfirm } from '@/components/ui/confirm';
 import { RackGrid, RackLegend } from '@/components/house/hk';
+import { RecordStayDialog } from '@/components/house/record-stay-dialog';
 import { useContextMenu, type MenuItem } from '@/components/os/context-menu';
 import { bookingItems, contactItems } from '@/components/os/record-menus';
 import { useRouter as useNavRouter } from 'next/navigation';
@@ -165,6 +166,7 @@ export default function DeskPage() {
     qc.invalidateQueries({ queryKey: ['reservation'] });
   };
 
+  const [recordStay, setRecordStay] = useState<DeskStayDTO | null>(null);
   const noShow = useMutation({
     mutationFn: (s: DeskStayDTO) => post(`/desk/reservations/${s.id}/no-show`, {}),
     onSuccess: () => {
@@ -500,6 +502,9 @@ export default function DeskPage() {
                                     : { label: 'Assign a room', icon: BedDouble, onSelect: () => setDialog({ kind: 'assign', stay: toStayRef(s) }) }] as MenuItem[])
                                 : []),
                               ...(tab === 'late' && s.status === 'CONFIRMED'
+                                ? ([{ label: 'Guest already left — record stay…', icon: SI.History, onSelect: () => setRecordStay(s) }] as MenuItem[])
+                                : []),
+                              ...(tab === 'late' && s.status === 'CONFIRMED'
                                 ? ([{ label: 'Mark no-show…', icon: UserX, danger: true, onSelect: async () => (await confirm({ title: `Mark ${s.guest.name} as no-show?`, body: 'Assigned rooms return to inventory.', confirm: 'Mark no-show', danger: true })) && noShow.mutate(s) }] as MenuItem[])
                                 : []),
                               ...(['CONFIRMED', 'HELD', 'IN_HOUSE'].includes(s.status) ? ([{ label: 'Print bill', icon: SI.FileText, onSelect: () => printBill(s.id) }] as MenuItem[]) : []),
@@ -666,6 +671,11 @@ export default function DeskPage() {
                               </Button>
                             )}
                             {tab === 'late' && s.status === 'CONFIRMED' && (
+                              <Button size="sm" variant="secondary" icon={<SI.History className="size-3.5" />} onClick={() => setRecordStay(s)} title="The guest stayed and has left, but was never checked in on the system">
+                                Already left
+                              </Button>
+                            )}
+                            {tab === 'late' && s.status === 'CONFIRMED' && (
                               <Button
                                 size="sm"
                                 variant="danger"
@@ -674,7 +684,7 @@ export default function DeskPage() {
                                   if (
                                     await confirm({
                                       title: `Mark ${s.guest.name} as no-show?`,
-                                      body: 'Assigned rooms return to inventory.',
+                                      body: 'Only for a guest who never came: the stay charges are reversed and assigned rooms return to inventory. If the guest stayed and has left, use “Already left” instead.',
                                       confirm: 'Mark no-show',
                                       danger: true,
                                     })
@@ -738,6 +748,15 @@ export default function DeskPage() {
 
       <RoomPlannerDialog open={planner} date={date} onClose={() => setPlanner(false)} onDone={refresh} />
       <GuestRegisterDialog open={register} date={date} onClose={() => setRegister(false)} />
+      <RecordStayDialog
+        stay={recordStay}
+        open={!!recordStay}
+        onClose={() => setRecordStay(null)}
+        onDone={() => {
+          setRecordStay(null);
+          refresh();
+        }}
+      />
       <CheckInDialog
         stay={dialog?.kind === 'in' ? dialog.stay : null}
         open={dialog?.kind === 'in'}
