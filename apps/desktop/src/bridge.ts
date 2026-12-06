@@ -183,11 +183,35 @@ export async function openApiUrl(href: string, downloadName?: string | null) {
   }
 }
 
+/**
+ * The frame's HTML with its stylesheets written in. The print window resolves links against the House
+ * server (so logos load), where this app's own hashed CSS files don't exist: left as links, the document
+ * printed unstyled. Relative url()s (fonts, images) are made absolute against the sheet they came from.
+ */
+function inlineStyles(doc: Document) {
+  const css: string[] = [];
+  for (const sheet of Array.from(doc.styleSheets)) {
+    try {
+      const base = sheet.href ?? doc.baseURI;
+      const text = Array.from(sheet.cssRules).map((r) => r.cssText).join('\n');
+      css.push(text.replace(/url\(\s*(["']?)(?!data:|blob:|https?:|#)([^"')]+)\1\s*\)/g, (_m, q: string, u: string) => `url(${q}${new URL(u, base).href}${q})`));
+    } catch {
+      /* a sheet from another origin: leave it out */
+    }
+  }
+  const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('head link[rel="stylesheet"], head style').forEach((n) => n.remove());
+  const style = doc.createElement('style');
+  style.textContent = css.join('\n');
+  clone.querySelector('head')?.appendChild(style);
+  return clone.outerHTML;
+}
+
 /** Prints a document already in the page (an iframe the House built) through a print window. */
 async function printFrame(frame: HTMLIFrameElement) {
   const doc = frame.contentDocument;
   if (!doc) return;
-  const html = '<!doctype html>' + doc.documentElement.outerHTML;
+  const html = '<!doctype html>' + inlineStyles(doc);
   const title = doc.title || document.title;
   await native.openPrint(printableHtml(html), title, true).catch((e) => toast.error(String(e)));
   void autoSavePrinted(html, title);
