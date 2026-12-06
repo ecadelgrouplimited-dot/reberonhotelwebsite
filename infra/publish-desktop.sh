@@ -64,6 +64,20 @@ for p in d["platforms"].values():
     p["url"] = f"{base}/{p['url'].rsplit('/', 1)[-1]}"
 json.dump(d, open(path, "w"), indent=2)
 PY
+# Linux copies installed from a .deb or .rpm look for their own package (linux-x86_64-deb / -rpm); only the
+# AppImage can take the generic entry. Without these they download the AppImage and fail with
+# "invalid updater binary format".
+for kind in deb rpm; do
+  f="The-House-$VERSION-linux-$([ $kind = deb ] && echo amd64 || echo x86_64).$kind"
+  curl -fsSL "$REL/$f.sig" -o "$TMP/$f.sig" || { echo "No signature for $f; Linux $kind installs won't update." >&2; continue; }
+  python3 - "$TMP/update.json" "$BASE" "$f" "$kind" "$TMP/$f.sig" <<'PY'
+import json, sys
+path, base, name, kind, sig = sys.argv[1:6]
+d = json.load(open(path))
+d["platforms"][f"linux-x86_64-{kind}"] = {"signature": open(sig).read().strip(), "url": f"{base.rstrip('/')}/{name}"}
+json.dump(d, open(path, "w"), indent=2)
+PY
+done
 install -m 0644 "$TMP/update.json" "$DIR/update.json.new" && mv -f "$DIR/update.json.new" "$DIR/update.json"
 # The download page: point downloads.json at this server, refresh the unversioned Windows names, and
 # regenerate /desktop/ from it so the page always shows the version just published.
@@ -107,7 +121,7 @@ h1{margin:0 0 6px;font-size:26px}p.sub{margin:0 0 24px;color:rgba(255,255,255,.7
 <a class="hero" href="@B@/The-House-windows-x64-setup.exe"><div>Download for Windows 10 / 11 (.exe)<small>Version @V@ · No administrator password required · Automatic signed updates</small></div><span>Download .exe →</span></a>
 <div class="list">@ROWS@</div>
 <p class="note"><strong>First launch on Windows:</strong> if SmartScreen says &ldquo;Windows protected your PC&rdquo;, click <strong>More info → Run anyway</strong> once.</p>
-<p class="note"><strong>Linux:</strong> the AppImage updates itself. The .deb and .rpm packages do not: to update them, install the newer package over the old one.</p>
+<p class="note"><strong>Linux:</strong> the AppImage, .deb and .rpm all update themselves.</p>
 </main></body></html>""".replace("@V@", version).replace("@B@", base).replace("@ROWS@", rows)
 open(os.path.join(d, "index.html"), "w").write(html)
 PY
