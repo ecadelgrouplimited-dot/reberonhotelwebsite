@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import type { BriefInsightsDTO, CashRailDTO, FinanceKpisDTO, FinanceReportDTO, HouseReportDTO, MoneyByCurrency, MyPerformanceDTO, StaffPerformanceRowDTO } from '@reberon/contracts';
+import type { PaymentStage, RoomPaymentsDTO, BriefInsightsDTO, CashRailDTO, FinanceKpisDTO, FinanceReportDTO, HouseReportDTO, MoneyByCurrency, MyPerformanceDTO, StaffPerformanceRowDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { hotelToday } from '@reberon/utils';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -128,7 +128,7 @@ export class FinanceService {
       this.prisma.folioLine.findMany({ where: { kind: 'REFUND', date: { gte: day(from), lte: day(to) } }, include: { folio: { select: { currency: true } } } }),
       this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true, payments: { select: { method: true, amountMinor: true } } } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, amountPaidMinor: { gt: 0 } }, select: { amountPaidMinor: true, currency: true, paymentMethod: true, checkedInAt: true } }),
-      this.prisma.healthClubMembership.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd } }, select: { amountMinor: true, currency: true, createdAt: true } }),
+      this.prisma.healthClubMembership.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null }, select: { amountMinor: true, currency: true, createdAt: true } }),
       // Only money that actually left: paid expenses, dated by when they were paid (unpaid supplier bills are payables, not cash).
       this.prisma.expense.findMany({
         where: {
@@ -192,6 +192,72 @@ export class FinanceService {
       missingRefs: list.reduce((a, r) => a + r.missingRefs, 0),
     };
     return { rails: list, totals, daily };
+  }
+
+  /**
+   * Room money received in the period, by the day it was paid — and when in the stay: a deposit
+   * before arrival, at check-in, during the stay, at check-out, or after the guest left.
+   * (Room revenue elsewhere is earned per night; this is when the money actually came in.)
+   */
+  async roomPayments(from: string, to: string): Promise<RoomPaymentsDTO> {
+    const rows = await this.prisma.paymentIntent.findMany({
+      where: { status: 'SUCCEEDED', paidAt: { gte: kStart(from), lt: kStart(plus(to, 1)) } },
+      include: { reservation: { select: { id: true, code: true, arrival: true, departure: true, status: true, checkedInAt: true, checkedOutAt: true, contact: { select: { name: true } } } } },
+      orderBy: { paidAt: 'desc' },
+    });
+    const staff = new Map(
+      (await this.prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.recordedById).filter((x): x is string => !!x))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
+    );
+    const LABEL: Record<PaymentStage, string> = {
+      BEFORE_ARRIVAL: 'Before arrival (deposit)',
+      AT_CHECK_IN: 'At check-in',
+      DURING_STAY: 'During the stay',
+      AT_CHECK_OUT: 'At check-out',
+      AFTER_CHECK_OUT: 'After check-out',
+    };
+    const stageOf = (paid: Date, r: (typeof rows)[number]['reservation']): PaymentStage => {
+      const pd = kDate(paid);
+      const inDay = r.checkedInAt ? kDate(r.checkedInAt) : iso(r.arrival);
+      const outDay = r.checkedOutAt ? kDate(r.checkedOutAt) : iso(r.departure);
+      if (pd < iso(r.arrival) && pd < inDay) return 'BEFORE_ARRIVAL';
+      if (r.checkedOutAt && paid > r.checkedOutAt && pd > outDay) return 'AFTER_CHECK_OUT';
+      if (pd >= outDay) return r.checkedOutAt || pd === outDay ? 'AT_CHECK_OUT' : 'AFTER_CHECK_OUT';
+      if (pd <= inDay) return 'AT_CHECK_IN';
+      return 'DURING_STAY';
+    };
+    const stages = new Map<PaymentStage, { count: number; amount: M }>((Object.keys(LABEL) as PaymentStage[]).map((k) => [k, { count: 0, amount: zero() }]));
+    const total = zero();
+    const list: RoomPaymentsDTO['list'] = [];
+    for (const p of rows) {
+      if (p.currency !== 'UGX' && p.currency !== 'USD') continue;
+      const stage = stageOf(p.paidAt!, p.reservation);
+      const s = stages.get(stage)!;
+      s.count += 1;
+      s.amount[p.currency as Cur] += p.amountMinor;
+      total[p.currency as Cur] += p.amountMinor;
+      if (list.length < 300)
+        list.push({
+          id: p.id,
+          reservationId: p.reservation.id,
+          code: p.reservation.code,
+          guest: p.reservation.contact.name,
+          arrival: iso(p.reservation.arrival),
+          departure: iso(p.reservation.departure),
+          status: p.reservation.status,
+          paidAt: p.paidAt!.toISOString(),
+          currency: p.currency,
+          amountMinor: p.amountMinor.toString(),
+          method: p.method,
+          stage,
+          recordedBy: p.recordedById ? (staff.get(p.recordedById) ?? null) : null,
+        });
+    }
+    return {
+      total: out(total),
+      count: rows.length,
+      stages: [...stages.entries()].map(([key, v]) => ({ key, label: LABEL[key], count: v.count, amount: out(v.amount) })),
+      list,
+    };
   }
 
   kpis(h: HouseReportDTO, cash: Awaited<ReturnType<FinanceService['cash']>>): FinanceKpisDTO {
@@ -265,12 +331,13 @@ export class FinanceService {
     const tsStart = kStart(from);
     const tsEnd = kStart(plus(to, 1));
 
-    const [house, cmpHouse, cash, cmpCash, receivables] = await Promise.all([
+    const [house, cmpHouse, cash, cmpCash, receivables, roomPayments] = await Promise.all([
       this.reports.house(from, to),
       this.reports.house(cmpFrom, cmpTo),
       this.cash(from, to),
       this.cash(cmpFrom, cmpTo),
       this.receivables(today),
+      this.roomPayments(from, to),
     ]);
 
     const otbEnd = plus(`${today.slice(0, 8)}01`, 0);
@@ -476,7 +543,7 @@ export class FinanceService {
       from, to, compareMode: compare, compareFrom: cmpFrom, compareTo: cmpTo, generatedAt: new Date().toISOString(),
       kpis, compare: cmp, house, daily, roomTypes, ratePlans, channels,
       lengthOfStay: los.map(({ bucket, bookings }) => ({ bucket, bookings })),
-      dayOfWeek, pos, cash: { rails: cash.rails, totals: cash.totals }, receivables: rec, adjustments, onTheBooks, topGuests, staffPerformance, tax: taxOut,
+      dayOfWeek, pos, roomPayments, cash: { rails: cash.rails, totals: cash.totals }, receivables: rec, adjustments, onTheBooks, topGuests, staffPerformance, tax: taxOut,
       insights: this.insights(kpis, cmp, compare, cash.totals, receivables, adjustments, channels, onTheBooks.months[0]),
     };
   }

@@ -1,6 +1,6 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { MeDTO } from '@reberon/contracts';
@@ -52,6 +52,32 @@ export const usePwa = () => useContext(Ctx);
 const VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? 'dev';
 const APP_ROUTES: string[] = JSON.parse(process.env.NEXT_PUBLIC_APP_ROUTES ?? '["/"]');
 const TEMPLATE_ID = '00000000-0000-4000-8000-000000000000';
+/** Clear the saved pages and code, then load the page again — at most once a minute. */
+const RECOVER_KEY = 'rb-recovered-at';
+export async function recoverFromStaleCache(reason: string) {
+  const last = Number(sessionStorage.getItem(RECOVER_KEY) || 0);
+  if (Date.now() - last < 60_000) return false;
+  sessionStorage.setItem(RECOVER_KEY, String(Date.now()));
+  console.warn('recovering from a stale copy of the app:', reason);
+  try {
+    if ('caches' in window) {
+      const names = await caches.keys();
+      await Promise.all(names.filter((n) => n.startsWith('rb-pages') || n.startsWith('rb-static')).map((n) => caches.delete(n)));
+    }
+    const r = await navigator.serviceWorker?.getRegistration();
+    await r?.update().catch(() => undefined);
+  } catch {
+    /* reload anyway */
+  }
+  location.reload();
+  return true;
+}
+const isChunkError = (x: unknown) => {
+  const e = x as { name?: string; message?: string } | null;
+  const text = `${e?.name ?? ''} ${e?.message ?? String(x ?? '')}`;
+  return /ChunkLoadError|Loading (CSS )?chunk [\w-]+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(text);
+};
+
 const inFrame = () => typeof window !== 'undefined' && window.self !== window.top;
 const b64ToBytes = (s: string) => {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
@@ -78,6 +104,51 @@ export function PwaProvider({ me, children }: { me: MeDTO | undefined; children:
   const [dataAt, setDataAt] = useState<number | null>(null);
   const warmRun = useRef(false);
   const embedded = inFrame();
+  const pathname = usePathname();
+  /** A new release took over this tab: reload at the next safe moment. */
+  const staleRef = useRef(false);
+  const firstPath = useRef(pathname);
+
+  /* ── automatic recovery from an old or broken saved copy ── */
+  useEffect(() => {
+    if (embedded) return;
+    // "?reset" on any address: forget every saved copy on this device and start clean.
+    const url = new URL(location.href);
+    if (url.searchParams.has('reset')) {
+      url.searchParams.delete('reset');
+      void (async () => {
+        try {
+          const regs = (await navigator.serviceWorker?.getRegistrations()) ?? [];
+          await Promise.all(regs.map((r) => r.unregister()));
+          if ('caches' in window) await Promise.all((await caches.keys()).map((n) => caches.delete(n)));
+        } finally {
+          location.replace(url.pathname + url.search + url.hash);
+        }
+      })();
+      return;
+    }
+    // Code from a release that is no longer on the server: clear and reload once.
+    const onError = (e: ErrorEvent | Event) => {
+      const t = e.target as HTMLScriptElement | HTMLLinkElement | null;
+      const src = (t && 'src' in t && t.src) || (t && 'href' in t && t.href) || '';
+      if ((src && src.includes('/_next/static/')) || isChunkError((e as ErrorEvent).error ?? (e as ErrorEvent).message)) void recoverFromStaleCache(src || 'chunk error');
+    };
+    const onRejection = (e: PromiseRejectionEvent) => isChunkError(e.reason) && void recoverFromStaleCache('chunk load failed');
+    window.addEventListener('error', onError, true);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError, true);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, [embedded]);
+
+  // A new release is waiting in this tab: moving to another screen is the natural moment
+  // to load it — the person is leaving this screen anyway, so nothing typed is lost.
+  useEffect(() => {
+    if (pathname === firstPath.current) return;
+    firstPath.current = pathname;
+    if (staleRef.current) location.reload();
+  }, [pathname]);
 
   const refreshItems = useCallback(async () => {
     try {
@@ -113,6 +184,30 @@ export function PwaProvider({ me, children }: { me: MeDTO | undefined; children:
       reloading = true;
       location.reload();
     };
+    // A new release took over: reload now if nobody is looking, otherwise on the next
+    // screen change, when the tab is hidden, or after two quiet minutes (never on the
+    // till with a bill open — a cart is not saved across a reload).
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const busy = () => {
+      const a = document.activeElement as HTMLElement | null;
+      const typing = !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable);
+      const dialog = !!document.querySelector('[role="dialog"],[role="alertdialog"]');
+      return typing || dialog || location.pathname.startsWith('/pos');
+    };
+    const armIdle = () => {
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => (busy() ? armIdle() : onCtl()), 2 * 60_000);
+    };
+    const onHidden = () => document.visibilityState === 'hidden' && staleRef.current && !location.pathname.startsWith('/pos') && onCtl();
+    const markStale = () => {
+      if (staleRef.current) return;
+      staleRef.current = true;
+      setUpdateReady(true);
+      if (document.visibilityState === 'hidden') return onCtl();
+      armIdle();
+      for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, armIdle, { passive: true });
+      document.addEventListener('visibilitychange', onHidden);
+    };
     const onMsg = (e: MessageEvent) => {
       if (e.data?.type === 'navigate' && typeof e.data.url === 'string') router.push(new URL(e.data.url).pathname);
       if (e.data?.type === 'push') {
@@ -123,13 +218,21 @@ export function PwaProvider({ me, children }: { me: MeDTO | undefined; children:
     navigator.serviceWorker.addEventListener('message', onMsg);
     // Only reload for an update the person accepted.
     const accepted = () => sessionStorage.getItem('rb-sw-accept') === '1';
-    const ctlHandler = () => accepted() && onCtl();
+    const hadController = !!navigator.serviceWorker.controller;
+    const ctlHandler = () => {
+      if (accepted()) return onCtl();
+      // The very first worker taking over a fresh tab is not a new release.
+      if (hadController) markStale();
+    };
     navigator.serviceWorker.addEventListener('controllerchange', ctlHandler);
     return () => {
       alive = false;
       if (timer) clearInterval(timer);
       navigator.serviceWorker.removeEventListener('message', onMsg);
       navigator.serviceWorker.removeEventListener('controllerchange', ctlHandler);
+      if (idle) clearTimeout(idle);
+      for (const ev of ['pointerdown', 'keydown']) window.removeEventListener(ev, armIdle);
+      document.removeEventListener('visibilitychange', onHidden);
     };
   }, [embedded, qc, router]);
 

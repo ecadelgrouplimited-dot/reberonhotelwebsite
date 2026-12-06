@@ -458,6 +458,29 @@ export interface CashRailDTO {
   bySource: { rooms: MoneyByCurrency; pos: MoneyByCurrency; healthClub: MoneyByCurrency };
 }
 
+export type PaymentStage = 'BEFORE_ARRIVAL' | 'AT_CHECK_IN' | 'DURING_STAY' | 'AT_CHECK_OUT' | 'AFTER_CHECK_OUT';
+export interface RoomPaymentsDTO {
+  total: MoneyByCurrency;
+  count: number;
+  stages: { key: PaymentStage; label: string; count: number; amount: MoneyByCurrency }[];
+  /** Newest first (at most 300) */
+  list: {
+    id: string;
+    reservationId: string;
+    code: string;
+    guest: string;
+    arrival: string;
+    departure: string;
+    status: string;
+    paidAt: string;
+    currency: string;
+    amountMinor: string;
+    method: string;
+    stage: PaymentStage;
+    recordedBy: string | null;
+  }[];
+}
+
 export interface FinanceReportDTO {
   from: string;
   to: string;
@@ -480,6 +503,8 @@ export interface FinanceReportDTO {
     byHour: { hour: number; orders: number; revenueUGX: string }[];
     deskFnb: MoneyByCurrency;
   };
+  /** Room money received in the period, dated by when it was paid, and when in the stay it was paid. */
+  roomPayments: RoomPaymentsDTO;
   cash: {
     rails: CashRailDTO[];
     totals: { inflow: MoneyByCurrency; refunds: MoneyByCurrency; outflow: MoneyByCurrency; net: MoneyByCurrency; transactions: number; missingRefs: number };

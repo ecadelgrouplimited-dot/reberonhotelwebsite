@@ -11,10 +11,16 @@
  *                           (the outbox) and this worker replays them on reconnect,
  *                           even with the app closed (Background Sync)
  *  - Web Push:              system notifications that open the right screen
+ *
+ * A screen must always open as a page. A navigation is only ever answered with HTML:
+ * anything else (a router payload, an empty or untyped body — which a browser saves as
+ * a “.htm” download) is fetched again straight from the server, and never saved.
  */
 const VERSION = new URL(self.location.href).searchParams.get('v') || 'dev';
 const STATIC = `rb-static-${VERSION}`;
-const PAGES = 'rb-pages-v1';
+// Saved pages belong to one release: a new release starts from a clean page cache
+// (precacheAll fills it again straight away), so an old or broken copy never outlives a deploy.
+const PAGES = `rb-pages-${VERSION}`;
 const API = 'rb-api-v1';
 const ASSETS = 'rb-assets-v1';
 const KEEP = [STATIC, PAGES, API, ASSETS];
@@ -26,6 +32,8 @@ const NEVER_CACHE_API = /^\/v1\/admin\/(auth\/(login|refresh|logout)|push\/|.*\.
 /* ───────── lifecycle ───────── */
 
 self.addEventListener('install', (event) => {
+  // Take over as soon as installed: an old worker must not keep serving old pages.
+  self.skipWaiting();
   event.waitUntil(
     caches.open(STATIC).then((c) => Promise.all(CORE.map((u) => c.add(new Request(u, { credentials: 'include' })).catch(() => undefined)))),
   );
@@ -35,7 +43,10 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const names = await caches.keys();
-      await Promise.all(names.filter((n) => n.startsWith('rb-') && !KEEP.includes(n)).map((n) => caches.delete(n)));
+      // Keep the previous release's code one more round: a tab still open on it (the till
+      // mid-bill) can finish its screen before it reloads onto the new release.
+      const previous = names.filter((n) => n.startsWith('rb-static-') && n !== STATIC).sort().slice(-1);
+      await Promise.all(names.filter((n) => n.startsWith('rb-') && !KEEP.includes(n) && !previous.includes(n)).map((n) => caches.delete(n)));
       if (self.registration.navigationPreload) await self.registration.navigationPreload.enable().catch(() => undefined);
       await self.clients.claim();
       broadcast({ type: 'sw-activated', version: VERSION });
@@ -113,14 +124,42 @@ function pageKey(url) {
   return u.toString();
 }
 
+const isHtml = (res) => !!res && (res.headers.get('content-type') || '').toLowerCase().includes('text/html');
+
+/** A saved page, always re-labelled as HTML (and never as an attachment). */
+async function asPage(res) {
+  if (!res) return null;
+  const h = new Headers(res.headers);
+  h.set('content-type', 'text/html; charset=utf-8');
+  h.delete('content-disposition');
+  return new Response(await res.blob(), { status: 200, headers: h });
+}
+
+/** A page from the cache — only if it really is a page; anything else is thrown away. */
+async function savedPage(cache, key) {
+  for (const hit of [await cache.match(key), await cache.match(key, { ignoreSearch: true })]) {
+    if (!hit) continue;
+    if (isHtml(hit)) return asPage(hit);
+    await cache.delete(key, { ignoreSearch: true }).catch(() => undefined);
+  }
+  return null;
+}
+
 async function page(event, req) {
   const cache = await caches.open(PAGES);
   const key = pageKey(req.url);
   const network = (async () => {
-    const preload = await event.preloadResponse;
-    const res = preload || (await fetch(req));
+    const preload = await event.preloadResponse.catch(() => null);
+    let res = preload || (await fetch(req));
+    // A 200 that is not a page (a router payload, an untyped body from a stale browser
+    // cache) would be saved as a download. Ask the server again, bypassing every cache.
+    if (res.ok && !isHtml(res)) {
+      const again = await fetch(req.url, { credentials: 'include', cache: 'reload', headers: { accept: 'text/html' } }).catch(() => null);
+      if (again && (isHtml(again) || !again.ok)) res = again;
+      else if (res.status === 200) res = (await savedPage(cache, key)) || reloadPage(new URL(req.url).pathname);
+    }
     // A redirect to /login means the session ended; never save that as the page.
-    if (res.ok && !res.redirected && (res.headers.get('content-type') || '').includes('text/html')) {
+    if (res.ok && !res.redirected && isHtml(res)) {
       await cache.put(key, res.clone());
       await trim(PAGES, 250);
     }
@@ -129,7 +168,7 @@ async function page(event, req) {
   event.waitUntil(network.catch(() => undefined));
   const res = await withTimeout(network, NAV_TIMEOUT);
   if (res) return res;
-  const hit = (await cache.match(key)) || (await cache.match(key, { ignoreSearch: true }));
+  const hit = await savedPage(cache, key);
   if (hit) return hit;
   const tpl = await fromTemplate(cache, req.url);
   if (tpl) return tpl;
@@ -137,6 +176,13 @@ async function page(event, req) {
   const late = await network.catch(() => null);
   if (late) return late;
   return offlinePage(new URL(req.url).pathname);
+}
+
+/** Last resort when the server keeps answering with something that is not a page: try once more, cleanly. */
+function reloadPage(path) {
+  const html = `<!doctype html><meta charset="utf-8"><title>Opening…</title><p style="font:15px system-ui;padding:2rem">Opening ${path.replace(/[<>&"]/g, '')}…</p>
+<script>if(!sessionStorage.getItem('rb-reload-once')){sessionStorage.setItem('rb-reload-once','1');caches.keys().then(function(k){return Promise.all(k.filter(function(n){return n.indexOf('rb-pages')===0}).map(function(n){return caches.delete(n)}))}).finally(function(){location.reload()})}else{sessionStorage.removeItem('rb-reload-once');document.body.insertAdjacentHTML('beforeend','<p style="font:15px system-ui;padding:0 2rem">This screen did not load. <a href="/">Go to Today</a></p>')}</script>`;
+  return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 async function apiNetworkFirst(event, req) {
@@ -214,7 +260,7 @@ async function fromTemplate(cache, url) {
   }
   if (!best) return null;
   const res = await cache.match(best.k);
-  if (!res) return null;
+  if (!res || !isHtml(res)) return null;
   let html = await res.text();
   for (const [from, to] of best.swaps) html = html.split(from).join(to);
   return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'x-rb-template': '1' } });
@@ -308,7 +354,7 @@ function precacheAll(routes) {
       try {
         const res = await fetch(r, { credentials: 'include', headers: { accept: 'text/html' } });
         if (res.redirected || new URL(res.url).pathname.startsWith('/login')) signedOut = true;
-        else if (res.ok) {
+        else if (res.ok && isHtml(res)) {
           const html = await res.clone().text();
           await pages.put(pageKey(new URL(r, self.location.origin).toString()), res);
           for (const m of html.matchAll(/\/_next\/static\/[^"'\\\s)<>]+/g)) assets.add(m[0]);
@@ -503,7 +549,7 @@ self.addEventListener('message', (event) => {
         for (const u of msg.urls) {
           try {
             const res = await fetch(u, { credentials: 'include', headers: { accept: 'text/html' } });
-            if (res.ok && !res.redirected) await cache.put(pageKey(new URL(u, self.location.origin).toString()), res);
+            if (res.ok && !res.redirected && isHtml(res)) await cache.put(pageKey(new URL(u, self.location.origin).toString()), res);
           } catch {}
           n += 1;
           broadcast({ type: 'precache-progress', done: n, total: msg.urls.length });

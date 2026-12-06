@@ -118,12 +118,15 @@ function Reports() {
         ['Expenses', k.expenses, c.expenses],
         ['Gross operating profit', k.gop, c.gop],
         ['Collected (net of refunds)', k.collected, c.collected],
+        ['Room money received (by date paid)', r.roomPayments.total, undefined],
         ['ADR', k.adr, c.adr],
         ['RevPAR', k.revpar, c.revpar],
         ['TRevPAR', k.trevpar, c.trevpar],
       ] as const).map(([l, a, b]) => ['Summary', l, u(a), d(a), u(b), '']),
       ['Summary', 'Occupancy', `${k.occupancy}%`, '', `${c.occupancy}%`, `${k.roomNightsSold}/${k.roomNightsAvailable} room nights`],
       ...(r.house.departments ?? []).map((x) => ['Department', x.label, u(x.revenue), d(x.revenue), '', x.secondaryMetric]),
+      ...r.roomPayments.stages.map((x) => ['Room money received', x.label, u(x.amount), d(x.amount), '', `${x.count} payment${x.count === 1 ? '' : 's'}`]),
+      ...r.roomPayments.list.map((x) => ['Room payment', `${x.paidAt.slice(0, 10)} ${x.code} ${x.guest}`, cur(x.amountMinor, x.currency, 'UGX'), cur(x.amountMinor, x.currency, 'USD'), '', `${r.roomPayments.stages.find((s) => s.key === x.stage)?.label ?? x.stage} · stay ${x.arrival} – ${x.departure}${x.recordedBy ? ` · taken by ${x.recordedBy}` : ''}`]),
       ...r.roomTypes.map((x) => ['Room type', x.name, u(x.revenue), d(x.revenue), '', `${x.roomNightsSold} nights · ${x.occupancy}% · ADR ${money(x.adr.UGX, 'UGX')}`]),
       ...r.ratePlans.map((x) => ['Rate plan', x.name, u(x.revenue), d(x.revenue), '', `${x.roomNights} nights · ${x.bookings} bookings`]),
       ...r.channels.map((x) => ['Channel', SOURCE[x.source] ?? x.source, u(x.revenue), d(x.revenue), '', `${x.roomNights} nights · ${x.share}%`]),
@@ -241,7 +244,7 @@ function Overview({ r, vs, goTab }: { r: FinanceReportDTO; vs: string; goTab: (t
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi label="Net revenue" value={mm(k.netRevenue)} delta={<Delta now={big(k.netRevenue.UGX)} before={big(c.netRevenue.UGX)} label={vs} />} sub={vs} />
         <Kpi label="Operating profit (GOP)" value={mm(k.gop)} tone={big(k.gop.UGX) < 0n ? 'bad' : undefined} delta={<Delta now={big(k.gop.UGX)} before={big(c.gop.UGX)} />} sub={`${margin}% margin`} />
-        <Kpi label="Cash collected" value={mm(k.collected)} delta={<Delta now={big(k.collected.UGX)} before={big(c.collected.UGX)} />} sub="after refunds" href="/reports?tab=CASH" />
+        <Kpi label="Cash collected" value={mm(k.collected)} delta={<Delta now={big(k.collected.UGX)} before={big(c.collected.UGX)} />} sub={`after refunds · rooms ${mm(r.roomPayments.total)} paid in the period`} href="/reports?tab=CASH" />
         <Kpi label="Owed to the hotel" value={mm(r.receivables.total)} tone={big(r.receivables.total.UGX) > 0n ? 'bad' : 'good'} sub={`${r.receivables.debtors.length} open balance${r.receivables.debtors.length === 1 ? '' : 's'} today`} href="/reports?tab=RECEIVABLES" />
         <Kpi label="Occupancy" value={`${k.occupancy}%`} delta={<Delta kind="pts" now={k.occupancy} before={c.occupancy} />} sub={`${k.roomNightsSold}/${k.roomNightsAvailable} nights`} />
         <Kpi label="ADR" value={mm(k.adr)} delta={<Delta now={big(k.adr.UGX)} before={big(c.adr.UGX)} />} sub="per night sold" />
@@ -327,14 +330,16 @@ function Rooms({ r, vs }: { r: FinanceReportDTO; vs: string }) {
   const tot = r.roomTypes.reduce((a, x) => ({ n: a.n + x.roomNightsSold, av: a.av + x.roomNightsAvailable }), { n: 0, av: 0 });
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <Kpi label="Room revenue" value={mm(k.roomRevenue)} delta={<Delta now={big(k.roomRevenue.UGX)} before={big(c.roomRevenue.UGX)} />} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-7">
+        <Kpi label="Room revenue earned" value={mm(k.roomRevenue)} delta={<Delta now={big(k.roomRevenue.UGX)} before={big(c.roomRevenue.UGX)} />} sub="counted per night slept" />
+        <Kpi label="Room money received" value={mm(r.roomPayments.total)} sub={`${r.roomPayments.count} payment${r.roomPayments.count === 1 ? '' : 's'} by date paid`} />
         <Kpi label="Occupancy" value={`${k.occupancy}%`} delta={<Delta kind="pts" now={k.occupancy} before={c.occupancy} />} />
         <Kpi label="ADR" value={mm(k.adr)} delta={<Delta now={big(k.adr.UGX)} before={big(c.adr.UGX)} />} />
         <Kpi label="RevPAR" value={mm(k.revpar)} delta={<Delta now={big(k.revpar.UGX)} before={big(c.revpar.UGX)} />} />
         <Kpi label="Average stay" value={`${k.averageStay} nights`} delta={<Delta now={k.averageStay} before={c.averageStay} />} />
         <Kpi label="Cancellations" value={k.cancellations} delta={<Delta now={k.cancellations} before={c.cancellations} invert />} sub={`${k.noShows} no-show`} />
       </div>
+      <RoomPayments r={r} />
       <Section title="Daily occupancy" description={`Average ${k.occupancy}% · ${vs}: ${c.occupancy}%`}>
         <ColumnChart data={r.house.days.map((d) => ({ date: d.date, count: d.occupancy }))} label="Occupancy" max={100} format={(n) => `${Math.round(n)}%`} endLabel="last" caption={<>Rooms sold ÷ rooms available each night</>} height={170} />
       </Section>
@@ -365,6 +370,51 @@ function Rooms({ r, vs }: { r: FinanceReportDTO; vs: string }) {
         </Section>
       </div>
     </>
+  );
+}
+
+const STAGE_TONE: Record<string, 'blue' | 'neutral' | 'amber' | 'green' | 'red' | 'dark'> = {
+  BEFORE_ARRIVAL: 'blue',
+  AT_CHECK_IN: 'neutral',
+  DURING_STAY: 'amber',
+  AT_CHECK_OUT: 'green',
+  AFTER_CHECK_OUT: 'dark',
+};
+const kTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Room money by the day it was actually paid, and where in the stay it came in. */
+function RoomPayments({ r }: { r: FinanceReportDTO }) {
+  const p = r.roomPayments;
+  return (
+    <Section title="When room money came in" description="Room bills paid in this period, by the date the money was received — and whether it came before arrival, at check-in, during the stay, at check-out or after the guest left">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="payment-stages">
+        {p.stages.map((s) => (
+          <div key={s.key} className="rounded-xl border border-line bg-surface-2/40 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">{s.label}</p>
+            <p className="mt-1 text-sm font-semibold tabular">{mm(s.amount)}</p>
+            <p className="text-[11px] text-fg-muted">{s.count} payment{s.count === 1 ? '' : 's'}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-4">
+        <DataTable
+          head={['Paid', 'Booking', 'Guest', 'Stay', 'When', 'Method', 'Taken by', 'Amount']}
+          rows={p.list.map((x) => [
+            kTime(x.paidAt),
+            <Link key={x.id} href={`/reservations/${x.reservationId}`} className="font-medium hover:underline">{x.code}</Link>,
+            x.guest,
+            <span key="s" className="text-fg-muted">{fmtDay(x.arrival)} – {fmtDay(x.departure)}</span>,
+            <Pill key="w" tone={STAGE_TONE[x.stage]}>{p.stages.find((s) => s.key === x.stage)?.label ?? x.stage}</Pill>,
+            x.method ? x.method.replace(/_/g, ' ').toLowerCase().replace(/^./, (ch) => ch.toUpperCase()) : '—',
+            x.recordedBy ?? '—',
+            <b key="a">{money(x.amountMinor, x.currency)}</b>,
+          ])}
+          foot={['Total', '', '', '', '', '', '', mm(p.total)]}
+          empty="No room payments received in this period."
+        />
+      </div>
+      <p className="mt-3 text-[11.5px] text-fg-muted">Room revenue above is earned night by night; this table is the cash — a guest who pays at check-out shows here on the check-out day.</p>
+    </Section>
   );
 }
 
