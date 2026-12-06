@@ -15,6 +15,9 @@ import {
   zCreateExpenseInput,
   zCreateInventoryItemInput,
   zCreateMembershipInput,
+  zHealthClubPackageInput,
+  zUpdateHealthClubPackageInput,
+  zUpdateMembershipInput,
   zCreatePosCategoryInput,
   zCreatePosItemInput,
   zCreatePosOrderInput,
@@ -287,6 +290,54 @@ export class OperationsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.ops.createMembership(body, user);
+  }
+
+  @Patch('healthclub/memberships/:id')
+  @Requires('healthclub:operate')
+  updateMembership(
+    @Param('id') id: string,
+    @Body(new ZodPipe(zUpdateMembershipInput)) body: z.infer<typeof zUpdateMembershipInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.updateMembership(id, body, user);
+  }
+
+  @Delete('healthclub/memberships/:id')
+  @Requires('healthclub:operate')
+  deleteMembership(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteMembership(id, user);
+  }
+
+  @Delete('healthclub/access/:id')
+  @Requires('healthclub:operate')
+  deleteAccessLog(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteAccessLog(id, user);
+  }
+
+  /** The package catalogue is the Health Club outlet's POS menu — editing it needs the same right as editing the menu. */
+  @Post('healthclub/packages')
+  @Requires('pos:manage')
+  createClubPackage(
+    @Body(new ZodPipe(zHealthClubPackageInput)) body: z.infer<typeof zHealthClubPackageInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.createClubPackage(body, user);
+  }
+
+  @Patch('healthclub/packages/:id')
+  @Requires('pos:manage')
+  updateClubPackage(
+    @Param('id') id: string,
+    @Body(new ZodPipe(zUpdateHealthClubPackageInput)) body: z.infer<typeof zUpdateHealthClubPackageInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.updateClubPackage(id, body, user);
+  }
+
+  @Delete('healthclub/packages/:id')
+  @Requires('pos:manage')
+  deleteClubPackage(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteClubPackage(id, user);
   }
 
   @Post('healthclub/checkin')

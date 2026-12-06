@@ -128,6 +128,9 @@ export interface PosItemDTO {
   prepMinutes: number | null;
   inventoryItemId: string | null;
   stockOnHand?: number | null;
+  /** Health club package settings (Health Club outlet only): the facilities it opens and how many days it lasts */
+  clubService?: HealthClubService | null;
+  clubDays?: number | null;
   /** Scan any of these to sell it (its own, and its stock item's) */
   barcodes: PosBarcodeDTO[];
 }
@@ -358,6 +361,8 @@ export const zCreatePosItemInput = z.object({
   prepMinutes: z.number().int().min(0).max(240).optional().nullable(),
   inventoryItemId: z.string().uuid().optional().nullable(),
   isAvailable: z.boolean().default(true),
+  clubService: z.enum(HEALTH_CLUB_SERVICES).optional().nullable(),
+  clubDays: z.number().int().min(1).max(3650).optional().nullable(),
   /** The item's own barcodes (a stock item's barcodes come with the stock link) */
   barcodes: zPosBarcodeList.optional(),
 });
@@ -372,6 +377,8 @@ export const zTogglePosItemInput = z.object({
   priceMinorUSD: z.string().regex(/^\d+$/).optional().nullable(),
   prepMinutes: z.number().int().min(0).max(240).optional().nullable(),
   inventoryItemId: z.string().uuid().optional().nullable(),
+  clubService: z.enum(HEALTH_CLUB_SERVICES).optional().nullable(),
+  clubDays: z.number().int().min(1).max(3650).optional().nullable(),
   /** Replaces the item's own barcodes when given */
   barcodes: zPosBarcodeList.optional(),
 });
@@ -386,11 +393,15 @@ export interface HealthClubMembershipDTO {
   memberEmail: string | null;
   tier: MembershipTier;
   service: HealthClubService;
+  packageId: string | null;
+  packageName: string | null;
   currency: CurrencyCode;
   amountMinor: string;
   startDate: string;
   endDate: string;
   isActive: boolean;
+  /** Switched off by staff (as opposed to simply past its end date) */
+  paused: boolean;
   documentId: string | null;
   notes: string | null;
   visitsCount: number;
@@ -406,6 +417,7 @@ export interface HealthClubAccessLogDTO {
   guestPhone: string | null;
   service: HealthClubService;
   tier: MembershipTier;
+  packageName: string | null;
   currency: CurrencyCode;
   amountPaidMinor: string;
   paymentMethod: string | null;
@@ -421,7 +433,27 @@ export interface HealthClubAccessLogDTO {
   checkedOutAt: string | null;
 }
 
+/** A pass or membership the club sells. Same row as the POS menu item, so a price changed in either place is changed in both. */
+export interface HealthClubPackageDTO {
+  id: string;
+  categoryId: string;
+  categoryName: string;
+  sku: string;
+  name: string;
+  description: string | null;
+  service: HealthClubService;
+  days: number;
+  tier: MembershipTier;
+  priceMinorUGX: string;
+  priceMinorUSD: string | null;
+  isAvailable: boolean;
+  /** Members enrolled on it / visits paid for with it, so the owner knows what is safe to remove */
+  members: number;
+  activeMembers: number;
+}
+
 export interface HealthClubDashboardDTO {
+  packages: HealthClubPackageDTO[];
   memberships: HealthClubMembershipDTO[];
   accessLogs: HealthClubAccessLogDTO[];
   stats: {
@@ -433,27 +465,58 @@ export interface HealthClubDashboardDTO {
   };
 }
 
+export const zHealthClubPackageInput = z.object({
+  name: z.string().trim().min(2).max(140),
+  description: z.string().trim().max(300).optional().nullable(),
+  service: z.enum(HEALTH_CLUB_SERVICES),
+  days: z.number().int().min(1).max(3650),
+  priceMinorUGX: z.string().regex(/^\d+$/),
+  priceMinorUSD: z.string().regex(/^\d+$/).optional().nullable(),
+  isAvailable: z.boolean().default(true),
+});
+export const zUpdateHealthClubPackageInput = zHealthClubPackageInput.partial();
+
+const zPayMethod = z.enum(['CASH', 'MOBILE_MONEY', 'CARD', 'BANK_TRANSFER']);
+
+/** Enrol (or renew) a member on a package: the price, length and facilities come from the package, not from the screen. */
 export const zCreateMembershipInput = z.object({
   memberName: z.string().trim().min(2).max(120),
   memberPhone: z.string().trim().min(7).max(40),
   memberEmail: z.string().email().optional().or(z.literal('')),
-  tier: z.enum(MEMBERSHIP_TIERS),
-  service: z.enum(HEALTH_CLUB_SERVICES),
+  packageId: z.string().uuid(),
   currency: z.enum(['UGX', 'USD']).default('UGX'),
-  amountMinor: z.string().regex(/^\d+$/),
-  paymentMethod: z.enum(['CASH', 'MOBILE_MONEY', 'CARD', 'BANK_TRANSFER']).default('CASH'),
+  /** Taken off the package price, in minor units */
+  discountMinor: z.string().regex(/^\d+$/).default('0'),
+  /** YYYY-MM-DD; today when left out. A renewal starts when the old membership ends. */
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  paymentMethod: zPayMethod.default('CASH'),
   notes: z.string().trim().max(400).optional(),
+});
+
+export const zUpdateMembershipInput = z.object({
+  memberName: z.string().trim().min(2).max(120).optional(),
+  memberPhone: z.string().trim().min(7).max(40).optional(),
+  memberEmail: z.string().email().optional().nullable().or(z.literal('')),
+  notes: z.string().trim().max(400).optional().nullable(),
+  /** Pause or resume a membership */
+  isActive: z.boolean().optional(),
+  /** YYYY-MM-DD: move the dates (extend, correct or end early) */
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 export const zCheckInHealthClubInput = z.object({
   membershipId: z.string().uuid().optional().nullable(),
   reservationId: z.string().uuid().optional().nullable(),
+  /** A day pass the guest is buying (price from the package); left out for members and room guests */
+  packageId: z.string().uuid().optional().nullable(),
   guestName: z.string().trim().min(2).max(120),
   guestPhone: z.string().trim().max(40).optional(),
   service: z.enum(HEALTH_CLUB_SERVICES),
   tier: z.enum(MEMBERSHIP_TIERS).default('DAILY_PASS'),
   currency: z.enum(['UGX', 'USD']).default('UGX'),
   amountPaidMinor: z.string().regex(/^\d+$/).default('0'),
+  discountMinor: z.string().regex(/^\d+$/).default('0'),
   paymentMethod: z.enum(['CASH', 'MOBILE_MONEY', 'CARD', 'ROOM_FOLIO', 'MEMBER_PASS']).default('CASH'),
   gymTowelsIssued: z.number().int().min(0).max(10).default(1),
   sandalsIssued: z.boolean().default(false),

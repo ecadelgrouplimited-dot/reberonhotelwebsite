@@ -3,60 +3,38 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import {
-  CheckCircle2, Dumbbell, LogIn, LogOut, Printer, Search, UserPlus, Users,
-} from 'lucide-react';
-import type {
-  HealthClubAccessLogDTO,
-  HealthClubDashboardDTO,
-  HealthClubMembershipDTO,
-  HealthClubService,
-  MembershipTier,
-} from '@reberon/contracts';
-import { ApiError, get, patch, post } from '@/lib/api';
-import { money, toMinorStr } from '@/lib/money';
+import { CheckCircle2, Dumbbell, LogIn, LogOut, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, UserPlus, Users } from 'lucide-react';
+import type { HealthClubAccessLogDTO, HealthClubDashboardDTO, HealthClubMembershipDTO, HealthClubPackageDTO } from '@reberon/contracts';
+import { ApiError, del, get, patch } from '@/lib/api';
+import { money } from '@/lib/money';
 import { dateTime } from '@/lib/format';
+import { useCan } from '@/lib/providers';
+import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Empty, PageHeader, Pill, Skeleton, Tabs } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
-import { SelectInput, Switch, TextInput } from '@/components/ui/field';
+import { TextInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
+import {
+  CheckInDialog, EditMemberDialog, EnrollDialog, PackageDialog, SERVICE_LABEL, dayOf, lengthLabel, shortDay, todayYmd,
+} from '@/components/health-club/club-dialogs';
 
-const SERVICE_SHORT: Record<HealthClubService, string> = {
-  GYM_ONLY: 'Gym Only',
-  STEAM_ONLY: 'Steam Bath',
-  SAUNA_ONLY: 'Dry Sauna',
-  STEAM_SAUNA: 'Steam + Sauna',
-  FULL_COMBO: 'Full Combo (Gym+Steam+Sauna)',
-};
-
-const TIER_SHORT: Record<MembershipTier, string> = {
-  DAILY_PASS: 'Daily Pass',
-  MONTHLY: 'Monthly (30d)',
-  ANNUAL: 'Annual (365d)',
-  RESIDENT_GUEST: 'Room Guest',
-};
-
-const DEFAULT_PRICES: Record<string, string> = {
-  'DAILY_PASS:GYM_ONLY': '25000',
-  'DAILY_PASS:STEAM_ONLY': '30000',
-  'DAILY_PASS:SAUNA_ONLY': '30000',
-  'DAILY_PASS:STEAM_SAUNA': '45000',
-  'DAILY_PASS:FULL_COMBO': '60000',
-  'MONTHLY:GYM_ONLY': '250000',
-  'MONTHLY:STEAM_SAUNA': '320000',
-  'MONTHLY:FULL_COMBO': '450000',
-  'ANNUAL:GYM_ONLY': '2400000',
-  'ANNUAL:FULL_COMBO': '4200000',
-};
+type Tab = 'LOGS' | 'MEMBERS' | 'PACKAGES';
+const errText = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 
 export default function HealthClubPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'LOGS' | 'MEMBERS'>('LOGS');
+  const can = useCan();
+  const canManagePackages = can('pos:manage');
+  const canDelete = can('records:delete');
+  const [tab, setTab] = useState<Tab>('LOGS');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'INSIDE' | 'TOWELS_OUT'>('ALL');
+  const [memberFilter, setMemberFilter] = useState<'ALL' | 'ACTIVE' | 'ENDING' | 'EXPIRED'>('ALL');
   const [search, setSearch] = useState('');
   const [checkInOpen, setCheckInOpen] = useState(false);
-  const [enrollOpen, setEnrollOpen] = useState(false);
+  const [enroll, setEnroll] = useState<{ renewing: HealthClubMembershipDTO | null } | null>(null);
+  const [editMember, setEditMember] = useState<HealthClubMembershipDTO | null>(null);
+  const [pkgEditing, setPkgEditing] = useState<HealthClubPackageDTO | 'new' | null>(null);
   const [reconcileLog, setReconcileLog] = useState<HealthClubAccessLogDTO | null>(null);
 
   const { data, isLoading } = useQuery({
@@ -64,88 +42,64 @@ export default function HealthClubPage() {
     queryFn: () => get<HealthClubDashboardDTO>('/healthclub'),
     refetchInterval: 15000,
   });
-
   const stats = data?.stats;
+  const packages = data?.packages ?? [];
+  const refresh = () => { for (const k of ['healthclub', 'inventory']) qc.invalidateQueries({ queryKey: [k] }); qc.invalidateQueries({ queryKey: ['pos', 'outlets'] }); };
 
-  const filteredLogs = useMemo(() => {
-    return (data?.accessLogs ?? []).filter((l) => {
-      if (statusFilter === 'INSIDE' && l.checkedOutAt) return false;
-      if (statusFilter === 'TOWELS_OUT' && l.gymTowelsIssued - l.gymTowelsReturned <= 0) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        return (
-          l.guestName.toLowerCase().includes(q) ||
-          (l.guestPhone ?? '').toLowerCase().includes(q) ||
-          (l.lockerNumber ?? '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [data?.accessLogs, statusFilter, search]);
+  const removeLog = useMutation({
+    mutationFn: (id: string) => del(`/healthclub/access/${id}`),
+    onSuccess: () => { toast.success('Visit deleted'); refresh(); },
+    onError: (e) => toast.error(errText(e, 'Could not delete the visit')),
+  });
+  const removePkg = useMutation({
+    mutationFn: (p: HealthClubPackageDTO) => del<{ archived: boolean }>(`/healthclub/packages/${p.id}`),
+    onSuccess: (r) => { toast.success(r?.archived ? 'It has been sold, so it was switched off instead of deleted' : 'Package deleted'); refresh(); },
+    onError: (e) => toast.error(errText(e, 'Could not delete the package')),
+  });
+  const toggleMember = useMutation({
+    mutationFn: (m: HealthClubMembershipDTO) => patch(`/healthclub/memberships/${m.id}`, { isActive: m.paused }),
+    onSuccess: refresh,
+    onError: (e) => toast.error(errText(e, 'Could not update the member')),
+  });
 
-  const filteredMembers = useMemo(() => {
-    return (data?.memberships ?? []).filter((m) => {
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return (
-        m.memberName.toLowerCase().includes(q) ||
-        m.membershipNo.toLowerCase().includes(q) ||
-        m.memberPhone.toLowerCase().includes(q)
-      );
-    });
-  }, [data?.memberships, search]);
+  const q = search.trim().toLowerCase();
+  const filteredLogs = useMemo(() => (data?.accessLogs ?? []).filter((l) => {
+    if (statusFilter === 'INSIDE' && l.checkedOutAt) return false;
+    if (statusFilter === 'TOWELS_OUT' && l.gymTowelsIssued - l.gymTowelsReturned <= 0) return false;
+    return !q || l.guestName.toLowerCase().includes(q) || (l.guestPhone ?? '').toLowerCase().includes(q) || (l.lockerNumber ?? '').toLowerCase().includes(q);
+  }), [data?.accessLogs, statusFilter, q]);
+
+  const soon = dayOfPlus(7);
+  const filteredMembers = useMemo(() => (data?.memberships ?? []).filter((m) => {
+    if (memberFilter === 'ACTIVE' && !m.isActive) return false;
+    if (memberFilter === 'EXPIRED' && m.isActive) return false;
+    if (memberFilter === 'ENDING' && !(m.isActive && dayOf(m.endDate) <= soon)) return false;
+    return !q || m.memberName.toLowerCase().includes(q) || m.membershipNo.toLowerCase().includes(q) || m.memberPhone.toLowerCase().includes(q) || (m.packageName ?? '').toLowerCase().includes(q);
+  }), [data?.memberships, memberFilter, q, soon]);
+
+  const filteredPackages = packages.filter((p) => !q || p.name.toLowerCase().includes(q) || SERVICE_LABEL[p.service].toLowerCase().includes(q));
+  const noun = tab === 'PACKAGES' ? 'packages' : tab === 'MEMBERS' ? 'members' : 'visits';
 
   return (
     <div className="fade-in">
       <PageHeader
         title="Health Club & Spa · Gym, Steam & Sauna"
+        description="Packages and prices, members and visits — one price list shared with the POS"
         actions={
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="secondary"
-              icon={<UserPlus className="size-3.5" />}
-              onClick={() => setEnrollOpen(true)}
-            >
-              Enroll Member
-            </Button>
-            <Button
-              variant="primary"
-              icon={<LogIn className="size-3.5" />}
-              onClick={() => setCheckInOpen(true)}
-            >
-              Check In Guest
-            </Button>
+            {canManagePackages && <Button variant="secondary" icon={<Plus className="size-3.5" />} onClick={() => { setTab('PACKAGES'); setPkgEditing('new'); }}>New package</Button>}
+            <Button variant="secondary" icon={<UserPlus className="size-3.5" />} onClick={() => setEnroll({ renewing: null })}>Enrol member</Button>
+            <Button variant="primary" icon={<LogIn className="size-3.5" />} onClick={() => setCheckInOpen(true)}>Check in guest</Button>
           </div>
         }
       />
 
-      {/* Compact 5-tile KPI Strip */}
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <div className="card px-3.5 py-2.5">
-          <span className="text-[11px] font-medium text-fg-muted">Inside Now</span>
-          <p className="mt-0.5 text-[1.25rem] font-bold tabular">{stats?.currentlyInside ?? 0}</p>
-        </div>
-        <div className="card px-3.5 py-2.5">
-          <span className="text-[11px] font-medium text-fg-muted">Gym Towels Out</span>
-          <div className="mt-0.5 flex items-center gap-2">
-            <span className="text-[1.25rem] font-bold tabular">{stats?.towelsOutNow ?? 0}</span>
-            {(stats?.towelsOutNow ?? 0) > 0 && <Pill tone="amber">Out</Pill>}
-          </div>
-        </div>
-        <div className="card px-3.5 py-2.5">
-          <span className="text-[11px] font-medium text-fg-muted">Today’s Visits</span>
-          <p className="mt-0.5 text-[1.25rem] font-bold tabular">{stats?.todayVisits ?? 0}</p>
-        </div>
-        <div className="card px-3.5 py-2.5">
-          <span className="text-[11px] font-medium text-fg-muted">Active Members</span>
-          <p className="mt-0.5 text-[1.25rem] font-bold tabular">{stats?.activeMembers ?? 0}</p>
-        </div>
-        <div className="card px-3.5 py-2.5">
-          <span className="text-[11px] font-medium text-fg-muted">Today’s Revenue</span>
-          <p className="mt-0.5 text-[1.25rem] font-bold tabular">
-            {money(stats?.todayRevenueUGX ?? '0', 'UGX')}
-          </p>
-        </div>
+        <Stat label="Inside now" value={stats?.currentlyInside ?? 0} />
+        <Stat label="Gym towels out" value={stats?.towelsOutNow ?? 0} pill={(stats?.towelsOutNow ?? 0) > 0 ? 'Out' : undefined} />
+        <Stat label="Today’s visits" value={stats?.todayVisits ?? 0} />
+        <Stat label="Active members" value={stats?.activeMembers ?? 0} />
+        <Stat label="Today’s revenue" value={money(stats?.todayRevenueUGX ?? '0', 'UGX')} />
       </div>
 
       <div className="card overflow-hidden">
@@ -154,620 +108,163 @@ export default function HealthClubPage() {
           value={tab}
           onChange={setTab}
           items={[
-            {
-              value: 'LOGS',
-              label: 'Check-In & Towel Log',
-              count: data?.accessLogs.length ?? 0,
-            },
-            {
-              value: 'MEMBERS',
-              label: 'Memberships',
-              count: data?.memberships.length ?? 0,
-            },
+            { value: 'LOGS', label: 'Check-in & towel log', count: data?.accessLogs.length ?? 0 },
+            { value: 'MEMBERS', label: 'Members', count: data?.memberships.length ?? 0 },
+            { value: 'PACKAGES', label: 'Packages & prices', count: packages.length },
           ]}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/30 px-3 py-2">
           {tab === 'LOGS' ? (
-            <div className="flex items-center gap-1">
-              {(['ALL', 'INSIDE', 'TOWELS_OUT'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setStatusFilter(f)}
-                  className={`rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors ${
-                    statusFilter === f
-                      ? 'bg-fg text-bg'
-                      : 'text-fg-muted hover:bg-surface-2 hover:text-fg'
-                  }`}
-                >
-                  {f === 'ALL' ? 'All Visits' : f === 'INSIDE' ? 'Inside Now' : 'Unreturned Towels'}
-                </button>
-              ))}
-            </div>
+            <Chips value={statusFilter} onChange={setStatusFilter} items={[['ALL', 'All visits'], ['INSIDE', 'Inside now'], ['TOWELS_OUT', 'Unreturned towels']]} />
+          ) : tab === 'MEMBERS' ? (
+            <Chips value={memberFilter} onChange={setMemberFilter} items={[['ALL', 'Everyone'], ['ACTIVE', 'Active'], ['ENDING', 'Ending in 7 days'], ['EXPIRED', 'Expired / paused']]} />
           ) : (
-            <span className="text-[11.5px] text-fg-muted">
-              {filteredMembers.length} registered members
-            </span>
+            <span className="text-[11.5px] text-fg-muted">Change a price here or on the POS menu — it is the same list. {canManagePackages ? '' : 'You can view prices; ask a manager to change them.'}</span>
           )}
-
           <label className="relative w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
-            <input
-              className="input !min-h-7 !py-1 pl-8 text-[12px]"
-              placeholder="Search name, phone or locker…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <input className="input !min-h-7 !py-1 pl-8 text-[12px]" aria-label={`Search ${noun}`} placeholder={`Search ${noun}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
         </div>
 
-        <div>
-          {isLoading ? (
-            <div className="p-4">
-              <Skeleton className="h-52" />
-            </div>
-          ) : tab === 'LOGS' ? (
-            !filteredLogs.length ? (
-              <Empty icon={<Dumbbell className="size-4" />} title="No visits match filter" />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-left text-[12.5px]">
-                  <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    <tr>
-                      <th className="px-3.5 py-2">Guest</th>
-                      <th className="px-3.5 py-2">Pass</th>
-                      <th className="px-3.5 py-2">Facility</th>
-                      <th className="px-3.5 py-2">Locker</th>
-                      <th className="px-3.5 py-2">Gym Towels</th>
-                      <th className="px-3.5 py-2">Gear Issued</th>
-                      <th className="px-3.5 py-2 text-right">Fee</th>
-                      <th className="px-3.5 py-2 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {filteredLogs.map((log) => {
-                      const unreturned = log.gymTowelsIssued - log.gymTowelsReturned;
-                      const isInside = !log.checkedOutAt;
-                      return (
-                        <tr key={log.id} className="align-middle hover:bg-surface-2/30">
-                          <td className="px-3.5 py-2.5">
-                            <p className="font-semibold">{log.guestName}</p>
-                            <p className="text-[11px] text-fg-subtle">
-                              {dateTime(log.checkedInAt)}
-                              {log.guestPhone ? ` · ${log.guestPhone}` : ''}
-                            </p>
-                          </td>
-                          <td className="px-3.5 py-2.5 whitespace-nowrap">
-                            <Pill tone="neutral">{TIER_SHORT[log.tier]}</Pill>
-                          </td>
-                          <td className="px-3.5 py-2.5 whitespace-nowrap">
-                            <Pill tone="blue">{SERVICE_SHORT[log.service]}</Pill>
-                          </td>
-                          <td className="px-3.5 py-2.5 font-mono text-[12px]">
-                            {log.lockerNumber ? `#${log.lockerNumber}` : '—'}
-                          </td>
-                          <td className="px-3.5 py-2.5 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[12px]">
-                                {log.gymTowelsReturned}/{log.gymTowelsIssued}
-                              </span>
-                              {unreturned > 0 ? (
-                                <Pill tone="amber" dot>
-                                  {unreturned} out
-                                </Pill>
-                              ) : log.gymTowelsIssued > 0 ? (
-                                <Pill tone="green">OK</Pill>
-                              ) : null}
-                            </div>
-                          </td>
-                          <td className="px-3.5 py-2.5 text-[11.5px] text-fg-muted">
-                            {[
-                              log.sandalsIssued && 'Sandals',
-                              log.showerCapIssued && 'Cap',
-                              log.ropeIssued && 'Rope',
-                            ]
-                              .filter(Boolean)
-                              .join(', ') || '—'}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right font-mono tabular whitespace-nowrap">
-                            {BigInt(log.amountPaidMinor) > 0n
-                              ? money(log.amountPaidMinor, log.currency)
-                              : 'Pass'}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
-                              {log.documentId && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  icon={<Printer className="size-3" />}
-                                  onClick={() => printDocument(log.documentId!, '80MM')}
-                                >
-                                  80mm
-                                </Button>
-                              )}
-                              {isInside ? (
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  icon={<LogOut className="size-3" />}
-                                  onClick={() => setReconcileLog(log)}
-                                >
-                                  Check Out
-                                </Button>
-                              ) : (
-                                <Pill tone="neutral">
-                                  <CheckCircle2 className="size-3" /> Out
-                                </Pill>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          ) : !filteredMembers.length ? (
-            <Empty icon={<Users className="size-4" />} title="No memberships found" />
-          ) : (
+        {isLoading ? (
+          <div className="p-4"><Skeleton className="h-52" /></div>
+        ) : tab === 'LOGS' ? (
+          !filteredLogs.length ? <Empty icon={<Dumbbell className="size-4" />} title="No visits match" /> : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] text-left text-[12.5px]">
-                <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                  <tr>
-                    <th className="px-3.5 py-2">Member #</th>
-                    <th className="px-3.5 py-2">Name & Contact</th>
-                    <th className="px-3.5 py-2">Tier</th>
-                    <th className="px-3.5 py-2">Access</th>
-                    <th className="px-3.5 py-2">Validity</th>
-                    <th className="px-3.5 py-2 text-right">Visits</th>
-                    <th className="px-3.5 py-2 text-right">Amount</th>
-                    <th className="px-3.5 py-2 text-right">Status & Receipt</th>
-                  </tr>
-                </thead>
+              <table className="w-full min-w-[860px] text-left text-[12.5px]">
+                <thead className={thead}><tr>
+                  <th className="px-3.5 py-2">Guest</th><th className="px-3.5 py-2">Pass</th><th className="px-3.5 py-2">Facility</th><th className="px-3.5 py-2">Locker</th><th className="px-3.5 py-2">Gym towels</th><th className="px-3.5 py-2">Gear issued</th><th className="px-3.5 py-2 text-right">Fee</th><th className="px-3.5 py-2 text-right">Actions</th>
+                </tr></thead>
                 <tbody className="divide-y divide-line">
-                  {filteredMembers.map((m) => (
-                    <tr key={m.id} className="align-middle hover:bg-surface-2/30">
-                      <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent">
-                        {m.membershipNo}
-                      </td>
-                      <td className="px-3.5 py-2.5">
-                        <p className="font-semibold">{m.memberName}</p>
-                        <p className="text-[11px] text-fg-subtle">
-                          {m.memberPhone}
-                          {m.memberEmail ? ` · ${m.memberEmail}` : ''}
-                        </p>
-                      </td>
-                      <td className="px-3.5 py-2.5">
-                        <Pill tone="neutral">{TIER_SHORT[m.tier]}</Pill>
-                      </td>
-                      <td className="px-3.5 py-2.5">
-                        <Pill tone="blue">{SERVICE_SHORT[m.service]}</Pill>
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-fg-muted">
-                        {m.startDate.slice(0, 10)} → {m.endDate.slice(0, 10)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">
-                        {m.visitsCount}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">
-                        {money(m.amountMinor, m.currency)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Pill tone={m.isActive ? 'green' : 'neutral'} dot>
-                            {m.isActive ? 'Active' : 'Expired'}
-                          </Pill>
-                          {m.documentId && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon={<Printer className="size-3" />}
-                              onClick={() => printDocument(m.documentId!, 'A4')}
-                            >
-                              Receipt
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredLogs.map((log) => {
+                    const unreturned = log.gymTowelsIssued - log.gymTowelsReturned;
+                    return (
+                      <tr key={log.id} className="align-middle hover:bg-surface-2/30">
+                        <td className="px-3.5 py-2.5"><p className="font-semibold">{log.guestName}</p><p className="text-[11px] text-fg-subtle">{dateTime(log.checkedInAt)}{log.guestPhone ? ` · ${log.guestPhone}` : ''}</p></td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap"><Pill tone="neutral">{log.packageName ?? (log.tier === 'RESIDENT_GUEST' ? 'Room guest' : log.tier === 'DAILY_PASS' ? 'Day pass' : 'Member')}</Pill></td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap"><Pill tone="blue">{SERVICE_LABEL[log.service]}</Pill></td>
+                        <td className="px-3.5 py-2.5 font-mono text-[12px]">{log.lockerNumber ? `#${log.lockerNumber}` : '—'}</td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap"><div className="flex items-center gap-1.5"><span className="font-mono text-[12px]">{log.gymTowelsReturned}/{log.gymTowelsIssued}</span>{unreturned > 0 ? <Pill tone="amber" dot>{unreturned} out</Pill> : log.gymTowelsIssued > 0 ? <Pill tone="green">OK</Pill> : null}</div></td>
+                        <td className="px-3.5 py-2.5 text-[11.5px] text-fg-muted">{[log.sandalsIssued && 'Sandals', log.showerCapIssued && 'Cap', log.ropeIssued && 'Rope'].filter(Boolean).join(', ') || '—'}</td>
+                        <td className="px-3.5 py-2.5 text-right font-mono tabular whitespace-nowrap">{BigInt(log.amountPaidMinor) > 0n ? money(log.amountPaidMinor, log.currency) : 'Included'}</td>
+                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {log.documentId && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => printDocument(log.documentId!, '80MM')}>80mm</Button>}
+                            {!log.checkedOutAt ? <Button size="sm" variant="primary" icon={<LogOut className="size-3" />} onClick={() => setReconcileLog(log)}>Check out</Button> : <Pill tone="neutral"><CheckCircle2 className="size-3" /> Out</Pill>}
+                            {canDelete && <Button size="sm" variant="ghost" aria-label={`Delete the visit of ${log.guestName}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={() => { if (confirm(`Delete the visit of ${log.guestName}? Its receipt stays with the accounts.`)) removeLog.mutate(log.id); }} />}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          )}
-        </div>
+          )
+        ) : tab === 'MEMBERS' ? (
+          !filteredMembers.length ? <Empty icon={<Users className="size-4" />} title="No members found" body="Enrol a member to see them here." /> : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-left text-[12.5px]">
+                <thead className={thead}><tr>
+                  <th className="px-3.5 py-2">Member #</th><th className="px-3.5 py-2">Name & contact</th><th className="px-3.5 py-2">Package</th><th className="px-3.5 py-2">Valid</th><th className="px-3.5 py-2 text-right">Visits</th><th className="px-3.5 py-2 text-right">Paid</th><th className="px-3.5 py-2">Status</th><th className="px-3.5 py-2 text-right">Actions</th>
+                </tr></thead>
+                <tbody className="divide-y divide-line">
+                  {filteredMembers.map((m) => {
+                    const ends = dayOf(m.endDate);
+                    const left = Math.round((Date.parse(`${ends}T00:00:00Z`) - Date.parse(`${todayYmd()}T00:00:00Z`)) / 86_400_000);
+                    return (
+                      <tr key={m.id} className="align-middle hover:bg-surface-2/30">
+                        <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent">{m.membershipNo}</td>
+                        <td className="px-3.5 py-2.5"><p className="font-semibold">{m.memberName}</p><p className="text-[11px] text-fg-subtle">{m.memberPhone}{m.memberEmail ? ` · ${m.memberEmail}` : ''}</p></td>
+                        <td className="px-3.5 py-2.5"><p>{m.packageName ?? 'Membership'}</p><p className="text-[11px] text-fg-subtle">{SERVICE_LABEL[m.service]}</p></td>
+                        <td className="px-3.5 py-2.5 text-[11.5px] text-fg-muted whitespace-nowrap">{shortDay(dayOf(m.startDate))} → {shortDay(ends)}{m.isActive && <span className={cn('block', left <= 7 ? 'font-semibold text-warning' : 'text-fg-subtle')}>{left <= 0 ? 'ends today' : `${left} day${left === 1 ? '' : 's'} left`}</span>}</td>
+                        <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">{m.visitsCount}</td>
+                        <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">{money(m.amountMinor, m.currency)}</td>
+                        <td className="px-3.5 py-2.5"><Pill tone={m.isActive ? 'green' : m.paused ? 'amber' : 'neutral'} dot>{m.isActive ? 'Active' : m.paused ? 'Paused' : 'Expired'}</Pill></td>
+                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {m.documentId && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => printDocument(m.documentId!, 'A4')}>Receipt</Button>}
+                            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} onClick={() => setEnroll({ renewing: m })}>Renew</Button>
+                            <Button size="sm" variant="ghost" icon={<Pencil className="size-3" />} onClick={() => setEditMember(m)}>Edit</Button>
+                            {m.paused && <Button size="sm" variant="ghost" loading={toggleMember.isPending} onClick={() => toggleMember.mutate(m)}>Resume</Button>}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : !filteredPackages.length ? (
+          <Empty icon={<Tag className="size-4" />} title="No packages yet" body="Add the day passes and memberships you sell. They appear on the POS menu too." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-[12.5px]">
+              <thead className={thead}><tr>
+                <th className="px-3.5 py-2">Package</th><th className="px-3.5 py-2">Facilities</th><th className="px-3.5 py-2">Valid for</th><th className="px-3.5 py-2 text-right">Price (UGX)</th><th className="px-3.5 py-2 text-right">Price (USD)</th><th className="px-3.5 py-2 text-right">Members</th><th className="px-3.5 py-2">On sale</th>{canManagePackages && <th className="px-3.5 py-2" />}
+              </tr></thead>
+              <tbody className="divide-y divide-line">
+                {filteredPackages.map((p) => (
+                  <tr key={p.id} className={cn('align-middle hover:bg-surface-2/30', !p.isAvailable && 'opacity-60')}>
+                    <td className="px-3.5 py-2.5"><p className="font-semibold">{p.name}</p>{p.description && <p className="max-w-xs truncate text-[11px] text-fg-subtle">{p.description}</p>}</td>
+                    <td className="px-3.5 py-2.5"><Pill tone="blue">{SERVICE_LABEL[p.service]}</Pill></td>
+                    <td className="px-3.5 py-2.5 whitespace-nowrap">{lengthLabel(p.days)}</td>
+                    <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular">{money(p.priceMinorUGX, 'UGX')}</td>
+                    <td className="px-3.5 py-2.5 text-right font-mono tabular text-fg-muted">{p.priceMinorUSD ? money(p.priceMinorUSD, 'USD') : '—'}</td>
+                    <td className="px-3.5 py-2.5 text-right tabular">{p.days === 1 ? '—' : `${p.activeMembers} active${p.members > p.activeMembers ? ` · ${p.members} ever` : ''}`}</td>
+                    <td className="px-3.5 py-2.5"><Pill tone={p.isAvailable ? 'green' : 'neutral'} dot>{p.isAvailable ? 'Yes' : 'Off'}</Pill></td>
+                    {canManagePackages && (
+                      <td className="px-3.5 py-2 text-right whitespace-nowrap">
+                        <Button size="sm" variant="ghost" icon={<Pencil className="size-3" />} onClick={() => setPkgEditing(p)}>Edit</Button>
+                        {canDelete && <Button size="sm" variant="ghost" aria-label={`Delete ${p.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={() => { if (confirm(`Delete ${p.name}? If it has been sold it is switched off instead, so history stays intact.`)) removePkg.mutate(p); }} />}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
-      <CheckInDialog
-        open={checkInOpen}
-        onClose={() => setCheckInOpen(false)}
-        memberships={data?.memberships ?? []}
-        onSuccess={() => {
-          setCheckInOpen(false);
-          qc.invalidateQueries({ queryKey: ['healthclub'] });
-          qc.invalidateQueries({ queryKey: ['inventory'] });
-        }}
-      />
-
-      <EnrollMembershipDialog
-        open={enrollOpen}
-        onClose={() => setEnrollOpen(false)}
-        onSuccess={() => {
-          setEnrollOpen(false);
-          qc.invalidateQueries({ queryKey: ['healthclub'] });
-        }}
-      />
-
+      {checkInOpen && <CheckInDialog packages={packages} memberships={data?.memberships ?? []} onClose={() => setCheckInOpen(false)} />}
+      {enroll && <EnrollDialog packages={packages} renewing={enroll.renewing} onClose={() => setEnroll(null)} />}
+      {editMember && <EditMemberDialog member={editMember} canDelete={canDelete} onClose={() => setEditMember(null)} onRenew={() => { setEnroll({ renewing: editMember }); setEditMember(null); }} />}
+      {pkgEditing && <PackageDialog pkg={pkgEditing === 'new' ? null : pkgEditing} onClose={() => setPkgEditing(null)} />}
       {reconcileLog && (
         <ReconcileCheckoutDialog
           log={reconcileLog}
-          open={!!reconcileLog}
+          open
           onClose={() => setReconcileLog(null)}
-          onSuccess={() => {
-            setReconcileLog(null);
-            qc.invalidateQueries({ queryKey: ['healthclub'] });
-            qc.invalidateQueries({ queryKey: ['inventory'] });
-          }}
+          onSuccess={() => { setReconcileLog(null); refresh(); }}
         />
       )}
     </div>
   );
 }
 
-function CheckInDialog({
-  open,
-  onClose,
-  memberships,
-  onSuccess,
-}: {
-  open: boolean;
-  onClose: () => void;
-  memberships: HealthClubMembershipDTO[];
-  onSuccess: () => void;
-}) {
-  const [mode, setMode] = useState<'WALK_IN' | 'MEMBER' | 'RESIDENT'>('WALK_IN');
-  const [membershipId, setMembershipId] = useState('');
-  const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
-  const [service, setService] = useState<HealthClubService>('FULL_COMBO');
-  const [amountMajor, setAmountMajor] = useState('60000');
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'MOBILE_MONEY' | 'CARD'>('CASH');
-  const [gymTowelsIssued, setGymTowelsIssued] = useState('1');
-  const [sandalsIssued, setSandalsIssued] = useState(true);
-  const [showerCapIssued, setShowerCapIssued] = useState(true);
-  const [ropeIssued, setRopeIssued] = useState(false);
-  const [lockerNumber, setLockerNumber] = useState('');
+const thead = 'border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle';
+const dayOfPlus = (n: number) => new Date(Date.parse(`${todayYmd()}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-  const m = useMutation({
-    mutationFn: () => {
-      const tier: MembershipTier =
-        mode === 'MEMBER' ? 'MONTHLY' : mode === 'RESIDENT' ? 'RESIDENT_GUEST' : 'DAILY_PASS';
-      const amountPaidMinor = mode === 'WALK_IN' ? (toMinorStr(amountMajor, 'UGX') ?? '0') : '0';
-      return post<HealthClubAccessLogDTO>('/healthclub/checkin', {
-        membershipId: mode === 'MEMBER' && membershipId ? membershipId : undefined,
-        guestName: guestName.trim(),
-        guestPhone: guestPhone.trim() || undefined,
-        service,
-        tier,
-        amountPaidMinor,
-        currency: 'UGX',
-        paymentMethod: mode === 'WALK_IN' ? paymentMethod : 'MEMBER_PASS',
-        gymTowelsIssued: Number(gymTowelsIssued) || 0,
-        sandalsIssued,
-        showerCapIssued,
-        ropeIssued,
-        lockerNumber: lockerNumber.trim() || undefined,
-      });
-    },
-    onSuccess: (log) => {
-      toast.success(
-        `${log.guestName} checked in`,
-        log.documentId
-          ? {
-              action: {
-                label: 'Print 80mm',
-                onClick: () => printDocument(log.documentId!, '80MM'),
-              },
-            }
-          : undefined,
-      );
-      onSuccess();
-    },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Check-in failed'),
-  });
-
+function Stat({ label, value, pill }: { label: string; value: React.ReactNode; pill?: string }) {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      size="md"
-      title="Health Club Check-In"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={m.isPending}
-            disabled={!guestName.trim()}
-            onClick={() => m.mutate()}
-          >
-            Check In
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-3">
-        <div className="grid grid-cols-3 gap-1.5">
-          {(['WALK_IN', 'MEMBER', 'RESIDENT'] as const).map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => {
-                setMode(k);
-                if (k !== 'WALK_IN') setAmountMajor('0');
-                else setAmountMajor(DEFAULT_PRICES[`DAILY_PASS:${service}`] ?? '60000');
-              }}
-              className={`rounded-lg border px-2.5 py-1.5 text-[12px] font-semibold ${
-                mode === k ? 'border-fg bg-fg text-bg' : 'border-line bg-surface-2 text-fg-muted'
-              }`}
-            >
-              {k === 'WALK_IN' ? 'Walk-In Pass' : k === 'MEMBER' ? 'Member' : 'Room Guest'}
-            </button>
-          ))}
-        </div>
-
-        {mode === 'MEMBER' && (
-          <SelectInput
-            label="Member"
-            value={membershipId}
-            onChange={(e) => {
-              setMembershipId(e.target.value);
-              const found = memberships.find((x) => x.id === e.target.value);
-              if (found) {
-                setGuestName(found.memberName);
-                setGuestPhone(found.memberPhone);
-                setService(found.service);
-              }
-            }}
-          >
-            <option value="">— Select member —</option>
-            {memberships.map((mem) => (
-              <option key={mem.id} value={mem.id}>
-                {mem.membershipNo} · {mem.memberName} ({SERVICE_SHORT[mem.service]})
-              </option>
-            ))}
-          </SelectInput>
-        )}
-
-        <div className="grid grid-cols-2 gap-2.5">
-          <TextInput
-            label="Guest Name"
-            required
-            value={guestName}
-            onChange={(e) => setGuestName(e.target.value)}
-          />
-          <TextInput
-            label="Phone"
-            value={guestPhone}
-            onChange={(e) => setGuestPhone(e.target.value)}
-          />
-        </div>
-
-        <div className="grid grid-cols-3 gap-2.5">
-          <SelectInput
-            label="Facility"
-            wrapClassName="col-span-2"
-            value={service}
-            onChange={(e) => {
-              const s = e.target.value as HealthClubService;
-              setService(s);
-              if (mode === 'WALK_IN') {
-                setAmountMajor(DEFAULT_PRICES[`DAILY_PASS:${s}`] ?? '45000');
-              }
-            }}
-          >
-            {Object.entries(SERVICE_SHORT).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </SelectInput>
-          <TextInput
-            label="Locker #"
-            value={lockerNumber}
-            onChange={(e) => setLockerNumber(e.target.value)}
-            placeholder="L-14"
-          />
-        </div>
-
-        {mode === 'WALK_IN' && (
-          <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-line bg-surface-2/40 p-2.5">
-            <TextInput
-              label="Pass Fee (UGX)"
-              value={amountMajor}
-              onChange={(e) => setAmountMajor(e.target.value)}
-            />
-            <SelectInput
-              label="Payment"
-              value={paymentMethod}
-              onChange={(e) =>
-                setPaymentMethod(e.target.value as 'CASH' | 'MOBILE_MONEY' | 'CARD')
-              }
-            >
-              <option value="CASH">Cash (Auto-Receipt)</option>
-              <option value="MOBILE_MONEY">Mobile Money</option>
-              <option value="CARD">Card POS</option>
-            </SelectInput>
-          </div>
-        )}
-
-        <div className="rounded-lg border border-line p-3">
-          <div className="grid grid-cols-2 items-center gap-3">
-            <TextInput
-              label="Gym Towels Issued (Moss)"
-              type="number"
-              min={0}
-              max={5}
-              value={gymTowelsIssued}
-              onChange={(e) => setGymTowelsIssued(e.target.value)}
-            />
-            <div className="space-y-1.5 pt-2">
-              <Switch label="Spa Sandals" checked={sandalsIssued} onChange={setSandalsIssued} />
-              <Switch label="Shower Cap" checked={showerCapIssued} onChange={setShowerCapIssued} />
-              <Switch label="Skipping Rope" checked={ropeIssued} onChange={setRopeIssued} />
-            </div>
-          </div>
-        </div>
-      </div>
-    </Dialog>
+    <div className="card px-3.5 py-2.5">
+      <span className="text-[11px] font-medium text-fg-muted">{label}</span>
+      <div className="mt-0.5 flex items-center gap-2"><span className="text-[1.25rem] font-bold tabular">{value}</span>{pill && <Pill tone="amber">{pill}</Pill>}</div>
+    </div>
   );
 }
 
-function EnrollMembershipDialog({
-  open,
-  onClose,
-  onSuccess,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
-  const [memberName, setMemberName] = useState('');
-  const [memberPhone, setMemberPhone] = useState('');
-  const [memberEmail, setMemberEmail] = useState('');
-  const [tier, setTier] = useState<MembershipTier>('MONTHLY');
-  const [service, setService] = useState<HealthClubService>('FULL_COMBO');
-  const [priceMajor, setPriceMajor] = useState('450000');
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'MOBILE_MONEY' | 'CARD'>('MOBILE_MONEY');
-
-  const m = useMutation({
-    mutationFn: () =>
-      post<HealthClubMembershipDTO>('/healthclub/memberships', {
-        memberName: memberName.trim(),
-        memberPhone: memberPhone.trim(),
-        memberEmail: memberEmail.trim() || undefined,
-        tier,
-        service,
-        amountMinor: toMinorStr(priceMajor, 'UGX') ?? '450000',
-        currency: 'UGX',
-        paymentMethod,
-      }),
-    onSuccess: (mem) => {
-      toast.success(
-        `Enrolled ${mem.membershipNo}`,
-        mem.documentId
-          ? {
-              action: {
-                label: 'Print Receipt',
-                onClick: () => printDocument(mem.documentId!, 'A4'),
-              },
-            }
-          : undefined,
-      );
-      onSuccess();
-    },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not enroll member'),
-  });
-
+function Chips<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, string][] }) {
   return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      size="md"
-      title="Enroll Health Club Member"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={m.isPending}
-            disabled={!memberName.trim() || !memberPhone.trim()}
-            onClick={() => m.mutate()}
-          >
-            Enroll & Issue Receipt
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-3">
-        <TextInput
-          label="Full Name"
-          required
-          value={memberName}
-          onChange={(e) => setMemberName(e.target.value)}
-        />
-        <div className="grid grid-cols-2 gap-2.5">
-          <TextInput
-            label="Phone"
-            required
-            placeholder="+256 77…"
-            value={memberPhone}
-            onChange={(e) => setMemberPhone(e.target.value)}
-          />
-          <TextInput
-            label="Email"
-            type="email"
-            value={memberEmail}
-            onChange={(e) => setMemberEmail(e.target.value)}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <SelectInput
-            label="Tier"
-            value={tier}
-            onChange={(e) => {
-              const t = e.target.value as MembershipTier;
-              setTier(t);
-              setPriceMajor(DEFAULT_PRICES[`${t}:${service}`] ?? '450000');
-            }}
-          >
-            <option value="MONTHLY">Monthly (30 Days)</option>
-            <option value="ANNUAL">Annual (365 Days)</option>
-            <option value="DAILY_PASS">Single Day</option>
-          </SelectInput>
-          <SelectInput
-            label="Facilities"
-            value={service}
-            onChange={(e) => {
-              const s = e.target.value as HealthClubService;
-              setService(s);
-              setPriceMajor(DEFAULT_PRICES[`${tier}:${s}`] ?? '450000');
-            }}
-          >
-            {Object.entries(SERVICE_SHORT).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </SelectInput>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <TextInput
-            label="Fee (UGX)"
-            value={priceMajor}
-            onChange={(e) => setPriceMajor(e.target.value)}
-          />
-          <SelectInput
-            label="Payment"
-            value={paymentMethod}
-            onChange={(e) =>
-              setPaymentMethod(e.target.value as 'CASH' | 'MOBILE_MONEY' | 'CARD')
-            }
-          >
-            <option value="MOBILE_MONEY">Mobile Money</option>
-            <option value="CASH">Cash</option>
-            <option value="CARD">Card POS</option>
-          </SelectInput>
-        </div>
-      </div>
-    </Dialog>
+    <div className="flex items-center gap-1">
+      {items.map(([k, label]) => (
+        <button key={k} type="button" onClick={() => onChange(k)} className={cn('rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors', value === k ? 'bg-fg text-bg' : 'text-fg-muted hover:bg-surface-2 hover:text-fg')}>{label}</button>
+      ))}
+    </div>
   );
 }
 

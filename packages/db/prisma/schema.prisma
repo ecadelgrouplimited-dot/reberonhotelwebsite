@@ -1653,6 +1653,10 @@ model PosItem {
   isAvailable     Boolean  @default(true)
   prepMinutes     Int?     @db.SmallInt
   inventoryItemId String?  @db.Uuid
+  /// Health club package: set on the pass/membership items of the Health Club outlet. One catalogue, shared by the POS menu and the Health Club page.
+  clubService     HealthClubService?
+  /// How long the package lasts, in days (1 = day pass)
+  clubDays        Int?
   isSeed          Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -1804,6 +1808,8 @@ model HealthClubMembership {
   memberEmail  String?
   tier         MembershipTier
   service      HealthClubService
+  packageId    String?           @db.Uuid
+  packageName  String?
   currency     Currency          @default(UGX)
   amountMinor  BigInt
   startDate    DateTime
@@ -1829,6 +1835,7 @@ model HealthClubAccessLog {
   guestPhone        String?
   service           HealthClubService
   tier              MembershipTier
+  packageName       String?
   currency          Currency              @default(UGX)
   amountPaidMinor   BigInt                @default(0)
   paymentMethod     String?

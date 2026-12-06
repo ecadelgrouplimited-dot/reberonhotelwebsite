@@ -440,7 +440,7 @@ function Suppliers({ sups, loading, canManage, onEdit }: { sups: SupplierDTO[]; 
         <Search className="absolute left-2.5 top-2.5 size-3.5 text-fg-muted" />
         <input type="search" placeholder="Search name, contact, phone, TIN…" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 w-full rounded-lg border border-line bg-surface pl-8 pr-3 text-xs placeholder:text-fg-subtle focus:border-fg focus:outline-none" />
       </div>
-      {loading ? <Skeleton className="h-40" /> : shown.length === 0 ? <Empty title="No suppliers yet" body="Add the people and companies the hotel buys from — then pick them when recording expenses." /> : (
+      {loading ? <Skeleton className="h-40" /> : shown.length === 0 ? <Empty title="No suppliers yet" body="Add the people and companies the hotel buys from — then pick them when recording expenses. Archived suppliers are hidden unless you tick “Show archived”." action={canManage ? <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => onEdit('new')}>Add supplier</Button> : undefined} /> : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead><tr className="border-b border-line text-[10.5px] font-semibold uppercase tracking-wider text-fg-subtle"><th className="pb-2">Supplier</th><th className="pb-2">Supplies</th><th className="pb-2">Contact</th><th className="pb-2 text-right">Spent</th><th className="pb-2 text-right">Still owed</th><th className="pb-2">Last bought</th>{canManage && <th />}</tr></thead>
@@ -450,7 +450,7 @@ function Suppliers({ sups, loading, canManage, onEdit }: { sups: SupplierDTO[]; 
                 const owes = BigInt(s.unpaidUGX) > 0n || BigInt(s.unpaidUSD) > 0n;
                 return (
                   <tr key={s.id} className={cn('align-top', !s.isActive && 'opacity-55')}>
-                    <td className="py-2.5 pr-3"><b className="text-fg">{s.name}</b>{!s.isActive && <Pill tone="neutral" className="ml-1.5">Archived</Pill>}<span className="block font-mono text-[10.5px] text-fg-subtle">{s.code}{s.tin ? ` · TIN ${s.tin}` : ''}</span></td>
+                    <td className="py-2.5 pr-3">{canManage ? <button type="button" className="font-bold text-fg hover:underline" onClick={() => onEdit(s)}>{s.name}</button> : <b className="text-fg">{s.name}</b>}{!s.isActive && <Pill tone="neutral" className="ml-1.5">Archived</Pill>}<span className="block font-mono text-[10.5px] text-fg-subtle">{s.code}{s.tin ? ` · TIN ${s.tin}` : ''}</span></td>
                     <td className="py-2.5 pr-3 text-fg-muted">{s.categoryName ?? '—'}{s.departmentName ? <span className="block text-[11px] text-fg-subtle">{s.departmentName}</span> : null}</td>
                     <td className="py-2.5 pr-3 text-fg-muted">{s.contactPerson ?? ''}{s.phone && <span className="block">{s.phone}</span>}{s.email && <span className="block text-[11px]">{s.email}</span>}</td>
                     <td className="py-2.5 pr-3 text-right tabular">{mm({ UGX: s.totalSpendUGX, USD: s.totalSpendUSD })}<span className="block text-[11px] text-fg-subtle">{s.expenseCount} bill{s.expenseCount === 1 ? '' : 's'}</span></td>
@@ -458,7 +458,7 @@ function Suppliers({ sups, loading, canManage, onEdit }: { sups: SupplierDTO[]; 
                     <td className="py-2.5 pr-3 text-fg-muted">{s.lastExpenseDate ? fmtDay(s.lastExpenseDate) : '—'}</td>
                     {canManage && (
                       <td className="py-2 pl-2 text-right whitespace-nowrap">
-                        <Button size="sm" variant="ghost" aria-label={`Edit ${s.name}`} icon={<Pencil className="size-3.5" />} onClick={() => onEdit(s)} />
+                        <Button size="sm" variant="ghost" aria-label={`Edit ${s.name}`} icon={<Pencil className="size-3.5" />} onClick={() => onEdit(s)}>Edit</Button>
                         <Button size="sm" variant="ghost" aria-label={`Delete ${s.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={() => { if (confirm(s.expenseCount ? `${s.name} has ${s.expenseCount} expense(s). They will be archived so history stays intact. Continue?` : `Delete the supplier ${s.name}?`)) remove.mutate(s); }} />
                       </td>
                     )}

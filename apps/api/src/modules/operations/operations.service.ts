@@ -10,6 +10,7 @@ import type {
   HealthClubAccessLogDTO,
   HealthClubDashboardDTO,
   HealthClubMembershipDTO,
+  HealthClubPackageDTO,
   HotelDepartmentDTO,
   InventoryDashboardDTO,
   InventoryItemDTO,
@@ -44,6 +45,9 @@ import {
   zCreateExpenseInput,
   zCreateInventoryItemInput,
   zCreateMembershipInput,
+  zHealthClubPackageInput,
+  zUpdateHealthClubPackageInput,
+  zUpdateMembershipInput,
   zCreatePosCategoryInput,
   zCreatePosItemInput,
   zCreatePosOrderInput,
@@ -79,6 +83,8 @@ import { renderQrSvg } from '../documents/qr.js';
 import { posSlip } from '../documents/slip.js';
 import { BRAND, docFooter, docShell, esc, letterhead, loadHotel, TEAR_FEED_HTML } from '../documents/letterhead.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+/** Tier follows the package length: a day pass, a month-ish membership or a year. */
+const tierOfDays = (days: number): 'DAILY_PASS' | 'MONTHLY' | 'ANNUAL' => (days <= 1 ? 'DAILY_PASS' : days >= 365 ? 'ANNUAL' : 'MONTHLY');
 import { barcodeDto, describeCodes, posBarcodes, setInventoryBarcodes, setPosBarcodes } from './barcodes.js';
 
 /** Everything a bill's DTO needs: its outlet, lines, split parts and kitchen tickets. */
@@ -156,6 +162,8 @@ export class OperationsService {
           prepMinutes: it.prepMinutes,
           inventoryItemId: it.inventoryItemId,
           stockOnHand: it.inventoryItemId ? (stockMap.get(it.inventoryItemId) ?? 0) : null,
+          clubService: it.clubService,
+          clubDays: it.clubDays,
           barcodes: posBarcodes(it.barcodes, it.inventoryItemId ? stockCodes.get(it.inventoryItemId) : []),
         })),
       })),
@@ -1376,6 +1384,7 @@ export class OperationsService {
           prepMinutes: input.prepMinutes ?? null,
           inventoryItemId: input.inventoryItemId || null,
           isAvailable: input.isAvailable ?? true,
+          ...(await this.clubFieldsFor(tx, input.categoryId, input.name, input.clubService, input.clubDays)),
         },
       });
       if (input.barcodes?.length) await setPosBarcodes(tx, created.id, input.barcodes, created.inventoryItemId);
@@ -1418,6 +1427,8 @@ export class OperationsService {
           ...(input.inventoryItemId !== undefined
             ? { inventoryItemId: input.inventoryItemId || null }
             : {}),
+          ...(input.clubService !== undefined ? { clubService: input.clubService } : {}),
+          ...(input.clubDays !== undefined ? { clubDays: input.clubDays } : {}),
         },
       });
       if (input.barcodes) await setPosBarcodes(tx, id, input.barcodes, updated.inventoryItemId);
@@ -1665,7 +1676,12 @@ export class OperationsService {
   /* ───────────────────────── 2. Health Club & Spa (Gym, Steam, Sauna) ───────────────────────── */
 
   async healthClubDashboard(): Promise<HealthClubDashboardDTO> {
-    const [memberships, accessLogs, visitCounts] = await Promise.all([
+    const [packageRows, memberships, accessLogs, visitCounts] = await Promise.all([
+      this.prisma.posItem.findMany({
+        where: { clubDays: { not: null }, category: { outlet: { type: 'HEALTH_CLUB' } } },
+        include: { category: { select: { name: true } } },
+        orderBy: [{ clubDays: 'asc' }, { name: 'asc' }],
+      }),
       this.prisma.healthClubMembership.findMany({ orderBy: { createdAt: 'desc' } }),
       this.prisma.healthClubAccessLog.findMany({
         orderBy: { checkedInAt: 'desc' },
@@ -1690,7 +1706,33 @@ export class OperationsService {
       .filter((m) => m.createdAt >= todayStart && m.currency === 'UGX')
       .reduce((acc, m) => acc + m.amountMinor, 0n);
 
+    const now = new Date();
+    const onPackage = new Map<string, { all: number; active: number }>();
+    for (const m of memberships) {
+      if (!m.packageId) continue;
+      const c = onPackage.get(m.packageId) ?? { all: 0, active: 0 };
+      c.all++;
+      if (m.isActive && m.endDate >= now) c.active++;
+      onPackage.set(m.packageId, c);
+    }
+
     return {
+      packages: packageRows.map((i) => ({
+        id: i.id,
+        categoryId: i.categoryId,
+        categoryName: i.category.name,
+        sku: i.sku,
+        name: i.name,
+        description: i.description,
+        service: i.clubService ?? 'FULL_COMBO',
+        days: i.clubDays ?? 1,
+        tier: tierOfDays(i.clubDays ?? 1),
+        priceMinorUGX: i.priceMinorUGX.toString(),
+        priceMinorUSD: i.priceMinorUSD?.toString() ?? null,
+        isAvailable: i.isAvailable,
+        members: onPackage.get(i.id)?.all ?? 0,
+        activeMembers: onPackage.get(i.id)?.active ?? 0,
+      })),
       memberships: memberships.map((m) => ({
         id: m.id,
         membershipNo: m.membershipNo,
@@ -1699,11 +1741,14 @@ export class OperationsService {
         memberEmail: m.memberEmail,
         tier: m.tier,
         service: m.service,
+        packageId: m.packageId,
+        packageName: m.packageName,
         currency: m.currency as CurrencyCode,
         amountMinor: m.amountMinor.toString(),
         startDate: m.startDate.toISOString(),
         endDate: m.endDate.toISOString(),
         isActive: m.isActive && m.endDate >= new Date(),
+        paused: !m.isActive,
         documentId: m.documentId,
         notes: m.notes,
         visitsCount: countMap.get(m.id) ?? 0,
@@ -1718,6 +1763,7 @@ export class OperationsService {
         guestPhone: l.guestPhone,
         service: l.service,
         tier: l.tier,
+        packageName: l.packageName,
         currency: l.currency as CurrencyCode,
         amountPaidMinor: l.amountPaidMinor.toString(),
         paymentMethod: l.paymentMethod,
@@ -1733,7 +1779,7 @@ export class OperationsService {
         checkedOutAt: l.checkedOutAt?.toISOString() ?? null,
       })),
       stats: {
-        activeMembers: memberships.filter((m) => m.isActive && m.endDate >= new Date()).length,
+        activeMembers: memberships.filter((m) => m.isActive && m.endDate >= now).length,
         todayVisits: todayLogs.length,
         currentlyInside,
         towelsOutNow,
@@ -1742,12 +1788,160 @@ export class OperationsService {
     };
   }
 
+  /** Tier follows the package length: a day pass, a month-ish membership or a year. */
+  private async clubFieldsFor(
+    tx: Pick<PrismaService, 'posCategory'>,
+    categoryId: string,
+    name: string,
+    service?: string | null,
+    days?: number | null,
+  ): Promise<{ clubService?: any; clubDays?: number }> {
+    if (days) return { clubService: service ?? 'FULL_COMBO', clubDays: days };
+    const cat = await tx.posCategory.findUnique({ where: { id: categoryId }, include: { outlet: { select: { type: true } } } });
+    if (cat?.outlet.type !== 'HEALTH_CLUB' || !/pass|member|package/i.test(cat.name)) return {};
+    const d = /pass/i.test(cat.name) || /day pass/i.test(name) ? 1 : /annual|year/i.test(name) ? 365 : /quarter/i.test(name) ? 90 : 30;
+    return { clubService: service ?? 'FULL_COMBO', clubDays: d };
+  }
+
+  private async clubPackage(id: string) {
+    const pkg = await this.prisma.posItem.findFirst({
+      where: { id, clubDays: { not: null }, category: { outlet: { type: 'HEALTH_CLUB' } } },
+    });
+    if (!pkg) throw notFound('Health club package');
+    return pkg;
+  }
+
+  /** Price of a package in a currency, less any discount. Always worked out here, never trusted from the screen. */
+  private clubPrice(pkg: { name: string; priceMinorUGX: bigint; priceMinorUSD: bigint | null }, currency: 'UGX' | 'USD', discountMinor: string) {
+    const list = currency === 'USD' ? pkg.priceMinorUSD : pkg.priceMinorUGX;
+    if (list === null) throw badRequest(`${pkg.name} has no USD price — set one on the package first`);
+    const discount = BigInt(discountMinor || '0');
+    if (discount > list) throw badRequest('The discount is more than the price');
+    return { list, amount: list - discount, discount };
+  }
+
+  /** The hotel's days run on Kampala time. */
+  private kampalaDay(ymd: string, endOfDay = false) {
+    return new Date(`${ymd}T${endOfDay ? '23:59:59' : '00:00:00'}+03:00`);
+  }
+
+  async createClubPackage(input: z.infer<typeof zHealthClubPackageInput>, actor: AuthUser): Promise<HealthClubPackageDTO> {
+    const outlet = await this.prisma.posOutlet.findFirst({ where: { type: 'HEALTH_CLUB' }, orderBy: { createdAt: 'asc' } });
+    if (!outlet) throw badRequest('There is no Health Club outlet in the POS to hold the packages');
+    const catName = input.days === 1 ? 'Day Passes' : 'Memberships';
+    const category =
+      (await this.prisma.posCategory.findFirst({ where: { outletId: outlet.id, name: catName } })) ??
+      (await this.prisma.posCategory.create({ data: { outletId: outlet.id, name: catName, sortOrder: input.days === 1 ? 10 : 20 } }));
+    const sku = `HC-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 90 + 10)}`;
+    const item = await this.prisma.posItem.create({
+      data: {
+        categoryId: category.id,
+        sku,
+        name: input.name,
+        description: input.description || null,
+        priceMinorUGX: BigInt(input.priceMinorUGX),
+        priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null,
+        isAvailable: input.isAvailable,
+        clubService: input.service,
+        clubDays: input.days,
+      },
+    });
+    await this.audit.record({
+      actor,
+      action: 'healthclub.package.create',
+      entityType: 'PosItem',
+      entityId: item.id,
+      summary: `Added health club package ${item.name} (${input.days} day${input.days === 1 ? '' : 's'}, ${input.service}) at UGX ${item.priceMinorUGX}`,
+    });
+    return (await this.healthClubDashboard()).packages.find((p) => p.id === item.id)!;
+  }
+
+  async updateClubPackage(id: string, input: z.infer<typeof zUpdateHealthClubPackageInput>, actor: AuthUser): Promise<HealthClubPackageDTO> {
+    const before = await this.clubPackage(id);
+    let categoryId: string | undefined;
+    if (input.days !== undefined && (input.days === 1) !== (before.clubDays === 1)) {
+      // A pass becoming a membership (or back) moves between the POS tabs
+      const cat = await this.prisma.posCategory.findUnique({ where: { id: before.categoryId } });
+      const name = input.days === 1 ? 'Day Passes' : 'Memberships';
+      const target =
+        (await this.prisma.posCategory.findFirst({ where: { outletId: cat!.outletId, name } })) ??
+        (await this.prisma.posCategory.create({ data: { outletId: cat!.outletId, name, sortOrder: input.days === 1 ? 10 : 20 } }));
+      categoryId = target.id;
+    }
+    const item = await this.prisma.posItem.update({
+      where: { id },
+      data: {
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description || null } : {}),
+        ...(input.service ? { clubService: input.service } : {}),
+        ...(input.days !== undefined ? { clubDays: input.days } : {}),
+        ...(input.priceMinorUGX ? { priceMinorUGX: BigInt(input.priceMinorUGX) } : {}),
+        ...(input.priceMinorUSD !== undefined ? { priceMinorUSD: input.priceMinorUSD ? BigInt(input.priceMinorUSD) : null } : {}),
+        ...(input.isAvailable !== undefined ? { isAvailable: input.isAvailable } : {}),
+        ...(categoryId ? { categoryId } : {}),
+      },
+    });
+    const priceNote = item.priceMinorUGX !== before.priceMinorUGX ? ` · price UGX ${before.priceMinorUGX} → ${item.priceMinorUGX}` : '';
+    await this.audit.record({
+      actor,
+      action: 'healthclub.package.update',
+      entityType: 'PosItem',
+      entityId: id,
+      summary: `Updated health club package ${item.name}${priceNote}`,
+    });
+    return (await this.healthClubDashboard()).packages.find((p) => p.id === id)!;
+  }
+
+  async deleteClubPackage(id: string, actor: AuthUser) {
+    if (!has(actor, 'records:delete')) throw forbidden('You are not allowed to delete packages');
+    const item = await this.clubPackage(id);
+    const sold = await this.prisma.posOrderItem.count({ where: { itemId: id } });
+    if (sold > 0) {
+      await this.prisma.posItem.update({ where: { id }, data: { isAvailable: false } });
+      await this.audit.record({ actor, action: 'healthclub.package.update', entityType: 'PosItem', entityId: id, summary: `Hid health club package ${item.name} (it has sales, so it is kept)` });
+      return { deleted: false, archived: true };
+    }
+    await this.prisma.posItem.delete({ where: { id } });
+    await this.audit.record({ actor, action: 'healthclub.package.delete', entityType: 'PosItem', entityId: id, summary: `Deleted health club package ${item.name}` });
+    return { deleted: true, archived: false };
+  }
+
+  private mapMembership(m: any, visitsCount = 0): HealthClubMembershipDTO {
+    return {
+      id: m.id,
+      membershipNo: m.membershipNo,
+      memberName: m.memberName,
+      memberPhone: m.memberPhone,
+      memberEmail: m.memberEmail,
+      tier: m.tier,
+      service: m.service,
+      packageId: m.packageId,
+      packageName: m.packageName,
+      currency: m.currency as CurrencyCode,
+      amountMinor: m.amountMinor.toString(),
+      startDate: m.startDate.toISOString(),
+      endDate: m.endDate.toISOString(),
+      isActive: m.isActive && m.endDate >= new Date(),
+      paused: !m.isActive,
+      documentId: m.documentId,
+      notes: m.notes,
+      visitsCount,
+      createdAt: m.createdAt.toISOString(),
+    };
+  }
+
   async createMembership(input: z.infer<typeof zCreateMembershipInput>, actor: AuthUser): Promise<HealthClubMembershipDTO> {
+    const pkg = await this.clubPackage(input.packageId);
+    if (!pkg.isAvailable) throw badRequest(`${pkg.name} is switched off — turn it on before enrolling anyone`);
+    const days = pkg.clubDays!;
+    const service = pkg.clubService ?? 'FULL_COMBO';
+    const tier = tierOfDays(days);
+    const { amount } = this.clubPrice(pkg, input.currency, input.discountMinor);
     const membershipNo = await this.nextSeq('HC');
     const now = new Date();
-    const days = input.tier === 'ANNUAL' ? 365 : input.tier === 'MONTHLY' ? 30 : 1;
-    const endDate = new Date(now.getTime() + days * 86_400_000);
-    const amount = BigInt(input.amountMinor);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(now);
+    const startDate = this.kampalaDay(input.startDate ?? today);
+    const endDate = new Date(startDate.getTime() + days * 86_400_000 - 1000);
 
     let documentId: string | null = null;
     if (amount > 0n) {
@@ -1759,14 +1953,14 @@ export class OperationsService {
         lines: [
           {
             date: now.toISOString().slice(0, 10),
-            description: `Health Club ${input.tier.replace('_', ' ')} — ${input.service.replace('_', ' ')} (${membershipNo})`,
+            description: `Health Club — ${pkg.name} (${membershipNo})`,
             amountMinor: amount.toString(),
           },
         ],
         payment: {
           method: input.paymentMethod.replace('_', ' '),
           reference: membershipNo,
-          purpose: `Health Club Membership (${input.tier} · ${input.service})`,
+          purpose: `Health Club Membership (${pkg.name})`,
         },
         actor: { id: actor.id, name: actor.name },
       });
@@ -1779,11 +1973,13 @@ export class OperationsService {
         memberName: input.memberName,
         memberPhone: input.memberPhone,
         memberEmail: input.memberEmail || null,
-        tier: input.tier,
-        service: input.service,
+        tier,
+        service,
+        packageId: pkg.id,
+        packageName: pkg.name,
         currency: input.currency,
         amountMinor: amount,
-        startDate: now,
+        startDate,
         endDate,
         isActive: true,
         documentId,
@@ -1796,33 +1992,102 @@ export class OperationsService {
       action: 'healthclub.membership.create',
       entityType: 'HealthClubMembership',
       entityId: m.id,
-      summary: `Enrolled ${m.memberName} (${m.membershipNo} · ${m.tier})`,
+      summary: `Enrolled ${m.memberName} (${m.membershipNo} · ${pkg.name}) for ${input.currency} ${amount}`,
     });
 
-    return {
-      id: m.id,
-      membershipNo: m.membershipNo,
-      memberName: m.memberName,
-      memberPhone: m.memberPhone,
-      memberEmail: m.memberEmail,
-      tier: m.tier,
-      service: m.service,
-      currency: m.currency as CurrencyCode,
-      amountMinor: m.amountMinor.toString(),
-      startDate: m.startDate.toISOString(),
-      endDate: m.endDate.toISOString(),
-      isActive: m.isActive,
-      documentId: m.documentId,
-      notes: m.notes,
-      visitsCount: 0,
-      createdAt: m.createdAt.toISOString(),
-    };
+    return this.mapMembership(m);
+  }
+
+  async updateMembership(id: string, input: z.infer<typeof zUpdateMembershipInput>, actor: AuthUser): Promise<HealthClubMembershipDTO> {
+    const before = await this.prisma.healthClubMembership.findUnique({ where: { id } });
+    if (!before) throw notFound('Membership');
+    const start = input.startDate ? this.kampalaDay(input.startDate) : before.startDate;
+    const end = input.endDate ? this.kampalaDay(input.endDate, true) : before.endDate;
+    if (end < start) throw badRequest('The membership cannot end before it starts');
+    const m = await this.prisma.healthClubMembership.update({
+      where: { id },
+      data: {
+        ...(input.memberName ? { memberName: input.memberName } : {}),
+        ...(input.memberPhone ? { memberPhone: input.memberPhone } : {}),
+        ...(input.memberEmail !== undefined ? { memberEmail: input.memberEmail || null } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes || null } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        startDate: start,
+        endDate: end,
+      },
+    });
+    const changes = [
+      input.memberName && input.memberName !== before.memberName ? `name → ${input.memberName}` : '',
+      input.memberPhone && input.memberPhone !== before.memberPhone ? 'phone' : '',
+      input.isActive !== undefined && input.isActive !== before.isActive ? (input.isActive ? 'resumed' : 'paused') : '',
+      input.endDate ? `ends ${input.endDate}` : '',
+      input.startDate ? `starts ${input.startDate}` : '',
+    ].filter(Boolean);
+    await this.audit.record({
+      actor,
+      action: 'healthclub.membership.update',
+      entityType: 'HealthClubMembership',
+      entityId: id,
+      summary: `Updated member ${m.memberName} (${m.membershipNo})${changes.length ? ` · ${changes.join(', ')}` : ''}`,
+    });
+    const visits = await this.prisma.healthClubAccessLog.count({ where: { membershipId: id } });
+    return this.mapMembership(m, visits);
+  }
+
+  async deleteMembership(id: string, actor: AuthUser) {
+    if (!has(actor, 'records:delete')) throw forbidden('You are not allowed to remove members');
+    const m = await this.prisma.healthClubMembership.findUnique({ where: { id }, include: { _count: { select: { accessLogs: true } } } });
+    if (!m) throw notFound('Membership');
+    // Visits stay in the log (they lose only the link); the receipt stays with the accounts.
+    await this.prisma.healthClubMembership.delete({ where: { id } });
+    await this.audit.record({
+      actor,
+      action: 'healthclub.membership.delete',
+      entityType: 'HealthClubMembership',
+      entityId: id,
+      summary: `Removed member ${m.memberName} (${m.membershipNo}); ${m._count.accessLogs} visit(s) kept in the log`,
+    });
+    return { deleted: true };
+  }
+
+  async deleteAccessLog(id: string, actor: AuthUser) {
+    if (!has(actor, 'records:delete')) throw forbidden('You are not allowed to delete visits');
+    const log = await this.prisma.healthClubAccessLog.findUnique({ where: { id } });
+    if (!log) throw notFound('Visit');
+    await this.prisma.healthClubAccessLog.delete({ where: { id } });
+    await this.audit.record({
+      actor,
+      action: 'healthclub.visit.delete',
+      entityType: 'HealthClubAccessLog',
+      entityId: id,
+      summary: `Deleted the visit of ${log.guestName} (${log.checkedInAt.toISOString().slice(0, 10)})`,
+    });
+    return { deleted: true };
   }
 
   async checkInHealthClub(input: z.infer<typeof zCheckInHealthClubInput>, actor: AuthUser): Promise<HealthClubAccessLogDTO> {
-    const amount = BigInt(input.amountPaidMinor || '0');
     const now = new Date();
     let documentId: string | null = null;
+    let amount = BigInt(input.amountPaidMinor || '0');
+    let { service, tier } = input;
+    let packageName: string | null = null;
+    if (input.packageId) {
+      const pkg = await this.clubPackage(input.packageId);
+      if (pkg.clubDays !== 1) throw badRequest(`${pkg.name} is a membership — enrol the guest instead of checking them in`);
+      service = pkg.clubService ?? service;
+      tier = 'DAILY_PASS';
+      packageName = pkg.name;
+      amount = input.paymentMethod === 'ROOM_FOLIO' || input.paymentMethod === 'MEMBER_PASS' ? 0n : this.clubPrice(pkg, input.currency, input.discountMinor).amount;
+    }
+    if (input.membershipId) {
+      const mem = await this.prisma.healthClubMembership.findUnique({ where: { id: input.membershipId } });
+      if (!mem) throw notFound('Membership');
+      if (!mem.isActive || mem.endDate < now) throw badRequest(`${mem.memberName}'s membership (${mem.membershipNo}) is not active — renew it first`);
+      service = mem.service;
+      tier = mem.tier;
+      packageName = mem.packageName;
+      amount = 0n;
+    }
 
     if (amount > 0n && input.paymentMethod !== 'ROOM_FOLIO' && input.paymentMethod !== 'MEMBER_PASS') {
       const doc = await this.docs.issueDirectDocument({
@@ -1833,14 +2098,14 @@ export class OperationsService {
         lines: [
           {
             date: now.toISOString().slice(0, 10),
-            description: `Health Club Access — ${input.service.replace('_', ' ')} (${input.tier.replace('_', ' ')})`,
+            description: `Health Club Access — ${packageName ?? service.replace('_', ' ')}`,
             amountMinor: amount.toString(),
           },
         ],
         payment: {
           method: input.paymentMethod.replace('_', ' '),
           reference: null,
-          purpose: `Health Club & Spa Access (${input.service.replace('_', ' ')})`,
+          purpose: `Health Club & Spa Access (${packageName ?? service.replace('_', ' ')})`,
         },
         actor: { id: actor.id, name: actor.name },
       });
@@ -1878,8 +2143,9 @@ export class OperationsService {
         reservationId: input.reservationId ?? null,
         guestName: input.guestName,
         guestPhone: input.guestPhone ?? null,
-        service: input.service,
-        tier: input.tier,
+        service,
+        tier,
+        packageName,
         currency: input.currency,
         amountPaidMinor: amount,
         paymentMethod: input.paymentMethod,
@@ -1905,6 +2171,7 @@ export class OperationsService {
       guestPhone: row.guestPhone,
       service: row.service,
       tier: row.tier,
+      packageName: row.packageName,
       currency: row.currency as CurrencyCode,
       amountPaidMinor: row.amountPaidMinor.toString(),
       paymentMethod: row.paymentMethod,

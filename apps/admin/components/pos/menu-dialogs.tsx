@@ -35,6 +35,8 @@ const blankForm = {
   prepMinutes: '10',
   inventoryItemId: '',
   isAvailable: true,
+  clubService: 'FULL_COMBO',
+  clubDays: '',
   barcodes: [] as BarcodeRow[],
 };
 
@@ -80,6 +82,8 @@ export function MenuItemDialog({
         prepMinutes: item.prepMinutes !== null ? String(item.prepMinutes) : '',
         inventoryItemId: item.inventoryItemId ?? '',
         isAvailable: item.isAvailable,
+        clubService: item.clubService ?? 'FULL_COMBO',
+        clubDays: item.clubDays ? String(item.clubDays) : '',
         barcodes: item.barcodes.filter((b) => !b.fromStock).map(({ code, packQuantity, label }) => ({ code, packQuantity, label })),
       });
     } else {
@@ -115,6 +119,11 @@ export function MenuItemDialog({
   const usd = form.priceUSD.trim() ? toMinorStr(form.priceUSD, 'USD') : null;
   const usdInvalid = !!form.priceUSD.trim() && usd === null;
 
+  // The Health Club outlet's passes and memberships are the club's packages: facilities and length live on the same row.
+  const isClub = outlet?.type === 'HEALTH_CLUB';
+  const clubDaysN = form.clubDays.trim() ? Number(form.clubDays) : null;
+  const clubDaysBad = isClub && !!form.clubDays.trim() && (!Number.isInteger(clubDaysN) || clubDaysN! < 1 || clubDaysN! > 3650);
+
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -127,12 +136,14 @@ export function MenuItemDialog({
         prepMinutes: form.prepMinutes ? Number(form.prepMinutes) : null,
         inventoryItemId: form.inventoryItemId || null,
         isAvailable: form.isAvailable,
+        ...(isClub ? { clubService: form.clubService, clubDays: clubDaysN } : {}),
         barcodes: form.barcodes.map((b) => b.code),
       };
       return item ? patch(`/pos/items/${item.id}`, body) : post('/pos/items', body);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pos', 'outlets'] });
+      qc.invalidateQueries({ queryKey: ['healthclub'] });
       toast.success(item ? `${form.name} updated` : `${form.name} added to the menu`);
       onClose();
     },
@@ -207,6 +218,26 @@ export function MenuItemDialog({
             onChange={(e) => setForm({ ...form, prepMinutes: e.target.value })}
           />
         </div>
+        {isClub && (
+          <div className="grid gap-3 rounded-xl border border-line bg-surface-2/40 p-3 sm:grid-cols-2">
+            <SelectInput label="Club package · facilities" value={form.clubService} onChange={(e) => setForm({ ...form, clubService: e.target.value })}>
+              <option value="GYM_ONLY">Gym only</option>
+              <option value="STEAM_ONLY">Steam bath</option>
+              <option value="SAUNA_ONLY">Dry sauna</option>
+              <option value="STEAM_SAUNA">Steam + sauna</option>
+              <option value="FULL_COMBO">Full club (gym, steam, sauna)</option>
+            </SelectInput>
+            <TextInput
+              label="Valid for (days)"
+              inputMode="numeric"
+              value={form.clubDays}
+              onChange={(e) => setForm({ ...form, clubDays: e.target.value })}
+              placeholder="1 = day pass, 30 = month"
+              error={clubDaysBad ? 'Whole days, 1 or more' : undefined}
+              hint={clubDaysBad ? undefined : 'Shows on the Health Club page as a package — change it there or here'}
+            />
+          </div>
+        )}
         <SelectInput
           label="Deduct from stock item"
           value={form.inventoryItemId}
@@ -258,7 +289,7 @@ export function MenuItemDialog({
               type="submit"
               variant="primary"
               loading={save.isPending}
-              disabled={!form.name.trim() || !form.categoryId || ugx === null || usdInvalid}
+              disabled={!form.name.trim() || !form.categoryId || ugx === null || usdInvalid || clubDaysBad}
             >
               {item ? 'Save changes' : 'Add to menu'}
             </Button>
