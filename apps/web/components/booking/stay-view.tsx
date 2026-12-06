@@ -248,18 +248,28 @@ export function StayView({ code, token, waitForPayment }: { code: string; token:
             ))}
           </ul>
 
-          {/* Before you drive */}
+          {/* Find us — Google Maps starts from wherever the guest is; nothing here assumes a town. */}
           {confirmed && (
-            <div className="mt-8 rounded-[var(--r-lg)] bg-surface-2 p-6 text-sm leading-relaxed print:mt-4 print:p-4 print:border print:border-stone-200 print:bg-stone-50 stay-print-card">
-              <p className="font-semibold text-stone-900">Before you drive</p>
-              <p className="mt-1.5 text-fg-muted print:text-stone-700">
-                Leave Kampala by 6:30 to miss the Jinja traffic — six to seven hours with a lunch stop in Mbale. The last
-                kilometre is murram; take it slowly after rain. Call us from Mbale if you will arrive after dark; the gate is
-                staffed all night.
+            <div className="mt-8 rounded-[var(--r-lg)] bg-surface-2 p-6 text-sm leading-relaxed print:hidden stay-print-card">
+              <p className="font-semibold">Finding us &amp; questions</p>
+              <p className="mt-1.5 text-fg-muted">
+                Open the map to get directions from wherever you are. Anything else — a pick-up, early check-in, a celebration — just ask; a person reads every message.
               </p>
-              <a className="mt-2 inline-block underline print:hidden" href="/kapchorwa/getting-here">
-                Directions and the road, stop by stop
-              </a>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <a
+                  className="btn btn-secondary"
+                  href={site.contact.geo ? `https://www.google.com/maps/dir/?api=1&destination=${site.contact.geo.lat},${site.contact.geo.lng}` : '/kapchorwa/getting-here'}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <span className="btn-label">Open in Google Maps</span>
+                </a>
+                {site.contact.whatsapp && (
+                  <a className="btn btn-secondary" href={whatsappLink(site.contact.whatsapp, `Hello, this is ${s.guestName} about booking ${s.code}.`)} target="_blank" rel="noreferrer">
+                    <span className="btn-label">Ask us on WhatsApp</span>
+                  </a>
+                )}
+              </div>
             </div>
           )}
           <p className="mt-6 text-sm text-fg-subtle print:mt-3 print:text-xs stay-print-card">

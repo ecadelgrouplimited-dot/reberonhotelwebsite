@@ -27,7 +27,7 @@ export const DEFAULT_TEMPLATES: DefaultTemplate[] = [
     channel: 'EMAIL',
     subject: 'Confirmed: {{arrival}} at {{hotelName}} ({{code}})',
     heading: 'You’re booked, {{guestFirstName}}.',
-    body: 'Your stay is confirmed and we are getting your room ready. Everything you need is in this email — your booking, your requests, the road from where you are and how to reach us in one tap.\n\nCheck-in is from {{checkInTime}} on {{arrival}}; check-out by {{checkOutTime}} on {{departure}}. {{cancellationPolicy}}',
+    body: 'Your stay is confirmed and we are getting your room ready. Everything you need is in this email — your booking, the map to find us from wherever you are, and how to reach us in one tap.\n\nCheck-in is from {{checkInTime}} on {{arrival}}; check-out by {{checkOutTime}} on {{departure}}. {{cancellationPolicy}}',
     actionLabel: 'Manage your stay',
   },
   { key: 'booking.confirmed', channel: 'SMS', body: '{{hotelName}}: booking {{code}} confirmed. {{arrival}} to {{departure}}, {{room}}. Balance {{balance}}. Directions: {{mapLink}} Your stay: {{stayLink}}' },
@@ -116,6 +116,7 @@ export const DEFAULT_TEMPLATES: DefaultTemplate[] = [
  * is moved to the current default on start-up; edited templates are never touched.
  */
 export const LEGACY_DEFAULTS: { key: string; channel: MessageChannel; body: string }[] = [
+  { key: 'booking.confirmed', channel: 'EMAIL', body: 'Your stay is confirmed and we are getting your room ready. Everything you need is in this email — your booking, your requests, the road from where you are and how to reach us in one tap.\n\nCheck-in is from {{checkInTime}} on {{arrival}}; check-out by {{checkOutTime}} on {{departure}}. {{cancellationPolicy}}' },
   { key: 'stay.thank_you', channel: 'EMAIL', body: 'Thank you for staying at {{hotelName}}. If you have a minute, tell us how it was — one tap is enough, and the owner reads every answer.' },
   { key: 'stay.thank_you', channel: 'SMS', body: 'Thank you for staying at {{hotelName}}, {{guestFirstName}}. How was it? One tap: {{feedbackLink}}' },
   { key: 'stay.thank_you', channel: 'WHATSAPP', body: 'Thank you for staying at {{hotelName}}, {{guestFirstName}}. Safe travels! If you have a minute, how was it? {{feedbackLink}}' },

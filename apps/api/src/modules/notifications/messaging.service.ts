@@ -113,7 +113,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
 
   /** The hotel's look for an email: name, tagline, address, map. */
   private brand(st: Awaited<ReturnType<MessagingService['settings']>>): EmailBrand {
-    return { name: st.vars.hotelName, tagline: st.tagline || null, address: st.vars.address || null, mapLink: st.vars.mapLink, site: env.WEB_URL };
+    return { name: st.vars.hotelName, tagline: st.tagline || null, address: st.vars.address || null, mapLink: st.vars.mapLink, site: env.WEB_URL, logoUrl: `${env.WEB_URL}/brand/logo-horizontal-dark.png`, watermarkUrl: `${env.WEB_URL}/brand/email-watermark.png` };
   }
 
   /** Everything a reservation message may say, already formatted. */
@@ -128,7 +128,8 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
     ];
     const guests = `${r.adults} adult${r.adults > 1 ? 's' : ''}${r.children ? `, ${r.children} child${r.children > 1 ? 'ren' : ''}` : ''}`;
     // Directions from where they are, when we know it.
-    const mapLink = r.comingFrom && s.mapLink.includes('google.com/maps') ? `${s.mapLink}&origin=${encodeURIComponent(`${route?.name ?? r.comingFrom}, Uganda`)}` : s.mapLink;
+    // Google Maps starts from wherever the guest is, so the link never names a starting town.
+    const mapLink = s.mapLink;
     const nights = Math.round((r.departure.getTime() - r.arrival.getTime()) / 86_400_000);
     const room = r.rooms.map((x) => { const n = t(lt(types.find((y) => y.id === x.roomTypeId)?.name)); return n ? `${x.quantity > 1 ? `${x.quantity} × ` : ''}${n}` : ''; }).filter(Boolean).join(', ') || 'Your room';
     const vars: Vars = {
@@ -160,20 +161,8 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
       cancellationPolicy: ((x) => (typeof x === 'string' ? x : t(lt(x))) || '')((r.cancellationSnapshot as { text?: unknown } | null)?.text),
     };
     const sections: EmailSections = {
-      requests: { items: requestItems, eta: r.eta, emptyText: `No special requests yet — reply to this email or WhatsApp ${s.whatsapp} to add one (pick-up, early check-in, a celebration…).` },
-      route: {
-        from: route?.name ?? r.comingFrom ?? null,
-        distanceKm: route?.distanceKm != null ? String(route.distanceKm) : null,
-        driveTime: route?.driveTime ?? null,
-        leaveBy: route?.leaveBy ?? null,
-        advice: route?.advice ?? null,
-        roadNotes: route?.roadNotes ?? null,
-        stops: route?.stops ?? null,
-        transport: route?.transport ?? null,
-        mapLink,
-        askText: `Tell us where you are travelling from (reply or WhatsApp ${s.whatsapp}) and we will send you the best route and when to leave.`,
-      },
-      reach: { whatsapp: s.whatsappLink || null, call: s.callLink || null, callLabel: s.phone || null, email: s.email ? `mailto:${s.email}?subject=${encodeURIComponent(r.code)}` : null, emailLabel: s.email || null, hours: st.hours || null },
+      requests: { items: requestItems, eta: r.eta },
+      reach: { mapLink, whatsapp: s.whatsappLink || null, call: s.callLink || null, callLabel: s.phone || null, email: s.email ? `mailto:${s.email}?subject=${encodeURIComponent(r.code)}` : null, emailLabel: s.email || null, hours: st.hours || null },
     };
     const facts: [string, string][] = [
       ['Booking', r.code],
@@ -406,8 +395,7 @@ export class MessagingService implements OnModuleInit, OnModuleDestroy {
     const route = matchRoute(st.routes, vars.comingFrom);
     const sections: EmailSections = {
       requests: { items: (vars.specialRequests ?? '').split('; ').filter(Boolean), eta: vars.eta || null },
-      route: { from: route?.name ?? null, distanceKm: route?.distanceKm != null ? String(route.distanceKm) : null, driveTime: route?.driveTime ?? null, leaveBy: route?.leaveBy ?? null, advice: route?.advice ?? null, roadNotes: route?.roadNotes ?? null, stops: route?.stops ?? null, transport: route?.transport ?? null, mapLink: st.vars.mapLink },
-      reach: { whatsapp: st.vars.whatsappLink || null, call: st.vars.callLink || null, callLabel: st.vars.phone || null, email: st.vars.email ? `mailto:${st.vars.email}` : null, emailLabel: st.vars.email || null, hours: st.hours || null },
+      reach: { mapLink: st.vars.mapLink, whatsapp: st.vars.whatsappLink || null, call: st.vars.callLink || null, callLabel: st.vars.phone || null, email: st.vars.email ? `mailto:${st.vars.email}` : null, emailLabel: st.vars.email || null, hours: st.hours || null },
     };
     const facts: [string, string][] = def?.facts ? [['Booking', vars.code ?? 'RB-SAMPLE'], ['Arrive', vars.arrival ?? ''], ['Room', vars.room ?? ''], ['Guests', vars.guests ?? '']] : [];
     return { vars, facts, sections, brand: this.brand(st), reservation: null };
