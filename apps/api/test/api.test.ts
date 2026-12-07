@@ -129,18 +129,23 @@ describe('auth', () => {
     assert.equal(r.status, 403);
   });
 
-  test('refresh rotates; reusing an old refresh token ends the family', async () => {
+  test('refresh rotates; a replaced token is tolerated only for a racing tab, never after sign-out', async () => {
     const c = new Client();
     assert.equal((await c.login('desk@reberonhotel.com')).status, 200);
     const old = c.cookies.get('rb_rt')!;
     const r1 = await c.post('/admin/auth/refresh');
     assert.equal(r1.status, 200);
     assert.notEqual(c.cookies.get('rb_rt'), old);
+    // Presented again within seconds it is two tabs renewing at once (ADR-044): carried on.
+    const tab = new Client();
+    tab.cookies.set('rb_rt', old);
+    assert.equal((await tab.post('/admin/auth/refresh')).status, 200);
+    // Once the sign-in is ended, the old token is refused, and so is every renewed one.
+    assert.equal((await c.post('/admin/auth/logout')).status < 300, true);
     const thief = new Client();
     thief.cookies.set('rb_rt', old);
     assert.equal((await thief.post('/admin/auth/refresh')).status, 401);
-    // The legitimate session was revoked too.
-    assert.equal((await c.post('/admin/auth/refresh')).status, 401);
+    assert.equal((await tab.post('/admin/auth/refresh')).status, 401);
   });
 });
 
@@ -153,9 +158,14 @@ describe('role walls (the API is the wall)', () => {
   });
 
   test('housekeeping cannot see the inbox, content or payments-adjacent data', async () => {
-    for (const p of ['/admin/conversations', '/admin/pages', '/admin/waitlist', '/admin/dashboard', '/admin/audit']) {
+    for (const p of ['/admin/conversations', '/admin/pages', '/admin/waitlist', '/admin/audit']) {
       assert.equal((await hk.get(p)).status, 403, p);
     }
+    // Everyone has a dashboard; it only carries what their role may read.
+    const dash = await hk.get('/admin/dashboard');
+    assert.equal(dash.status, 200);
+    assert.deepEqual([dash.body.latestConversations, dash.body.latestWaitlist, dash.body.recentActivity], [[], [], []]);
+    assert.equal(dash.body.counts.openConversations, 0);
   });
 
   test('desk can work the inbox but not edit the website or read director audit logs', async () => {
@@ -451,6 +461,11 @@ describe('people, access and receipts', () => {
 
   test('receipts are numbered, verifiable and walled', async () => {
     const owner = await as('owner@reberonhotel.com');
+    // A paid till sale issues a receipt (the register is empty on a fresh seed).
+    const outlet = ((await owner.get('/admin/pos/outlets')).body as { id: string; categories: { items: { id: string }[] }[] }[]).find((o) => o.categories[0]?.items[0])!;
+    const sale = await owner.post('/admin/pos/orders', { outletId: outlet.id, paymentMethod: 'CASH', currency: 'UGX', settleNow: true, items: [{ itemId: outlet.categories[0]!.items[0]!.id, quantity: 1 }] });
+    assert.equal(sale.status, 201);
+    assert.ok(sale.body.documentId);
     const reg = await owner.get('/admin/documents?kind=RECEIPT');
     assert.equal(reg.status, 200);
     const docs = reg.body.data as { number: string; checkCode: string; amountMinor: string }[];
@@ -481,11 +496,18 @@ describe('movement V: POS, health club, quotations, inventory & requisitions', (
       tableOrRoom: 'Terrace 2',
       paymentMethod: 'CASH',
       currency: 'UGX',
+      settleNow: true,
       items: [{ itemId: item.id, quantity: 2, notes: 'Extra hot' }],
     });
     assert.equal(orderRes.status, 201);
     assert.match(orderRes.body.orderNumber, /^ORD-\d{4}-\d{5}$/);
-    assert.ok(orderRes.body.documentId, 'cash POS order auto-issues a receipt');
+    assert.ok(orderRes.body.documentId, 'a cash POS order paid now auto-issues a receipt');
+
+    // Without settleNow it opens as an unpaid bill: no receipt yet.
+    const tab = await owner.post('/admin/pos/orders', { outletId: bar.id, paymentMethod: 'CASH', currency: 'UGX', items: [{ itemId: item.id, quantity: 1 }] });
+    assert.equal(tab.status, 201);
+    assert.equal(tab.body.documentId, null);
+    assert.equal((await owner.patch(`/admin/pos/orders/${tab.body.id}/status`, { status: 'CANCELLED' })).status, 200);
 
     const kds = await owner.patch(`/admin/pos/orders/${orderRes.body.id}/status`, { status: 'COMPLETED' });
     assert.equal(kds.status, 200);

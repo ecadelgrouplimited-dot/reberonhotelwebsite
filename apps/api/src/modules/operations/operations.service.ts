@@ -2984,12 +2984,19 @@ export class OperationsService {
   /** Scan-to-receive: a whole delivery in one go, one Stock In movement per item. */
   async receiveStock(input: z.infer<typeof zReceiveStockInput>, actor: AuthUser): Promise<StockBatchResultDTO> {
     // The same item scanned in two places on the list counts once, added up.
-    const merged = new Map<string, { quantity: number; cost: bigint | null }>();
+    // A line without a price is the same product at the price given on its other lines: it is not
+    // free, so it must not pull the average cost down.
+    const sums = new Map<string, { quantity: number; pricedQty: number; pricedCost: bigint }>();
     for (const l of input.lines) {
-      const m = merged.get(l.itemId);
+      const m = sums.get(l.itemId) ?? { quantity: 0, pricedQty: 0, pricedCost: 0n };
       // What this line cost: the total when given (exact), else unit price × quantity.
       const lineCost = l.totalCostMinor ? BigInt(l.totalCostMinor) : l.unitCostMinor ? BigInt(l.unitCostMinor) * BigInt(l.quantity) : null;
-      merged.set(l.itemId, { quantity: (m?.quantity ?? 0) + l.quantity, cost: lineCost == null && m?.cost == null ? null : (m?.cost ?? 0n) + (lineCost ?? 0n) });
+      sums.set(l.itemId, { quantity: m.quantity + l.quantity, pricedQty: m.pricedQty + (lineCost == null ? 0 : l.quantity), pricedCost: m.pricedCost + (lineCost ?? 0n) });
+    }
+    const merged = new Map<string, { quantity: number; cost: bigint | null }>();
+    for (const [itemId, m] of sums) {
+      const cost = m.pricedQty === 0 ? null : m.pricedQty === m.quantity ? m.pricedCost : (m.pricedCost * BigInt(m.quantity) + BigInt(m.pricedQty) / 2n) / BigInt(m.pricedQty);
+      merged.set(itemId, { quantity: m.quantity, cost });
     }
     if (input.supplierId && !(await this.prisma.supplier.findUnique({ where: { id: input.supplierId } }))) throw notFound('Supplier');
     const reference = input.reference || 'DELIVERY';

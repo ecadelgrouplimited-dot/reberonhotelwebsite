@@ -53,13 +53,18 @@ const MENUS: Record<NavMenuKey, Item[]> = {
 };
 
 export async function seedNavigation() {
-  if (await prisma.navigationItem.count()) return log('navigation', 'exists, skipped');
+  // Migrations add a few links of their own (gallery, legal pages…) even on a fresh database, so
+  // "any link exists" doesn't mean the menus were seeded: seed while the header is still empty, and
+  // skip only a link already there at the same place.
+  if (await prisma.navigationItem.count({ where: { menu: 'HEADER' } })) return log('navigation', 'exists, skipped');
+  const ensure = async (menu: NavMenuKey, parentId: string | null, item: Item, order: number) => {
+    const found = await prisma.navigationItem.findFirst({ where: { menu, parentId, url: item.url } });
+    return found ?? prisma.navigationItem.create({ data: { menu, parentId, label: en(item.label), target: 'URL', url: item.url, order } });
+  };
   for (const [menu, items] of Object.entries(MENUS) as [NavMenuKey, Item[]][]) {
     for (const [order, item] of items.entries()) {
-      const parent = await prisma.navigationItem.create({ data: { menu, label: en(item.label), target: 'URL', url: item.url, order } });
-      for (const [i, child] of (item.children ?? []).entries()) {
-        await prisma.navigationItem.create({ data: { menu, parentId: parent.id, label: en(child.label), target: 'URL', url: child.url, order: i } });
-      }
+      const parent = await ensure(menu, null, item, order);
+      for (const [i, child] of (item.children ?? []).entries()) await ensure(menu, parent.id, child, i);
     }
   }
   log('navigation', `${Object.keys(MENUS).length} menus`);
