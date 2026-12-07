@@ -59,6 +59,7 @@ async function probe() {
     state = 'down';
   }
   if (state === 'up' && pending) send(pending);
+  if (state === 'up') void postMenu();
 }
 
 function send(show: Show) {
@@ -95,4 +96,35 @@ export function toCounterHelper(view: CustomerView | null) {
   }
   prev = view;
   send(showOf(view));
+}
+
+/* ── The till's menu, for the loop the display plays while no bill is open ── */
+
+export type CounterMenu = { outlet: string; items: { name: string; priceMinor: string; currency: 'UGX' | 'USD' }[] };
+
+let lastMenu = '';
+let menuBody = '';
+
+async function postMenu() {
+  if (!menuBody || menuBody === lastMenu || state !== 'up') return;
+  const body = menuBody;
+  const res = await fetch(`${HELPER}/v1/idle`, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' }, mode: 'cors', credentials: 'omit' }).catch(() => null);
+  if (res?.ok) lastMenu = body;
+}
+
+/** The POS calls this with its current till's available items; sent once per change (and again
+ *  as soon as a helper that started later answers). */
+export function sendMenuToCounterHelper(menu: CounterMenu) {
+  if (typeof window === 'undefined' || inDesktop()) return;
+  void (async () => {
+    const { loadBrand } = await import('./brand');
+    const hotel = (await loadBrand().catch(() => null))?.name ?? '';
+    menuBody = JSON.stringify({
+      hotel,
+      outlet: menu.outlet,
+      items: menu.items.slice(0, 300).map((i) => ({ name: i.name, price: majorOf(i.priceMinor, i.currency), currency: i.currency })),
+    });
+    if (state === 'unknown' || (state === 'down' && Date.now() - checkedAt > RETRY_MS)) return void probe();
+    await postMenu();
+  })();
 }

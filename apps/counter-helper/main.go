@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	version = "1.1.0"
+	version = "1.2.0"
 	addr    = "127.0.0.1:17361"
 	self    = "http://" + addr
 )
@@ -50,12 +50,14 @@ type Config struct {
 	OpenOnStart bool    `json:"openOnStart"`
 	Autostart   bool    `json:"autostart"`
 	Pole        PoleCfg `json:"pole"`
+	Idle        IdleCfg `json:"idle"`
 }
 
 func defaults() Config {
 	return Config{
 		HouseURL: "https://reberonhotel.com:8443/pos", AppWindow: true, OpenOnStart: true, Autostart: true,
 		Pole: PoleCfg{Enabled: true, Port: "COM3", Baud: 2400, Kind: "led8"}, // COM3: Reberon's tills
+		Idle: defaultIdle(),
 	}
 }
 
@@ -65,7 +67,7 @@ var (
 	port     *serialPort
 	portKey  string
 	lastErr  string
-	lastShow Show
+	lastShow = Show{What: "idle", Amount: "0"}
 )
 
 func cfgPath() string { return filepath.Join(dataDir(), "config.json") }
@@ -100,6 +102,9 @@ func validate(c Config) error {
 	if !ok {
 		return errors.New("That speed isn't one a customer display uses")
 	}
+	if c.Idle.Mode != "menu" && c.Idle.Mode != "clock" && c.Idle.Mode != "still" {
+		return errors.New("Choose what the display does when no bill is open")
+	}
 	if c.Pole.Kind != "led8" && c.Pole.Kind != "vfd" {
 		return errors.New("Choose the kind of display")
 	}
@@ -111,9 +116,11 @@ func validate(c Config) error {
 
 // send writes to the display, keeping the port open between updates (some displays blank when it
 // is reopened). One retry with a fresh port if the write fails. Caller holds mu.
-func send(pc PoleCfg, s Show) error {
+func send(pc PoleCfg, s Show) error { return sendRaw(pc, Frame(pc.Kind, s)) }
+
+// sendRaw writes bytes as they are (the idle loop sends partial frames). Caller holds mu.
+func sendRaw(pc PoleCfg, frame []byte) error {
 	key := fmt.Sprintf("%s@%d", pc.Port, pc.Baud)
-	frame := Frame(pc.Kind, s)
 	for attempt := 0; attempt < 2; attempt++ {
 		if port == nil || portKey != key {
 			if port != nil {
@@ -212,7 +219,7 @@ func readJSON(r *http.Request, v any) error {
 func status() map[string]any {
 	mu.Lock()
 	defer mu.Unlock()
-	return map[string]any{"app": "reberon-counter-helper", "version": version, "pole": map[string]any{"enabled": cfg.Pole.Enabled, "port": cfg.Pole.Port, "kind": cfg.Pole.Kind, "ok": lastErr == "", "error": lastErr}, "showing": lastShow}
+	return map[string]any{"app": "reberon-counter-helper", "version": version, "pole": map[string]any{"enabled": cfg.Pole.Enabled, "port": cfg.Pole.Port, "kind": cfg.Pole.Kind, "ok": lastErr == "", "error": lastErr}, "showing": lastShow, "idle": map[string]any{"mode": cfg.Idle.Mode, "letters": cfg.Idle.Letters, "playing": idleOn, "menuItems": len(feed.Items), "outlet": feed.Outlet}}
 }
 
 func routes() *http.ServeMux {
@@ -250,7 +257,15 @@ func routes() *http.ServeMux {
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if s.What == "idle" && lastShow.What != "idle" {
+			idleSince = time.Now()
+		}
 		lastShow = s
+		if s.What == "idle" && idleOn {
+			// Already playing the idle loop: nothing to change.
+			writeJSON(w, map[string]bool{"ok": true})
+			return
+		}
 		if !cfg.Pole.Enabled {
 			writeJSON(w, map[string]bool{"ok": true})
 			return
@@ -263,6 +278,35 @@ func routes() *http.ServeMux {
 		}
 		lastErr = ""
 		writeJSON(w, map[string]bool{"ok": true})
+	})
+	// From the House's POS: this till's menu, for the loop shown while no bill is open.
+	m.HandleFunc("/v1/idle", func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w, r, true) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			fail(w, 405, "POST")
+			return
+		}
+		var f MenuFeed
+		if err := readJSON(r, &f); err != nil {
+			fail(w, 400, "bad menu")
+			return
+		}
+		if len(f.Items) > 300 {
+			f.Items = f.Items[:300]
+		}
+		clip := func(s string, n int) string { s = strings.TrimSpace(s); if len(s) > n { return s[:n] }; return s }
+		f.Hotel, f.Outlet = clip(f.Hotel, 60), clip(f.Outlet, 60)
+		for i := range f.Items {
+			f.Items[i].Name, f.Items[i].Price, f.Items[i].Currency = clip(f.Items[i].Name, 60), clip(f.Items[i].Price, 16), clip(f.Items[i].Currency, 3)
+		}
+		mu.Lock()
+		feed = f
+		anim.slides = nil
+		mu.Unlock()
+		saveFeed(f)
+		writeJSON(w, map[string]any{"ok": true, "items": len(f.Items)})
 	})
 	m.HandleFunc("/v1/settings", func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w, r, false) {
@@ -282,6 +326,16 @@ func routes() *http.ServeMux {
 		}
 		c.HouseURL = strings.TrimSpace(c.HouseURL)
 		c.Pole.Port = portName(c.Pole.Port)
+		var msgs []string
+		for _, m := range c.Idle.Messages {
+			if m = strings.TrimSpace(m); m != "" && len(msgs) < 30 {
+				if len(m) > 80 {
+					m = m[:80]
+				}
+				msgs = append(msgs, m)
+			}
+		}
+		c.Idle.Messages = msgs
 		if err := validate(c); err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -295,6 +349,7 @@ func routes() *http.ServeMux {
 		}
 		mu.Lock()
 		cfg = c
+		anim.reset()
 		if port != nil {
 			port.Close()
 			port = nil
@@ -310,8 +365,9 @@ func routes() *http.ServeMux {
 			return
 		}
 		var t struct {
-			Pole  PoleCfg `json:"pole"`
-			Clear bool    `json:"clear"`
+			Pole    PoleCfg `json:"pole"`
+			Clear   bool    `json:"clear"`
+			Letters bool    `json:"letters"`
 		}
 		if err := readJSON(r, &t); err != nil || t.Pole.Port == "" {
 			fail(w, 400, "Choose a port")
@@ -325,8 +381,17 @@ func routes() *http.ServeMux {
 		if t.Clear {
 			s = Show{What: "idle", Amount: "0"}
 		}
+		frame := Frame(t.Pole.Kind, s)
+		if t.Letters {
+			// Does this number display know letters? HELLO shows plainly if it does.
+			frame = append([]byte{esc, '@', 0x0c, esc, 's', '0', esc, 'Q', 'A'}, []byte("HELLO")...)
+			frame = append(frame, 0x0d)
+		}
 		mu.Lock()
-		err := send(t.Pole, s)
+		idleSince = time.Now().Add(6 * time.Second) // hold the test on the display for a moment
+		anim.reset()
+		idleOn = false
+		err := sendRaw(t.Pole, frame)
 		mu.Unlock()
 		if err != nil {
 			fail(w, 502, err.Error())
@@ -472,6 +537,8 @@ func main() {
 		return
 	}
 	log.Printf("Reberon Counter Helper %s on %s", version, addr)
+	loadFeed()
+	go idleLoop()
 	// At Windows start-up nobody is mid-sale: take a published update before opening the House.
 	if startup {
 		if rel, err := latestRelease(); err == nil && newer(rel.Version, version) {

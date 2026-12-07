@@ -62,7 +62,25 @@
   </section>
 
   <section>
-    <h2>2. The House</h2>
+    <h2>2. When no bill is open</h2>
+    <p class="hint">Instead of a still 0.00, the display plays a slow loop: a welcome, dishes or drinks from this till&rsquo;s own menu in a random order, your messages, and a credit to Ecadel Group Limited. It stops the moment something goes on the bill.</p>
+    <label for="mode">Show</label>
+    <select id="mode">
+      <option value="menu">The welcome, our menu and messages</option>
+      <option value="clock">The time</option>
+      <option value="still">Nothing (0.00)</option>
+    </select>
+    <label class="check"><input type="checkbox" id="letters"> This display can show letters</label>
+    <p class="hint" style="margin-top:6px">Most red number displays show only numbers. Press <b>Try letters</b>: if you can read HELLO, tick the box. If not, the display shows the time instead of words. (A two-line text display always shows words.)</p>
+    <button type="button" id="tryLetters">Try letters (HELLO)</button>
+    <label for="msgs">Messages, one per line</label>
+    <textarea id="msgs" rows="6" style="width:100%;padding:9px 11px;border:1px solid #d6d1ca;border-radius:9px;font:inherit"></textarea>
+    <p class="hint" style="margin-top:6px">Short messages read best (under 40 letters). The welcome uses the hotel&rsquo;s name and the menu comes from the House when the POS is open; <span id="menuInfo">no menu received yet</span>.</p>
+    <div id="idleMsg" class="msg"></div>
+  </section>
+
+  <section>
+    <h2>3. The House</h2>
     <p class="hint">The helper opens the House in this browser as its own window, and the POS sends each bill to the display above.</p>
     <label for="url">House address</label>
     <input type="text" id="url" spellcheck="false">
@@ -75,7 +93,7 @@
   </section>
 
   <section>
-    <h2>3. Updates</h2>
+    <h2>4. Updates</h2>
     <p class="hint">New versions are taken automatically when Windows starts. You can also check now.</p>
     <p id="upd" style="margin:0">This is version <b id="ver2"></b>.</p>
     <button type="button" id="check">Check for an update</button>
@@ -130,6 +148,8 @@
       for (var i = 0; j.browsers && i < j.browsers.length; i++) opt(b, j.browsers[i].Path, j.browsers[i].Name);
       if (c.browser) { var found = false; for (var k = 0; k < b.options.length; k++) found = found || b.options[k].value === c.browser; if (!found) opt(b, c.browser, c.browser); }
       b.value = c.browser || '';
+      $('mode').value = (c.idle && c.idle.mode) || 'menu'; $('letters').checked = !!(c.idle && c.idle.letters);
+      $('msgs').value = ((c.idle && c.idle.messages) || []).join('\n');
       $('app').checked = c.appWindow; $('kiosk').checked = c.kiosk; $('openOnStart').checked = c.openOnStart; $('auto').checked = c.autostart;
     });
   }
@@ -141,14 +161,16 @@
       $('state').innerHTML = bad ? 'Running · the display isn’t answering' : 'Running on this computer';
       var s = j.showing || {};
       var label = { total: 'TOTAL ', collect: 'CASH ', change: 'CHANGE ', price: 'PRICE ' }[s.what] || '';
-      $('now').innerHTML = label + (s.amount && s.what !== 'idle' ? s.amount : '0.00');
+      $('now').innerHTML = label + (s.amount && s.what !== 'idle' ? s.amount : (j.idle && j.idle.playing ? (j.idle.mode === 'menu' && (j.idle.letters || j.pole.kind === 'vfd') ? 'WELCOME \u2026' : 'CLOCK') : '0.00'));
+      if (j.idle) $('menuInfo').innerHTML = j.idle.menuItems ? (j.idle.menuItems + ' items from ' + (j.idle.outlet || 'the POS')) : 'no menu received yet';
     });
   }
   $('test').onclick = function () { req('POST', '/v1/test', { pole: pole() }, function (err) { say($('poleMsg'), err, 'Sent. If the display shows 8888.88, this is the right port: press Save.'); }); };
   $('clear').onclick = function () { req('POST', '/v1/test', { pole: pole(), clear: true }, function (err) { say($('poleMsg'), err, 'Sent 0.00.'); }); };
   $('refresh').onclick = load;
+  $('tryLetters').onclick = function () { req('POST', '/v1/test', { pole: pole(), letters: true }, function (err) { say($('idleMsg'), err, 'Sent HELLO. Can you read it? Then tick \u201cThis display can show letters\u201d and Save.'); }); };
   $('save').onclick = function () {
-    var c = { houseUrl: $('url').value, browser: $('browser').value, appWindow: $('app').checked, kiosk: $('kiosk').checked, openOnStart: $('openOnStart').checked, autostart: $('auto').checked, pole: pole() };
+    var c = { idle: { mode: $('mode').value, letters: $('letters').checked, messages: $('msgs').value.split(/\r?\n/) }, houseUrl: $('url').value, browser: $('browser').value, appWindow: $('app').checked, kiosk: $('kiosk').checked, openOnStart: $('openOnStart').checked, autostart: $('auto').checked, pole: pole() };
     req('POST', '/v1/settings', c, function (err) { say($('msg'), err, 'Saved. Open the House and ring up a bill: the total shows on the display.'); });
   };
   $('open').onclick = function () { req('POST', '/v1/open', {}, function (err) { say($('msg'), err, 'Opening the House…'); }); };

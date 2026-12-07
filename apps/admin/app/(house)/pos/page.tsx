@@ -86,6 +86,7 @@ import { SLIP_WIDTHS, getAutoPrint, getSlipWidth, setAutoPrint, setSlipWidth, ty
 import { playAlertChime } from '@/components/shell/live-alerts';
 import { Flame as _Flame, Monitor as _Monitor } from 'lucide-react';
 import { publishCustomerView } from '@/lib/customer-display';
+import { sendMenuToCounterHelper } from '@/lib/counter-link';
 import type { MenuItem } from '@/components/os/context-menu';
 import { FloorView, TableChips } from '@/components/pos/floor';
 import type { KitchenCard } from '@/components/pos/boards';
@@ -389,6 +390,14 @@ export default function PosPage() {
     });
   }, [cart, editingOpenOrder, targetOpenOrder, currentOutlet, currency, subtotal, discountMinor, total, tendered, checkout, customerName]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => publishCustomerView(null), []);
+  // The till's menu for the customer display's idle loop (Windows 7 tills' Counter Helper).
+  useEffect(() => {
+    if (!currentOutlet) return;
+    sendMenuToCounterHelper({
+      outlet: currentOutlet.name,
+      items: currentOutlet.categories.flatMap((c) => c.items).filter((i) => i.isAvailable && BigInt(i.priceMinorUGX) > 0n).map((i) => ({ name: i.name, priceMinor: i.priceMinorUGX, currency: 'UGX' as const })),
+    });
+  }, [currentOutlet]);
 
   // ── Right-click & keys on this screen ──
   useScreenActions('Point of Sale', [
