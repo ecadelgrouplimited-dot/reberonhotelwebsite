@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Download, ListChecks, Lock, LockOpen, Rocket, ShieldAlert, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { LAUNCH_PART_INFO, LAUNCH_PARTS, LAUNCH_PHRASE, type LaunchBackupDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchRecordsDTO, type LaunchResultDTO } from '@reberon/contracts';
+import { LAUNCH_GROUPS, LAUNCH_PART_INFO, LAUNCH_PARTS, LAUNCH_PHRASE, type LaunchBackupDTO, type LaunchPart, type LaunchPartPreviewDTO, type LaunchPreviewDTO, type LaunchRecordsDTO, type LaunchResultDTO } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { money } from '@/lib/money';
 import { ago, dateTime } from '@/lib/format';
@@ -116,7 +116,7 @@ export default function LaunchPage() {
       <p className="mb-5 flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/5 p-3.5 text-[12.5px]">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" />
         <span>
-          <b>This permanently deletes records.</b> Owner only. A safety copy of everything deleted is saved first, but it can only be put back by us, not by a button. Guests, rooms, stock, the menu and the website are never touched, and neither is the audit log.
+          <b>This permanently deletes records.</b> Owner only. Nothing is ticked for you: below is everything found that feeds the figures, and you choose what goes. A safety copy of everything deleted is saved first, but it can only be put back by us, not by a button. Guests, staff, rooms, stock on hand, the menu and the website are never touched, and neither is the audit log.
         </span>
       </p>
 
@@ -151,24 +151,47 @@ export default function LaunchPage() {
           <section className="card grid gap-3 p-5">
             <Step n={2} title="What to clear" />
             <p className="text-[13px] text-fg-muted">
-              The Financial Reports are worked out from these records and from the bookings, so clearing them empties the reports. Clearing bookings also removes the payments made on them.
+              Every kind of record that feeds the reports, the owner brief, the dashboards and the team figures is listed here, with what it affects. Clearing bookings also removes the payments made on them and gives their rooms back.
             </p>
+            {data && <Found parts={data.parts} />}
             {isLoading || !data ? (
               <Skeleton className="h-64" />
             ) : (
-              <ul className="grid gap-2.5">
-                {LAUNCH_PARTS.map((p) => (
-                  <PartRow key={p} part={byPart(p)!} on={chosen.has(p)} picked={picks[p]?.size ?? 0} listOpen={listOpen === p} onList={() => setListOpen((o) => (o === p ? null : p))} onToggle={() => toggle(p)}>
-                    {listOpen === p && <RecordList part={p} includeOpen={includeOpen} picked={picks[p] ?? new Set()} onChange={(n) => setPicked(p, n)} />}
-                    {p === 'pos' && chosen.has('pos') && (
-                      <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12.5px]">
-                        <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={includeOpen} onChange={(e) => setIncludeOpen(e.target.checked)} />
-                        Also delete bills that are still open (unpaid)
-                      </label>
-                    )}
-                  </PartRow>
-                ))}
-              </ul>
+              <div className="grid gap-5">
+                {LAUNCH_GROUPS.map((g) => {
+                  const inGroup = LAUNCH_PARTS.filter((p) => LAUNCH_PART_INFO[p].group === g && byPart(p));
+                  if (!inGroup.length) return null;
+                  const withRecords = inGroup.filter((p) => (byPart(p)?.count ?? 0) > 0);
+                  const allOn = withRecords.length > 0 && withRecords.every((p) => chosen.has(p));
+                  const tickAll = () => {
+                    setPicks((x) => ({ ...x, ...Object.fromEntries(withRecords.map((p) => [p, undefined])) }));
+                    setChosen((s) => { const n = new Set(s); for (const p of withRecords) if (allOn) n.delete(p); else n.add(p); return n; });
+                  };
+                  return (
+                    <div key={g}>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">{g}</p>
+                        {withRecords.length > 1 && (
+                          <button type="button" className="text-[12px] font-semibold hover:underline" onClick={tickAll}>{allOn ? 'Untick this group' : 'Tick this group'}</button>
+                        )}
+                      </div>
+                      <ul className="grid gap-2.5">
+                        {inGroup.map((p) => (
+                          <PartRow key={p} part={byPart(p)!} on={chosen.has(p)} picked={picks[p]?.size ?? 0} listOpen={listOpen === p} onList={() => setListOpen((o) => (o === p ? null : p))} onToggle={() => toggle(p)}>
+                            {listOpen === p && <RecordList part={p} cutoff={iso} includeOpen={includeOpen} picked={picks[p] ?? new Set()} onChange={(n) => setPicked(p, n)} />}
+                            {p === 'pos' && chosen.has('pos') && (
+                              <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12.5px]">
+                                <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={includeOpen} onChange={(e) => setIncludeOpen(e.target.checked)} />
+                                Also delete bills that are still open (unpaid)
+                              </label>
+                            )}
+                          </PartRow>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
             )}
             <label className="flex cursor-pointer items-start gap-2 text-[13px]">
               <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={restart} onChange={(e) => setRestart(e.target.checked)} />
@@ -264,7 +287,13 @@ function PartRow({ part, on, picked, listOpen, onList, onToggle, children }: { p
               <TriangleAlert className="size-3.5" /> Includes records from the last 24 hours — check they are tests.
             </span>
           )}
-          {part.kept > 0 && <span className="mt-1 block text-[12px] text-fg-muted">{part.kept.toLocaleString('en-GB')} {part.part === 'pos' ? 'open bill' : 'online payment'}{part.kept === 1 ? '' : 's'} kept{part.part === 'pos' ? ' (unpaid, still in progress)' : ' (a guest is still paying)'}.</span>}
+          {info.affects.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap items-center gap-1 text-[11.5px]">
+              <span className="text-fg-subtle">Affects:</span>
+              {info.affects.map((a) => <span key={a} className="rounded-full border border-line px-2 py-0.5 text-fg-muted">{a}</span>)}
+            </span>
+          )}
+          {part.kept > 0 && <span className="mt-1 block text-[12px] text-fg-muted">{part.kept.toLocaleString('en-GB')} {info.keptNote ?? 'kept'}.</span>}
           {on && !empty && <span className="mt-1.5 block text-[12px]"><b>What changes:</b> {info.effect}{part.staysAffected > 0 && ` ${part.staysAffected.toLocaleString('en-GB')} stays are set back to unpaid.`}</span>}
         </span>
       </label>
@@ -278,6 +307,18 @@ function PartRow({ part, on, picked, listOpen, onList, onToggle, children }: { p
       )}
       {children}
     </li>
+  );
+}
+
+/** What was found up to the cut-off: the kinds that still hold records that feed the figures. */
+function Found({ parts }: { parts: LaunchPartPreviewDTO[] }) {
+  const live = parts.filter((p) => p.count > 0);
+  const records = live.reduce((a, p) => a + p.count, 0);
+  if (!live.length) return <p className="rounded-xl border border-success/40 bg-success/[0.05] p-3 text-[12.5px]"><b>Nothing found.</b> No record up to this cut-off feeds the figures.</p>;
+  return (
+    <p className="rounded-xl border border-warning/40 bg-warning/[0.06] p-3 text-[12.5px]">
+      <b>Found {records.toLocaleString('en-GB')} record{records === 1 ? '' : 's'} in {live.length} of {parts.length} kinds</b> that still count in the figures: {live.map((p) => `${LAUNCH_PART_INFO[p.part].label.toLowerCase()} (${p.count.toLocaleString('en-GB')})`).join(', ')}. Nothing is ticked — tick what is test data.
+    </p>
   );
 }
 
@@ -304,10 +345,10 @@ function Done({ r, onLock, locking }: { r: LaunchResultDTO; onLock: () => void; 
 }
 
 /** The individual records of one kind, newest first, to tick the ones that should go. */
-function RecordList({ part, includeOpen, picked, onChange }: { part: LaunchPart; includeOpen: boolean; picked: Set<string>; onChange: (n: Set<string>) => void }) {
+function RecordList({ part, cutoff, includeOpen, picked, onChange }: { part: LaunchPart; cutoff: string; includeOpen: boolean; picked: Set<string>; onChange: (n: Set<string>) => void }) {
   const { data, isLoading, error } = useQuery({
-    queryKey: ['launch', 'records', part, includeOpen],
-    queryFn: () => get<LaunchRecordsDTO>(`/launch/records?part=${part}&includeOpenBills=${includeOpen ? 1 : 0}`),
+    queryKey: ['launch', 'records', part, cutoff, includeOpen],
+    queryFn: () => get<LaunchRecordsDTO>(`/launch/records?part=${part}&cutoff=${encodeURIComponent(cutoff)}&includeOpenBills=${includeOpen ? 1 : 0}`),
   });
   const items = data?.items ?? [];
   const flip = (id: string) => { const n = new Set(picked); if (n.has(id)) n.delete(id); else n.add(id); onChange(n); };

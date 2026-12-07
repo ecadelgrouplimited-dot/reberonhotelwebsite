@@ -10,6 +10,8 @@ import { AuditService } from '../../common/audit.service.js';
 import type { AuthUser } from '../../common/auth.js';
 import { badRequest, conflict, notFound } from '../../common/errors.js';
 import { AuthService } from '../auth/auth.service.js';
+import { InventoryService, iso, nightsOf } from '../booking/inventory.service.js';
+import { EXTRA_PARTS, extraClear, extraCopy, extraPreview, extraRecords, extraScope, isExtra, type ExtraPart, type ExtraScope } from './launch.extra.js';
 
 const MAX_ROWS = 50_000;
 const STATE_KEY = 'private/launch/state.json';
@@ -31,6 +33,7 @@ type Scope = {
   bookings: Prisma.ReservationWhereInput;
   orders: Prisma.PosOrderWhereInput;
   keptOrders: Prisma.PosOrderWhereInput;
+  extra: ExtraScope;
 };
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
@@ -40,7 +43,9 @@ const bigintSafe = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toStri
  * Launch (ADR-065): clear test money records so the hotel starts fresh. Owner only. What it will
  * do is shown first (preview); doing it needs the owner's password again and a typed phrase;
  * everything it deletes is first written to a private safety copy; it never touches anything
- * entered after the chosen cut-off, nor the audit trail, guests, stock, menu or site.
+ * entered after the chosen cut-off, nor the audit trail, guests, stock on hand, menu or site.
+ * Nothing is chosen for the owner: every part (ADR-087 added the rest that feeds the figures) is
+ * off until ticked.
  */
 @Injectable()
 export class LaunchService {
@@ -51,6 +56,7 @@ export class LaunchService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly inventory: InventoryService,
   ) {}
 
   // ───────── state: the lock and the list of safety copies (a private file, not a setting) ─────────
@@ -84,7 +90,8 @@ export class LaunchService {
   private scope(cutoff: Date, now: Date, includeOpenBills: boolean, picks?: Partial<Record<LaunchPart, string[]>>): Scope {
     const pending: Prisma.PaymentIntentWhereInput = { createdAt: { lte: cutoff }, status: 'PENDING', expiresAt: { gt: now } };
     const open: Prisma.PosOrderWhereInput = { createdAt: { lte: cutoff }, status: { not: 'CANCELLED' }, settledAt: null, documentId: null, folioLineId: null };
-    const base = this.baseScope(cutoff, now, includeOpenBills, pending, open);
+    const extraPicks = picks ? (Object.fromEntries(Object.entries(picks).filter(([k]) => isExtra(k))) as Partial<Record<ExtraPart, string[]>>) : undefined;
+    const base = { ...this.baseScope(cutoff, now, includeOpenBills, pending, open), extra: extraScope(cutoff, extraPicks) };
     if (!picks) return base;
     // Hand-picked: only these records (the cut-off no longer applies to a part with picks), and a
     // payment a guest is still making is still never deleted.
@@ -106,7 +113,7 @@ export class LaunchService {
     };
   }
 
-  private baseScope(cutoff: Date, now: Date, includeOpenBills: boolean, pending: Prisma.PaymentIntentWhereInput, open: Prisma.PosOrderWhereInput): Scope {
+  private baseScope(cutoff: Date, now: Date, includeOpenBills: boolean, pending: Prisma.PaymentIntentWhereInput, open: Prisma.PosOrderWhereInput): Omit<Scope, 'extra'> {
     return {
       documents: { issuedAt: { lte: cutoff } },
       quotations: { createdAt: { lte: cutoff } },
@@ -142,6 +149,7 @@ export class LaunchService {
       return { oldest: lo?.toISOString() ?? null, newest: hi?.toISOString() ?? null };
     };
 
+    const extraParts = extraPreview(this.prisma, w.extra);
     const [stays, stayStatus, docs, kinds, quotes, intentTotal, intentPaid, intentSpan, refunds, payStays, keptIntents, exps, closeCount, closeSpan, orders, keptOrders, state] = await Promise.all([
       this.prisma.reservation.groupBy({ by: ['currency'], where: w.bookings, _sum: { totalMinor: true }, _count: { _all: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
       this.prisma.reservation.groupBy({ by: ['status'], where: w.bookings, _count: { _all: true } }),
@@ -181,6 +189,7 @@ export class LaunchService {
       { part: 'expenses', count: n(exps), byCurrency: money(exps as never, 'amountMinor'), ...span(exps as never, 'createdAt'), breakdown: [], kept: 0, staysAffected: 0 },
       { part: 'dayclose', count: closeCount, byCurrency: [], oldest: closeSpan._min.closedAt?.toISOString() ?? null, newest: closeSpan._max.closedAt?.toISOString() ?? null, breakdown: [], kept: 0, staysAffected: 0 },
       { part: 'pos', count: n(orders), byCurrency: money(orders as never, 'totalMinor'), ...span(orders as never, 'createdAt'), breakdown: [], kept: keptOrders, staysAffected: 0 },
+      ...(await extraParts),
     ];
     return { cutoff: cutoff.toISOString(), parts, locked: state.lock, backups: state.backups.slice(0, 10) };
   }
@@ -188,13 +197,17 @@ export class LaunchService {
   // ───────── the records, to pick from ─────────
 
   /** The records a part would delete, newest first (up to 300), so the owner can pick them one by one. */
-  async records(part: LaunchPart, includeOpenBills = false): Promise<LaunchRecordsDTO> {
+  async records(part: LaunchPart, includeOpenBills = false, cutoffIso?: string): Promise<LaunchRecordsDTO> {
     const now = new Date();
-    const w = this.scope(now, now, includeOpenBills);
+    const w = this.scope(this.cutoff(cutoffIso), now, includeOpenBills);
+    if (isExtra(part)) {
+      const { list, total } = await extraRecords(this.prisma, w.extra, part);
+      return { part, items: list, total };
+    }
     const TAKE = 300;
     const date = (d: Date) => d.toISOString();
     const items = async (): Promise<{ list: LaunchRecordDTO[]; total: number }> => {
-      switch (part) {
+      switch (part as Exclude<LaunchPart, ExtraPart>) {
         case 'bookings': {
           const [rows, total] = await Promise.all([
             this.prisma.reservation.findMany({ where: w.bookings, orderBy: { createdAt: 'desc' }, take: TAKE, include: { contact: { select: { name: true } } } }),
@@ -325,7 +338,14 @@ export class LaunchService {
             }
           }
           if (parts.has('bookings')) {
-            const ids = (await tx.reservation.findMany({ where: w.bookings, select: { id: true } })).map((r) => r.id);
+            const stays = await tx.reservation.findMany({ where: w.bookings, select: { id: true, status: true, arrival: true, departure: true, rooms: { select: { roomTypeId: true, quantity: true } } } });
+            const ids = stays.map((r) => r.id);
+            // A stay still holding rooms gives them back to the inventory first, as deleting one stay does.
+            for (const r of stays) {
+              if (!['HELD', 'CONFIRMED', 'IN_HOUSE'].includes(r.status)) continue;
+              const nights = nightsOf(iso(r.arrival), iso(r.departure));
+              for (const rr of r.rooms) await this.inventory.release(tx, rr.roomTypeId, nights, rr.quantity, r.status === 'HELD' ? 'held' : 'sold');
+            }
             if (ids.length) {
               // Their payments first (a payment record blocks deleting its stay), then whatever else only
               // points at them by id is let go of, then the stays — the folio, rooms and requests follow.
@@ -347,6 +367,7 @@ export class LaunchService {
           if (parts.has('expenses')) deleted.expenses = (await tx.expense.deleteMany({ where: w.expenses })).count;
           if (parts.has('dayclose')) deleted.dayclose = (await tx.dayClose.deleteMany({ where: w.closings })).count;
           if (parts.has('pos')) deleted.pos = (await tx.posOrder.deleteMany({ where: w.orders })).count;
+          for (const part of EXTRA_PARTS) if (parts.has(part)) deleted[part] = await extraClear(tx, this.inventory, w.extra, part);
 
           // Numbering starts again only for a series with nothing left — never a duplicate number.
           const numbersRestarted: string[] = [];
@@ -424,6 +445,10 @@ export class LaunchService {
     if (parts.has('expenses')) await take('expenses', 'expenses', () => this.prisma.expense.findMany({ where: w.expenses }));
     if (parts.has('dayclose')) await take('dayclose', 'dayCloses', () => this.prisma.dayClose.findMany({ where: w.closings }));
     if (parts.has('pos')) await take('pos', 'posOrders', () => this.prisma.posOrder.findMany({ where: w.orders, include: { items: true } }));
+    for (const part of EXTRA_PARTS) {
+      if (!parts.has(part)) continue;
+      for (const [key, list] of Object.entries(await extraCopy(this.prisma, w.extra, part))) await take(part, key, async () => list);
+    }
 
     const createdAt = new Date().toISOString();
     const body = Buffer.from(JSON.stringify({ app: 'reberon-house', kind: 'launch-safety-copy', version: 1, id, createdAt, cutoff: cutoff.toISOString(), by: { id: actor.id, name: actor.name }, parts: [...parts], counts, ...data }, bigintSafe));

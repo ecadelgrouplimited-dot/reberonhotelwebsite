@@ -23,7 +23,7 @@ export class LaunchController {
   @Get('records')
   @Requires('launch:reset')
   records(@Query(new ZodPipe(zLaunchRecordsQuery)) q: z.infer<typeof zLaunchRecordsQuery>) {
-    return this.launch.records(q.part, q.includeOpenBills === '1');
+    return this.launch.records(q.part, q.includeOpenBills === '1', q.cutoff);
   }
 
   @Post('clear')
