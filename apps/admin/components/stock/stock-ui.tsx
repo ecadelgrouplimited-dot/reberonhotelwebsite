@@ -24,6 +24,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Pill, Skeleton } from '@/components/ui/bits';
 import { SelectInput, TextInput } from '@/components/ui/field';
 import { DataTable, fmtDay, mm } from '@/components/reports/finance-ui';
+import { useItemCategories } from '@/components/stock/pickers';
 
 /* ───────── shared formatting ───────── */
 
@@ -334,8 +335,18 @@ export function WasteDialog({ open, stock, onClose }: { open: boolean; stock: In
       setNotes('');
     }
   }, [open]);
-  const usable = useMemo(() => stock.filter((s) => isConsumed(s.category)).sort((a, b) => a.name.localeCompare(b.name)), [stock]);
-  const it = usable.find((s) => s.id === itemId);
+  // Anything can be spoiled, broken or lost — linen and equipment too — so every item is listed,
+  // under its category from Inventory → Categories.
+  const { data: cats } = useItemCategories();
+  const groups = useMemo(() => {
+    const order = new Map((cats ?? []).map((c, i) => [c.code, { name: c.name, i }]));
+    const by = new Map<string, InventoryItemDTO[]>();
+    for (const s of stock) by.set(s.category, [...(by.get(s.category) ?? []), s]);
+    return [...by]
+      .map(([code, list]) => ({ code, name: order.get(code)?.name ?? code.replace(/_/g, ' '), i: order.get(code)?.i ?? 999, list: list.sort((a, b) => a.name.localeCompare(b.name)) }))
+      .sort((a, b) => a.i - b.i || a.name.localeCompare(b.name));
+  }, [stock, cats]);
+  const it = stock.find((s) => s.id === itemId);
   const save = useMutation({
     mutationFn: () => post('/stock/waste', { itemId, quantity: Number(quantity), reason, notes: notes.trim() || undefined }),
     onSuccess: () => {
@@ -364,10 +375,14 @@ export function WasteDialog({ open, stock, onClose }: { open: boolean; stock: In
       <div className="grid gap-3">
         <SelectInput label="Item" value={itemId} onChange={(e) => setItemId(e.target.value)}>
           <option value="">— Choose —</option>
-          {usable.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} · {s.onHand} {unitWord(s.unit)} in store
-            </option>
+          {groups.map((g) => (
+            <optgroup key={g.code} label={`${g.name} (${g.list.length})`}>
+              {g.list.map((s) => (
+                <option key={s.id} value={s.id} disabled={s.onHand <= 0}>
+                  {s.name} · {s.onHand > 0 ? `${s.onHand} ${unitWord(s.unit)} in store` : 'none in store'}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </SelectInput>
         <div className="grid grid-cols-2 gap-3">
