@@ -300,6 +300,12 @@ export class GuestsController {
     return this.finance.finance(q.from, q.to, q.compare);
   }
 
+  @Get('reports/removed')
+  @Requires('reports:read')
+  removedRecords(@Query(new ZodPipe(zReportQuery)) q: z.infer<typeof zReportQuery>) {
+    return this.finance.removedRecords(q.from, q.to);
+  }
+
   /** Everyone signed in sees their own performance — only their own: the id comes from the session, never the request. */
   @Get('me/performance')
   myPerformance(@Query(new ZodPipe(zMyPerformanceQuery)) q: z.infer<typeof zMyPerformanceQuery>, @CurrentUser() user: AuthUser) {

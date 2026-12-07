@@ -19,6 +19,7 @@ import { BarList, ColumnChart } from '@/components/charts/charts';
 import { useRouter as useNavRouter } from 'next/navigation';
 import * as SI from 'lucide-react';
 import { focusSearch, useScreenActions } from '@/components/os/screen-actions';
+import { RemovedRecords } from '@/components/reports/removed-records';
 import { DataTable, Delta, Kpi, RevenueTrend, ShareBars, big, fmtDay, fmtMonth, mm } from '@/components/reports/finance-ui';
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
@@ -48,6 +49,7 @@ const TABS = [
   { id: 'RECEIVABLES', label: 'Owed & deposits', hint: 'Who still owes the hotel money and the deposits held for future stays.' },
   { id: 'ADJUSTMENTS', label: 'Discounts & refunds', hint: 'Every discount, credit, write-off, refund and fee kept.' },
   { id: 'EXPENSES', label: 'Costs', hint: 'Where the money went: by category, department and supplier, against budget.' },
+  { id: 'REMOVED', label: 'Deleted records', hint: 'Bookings deleted and test payments cleared: what, when, by whom and why. Nothing disappears without a trace.' },
   { id: 'STAFF', label: 'Team performance', hint: 'What each person did in the period, from the records they leave behind.' },
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
@@ -80,6 +82,7 @@ function Reports() {
     { label: 'Discounts & refunds', icon: SI.Percent, key: '6', onSelect: () => setTab('ADJUSTMENTS') },
     { label: 'Costs', icon: SI.Receipt, key: '7', onSelect: () => setTab('EXPENSES') },
     { label: 'Team performance', icon: SI.Users, key: '8', onSelect: () => setTab('STAFF') },
+    { label: 'Deleted records', icon: SI.Trash2, key: '9', onSelect: () => setTab('REMOVED') },
     { kind: 'separator' },
     { label: 'Today', icon: SI.CalendarCheck, key: 't', onSelect: () => setPeriod('today') },
     { label: 'Month to date', icon: SI.CalendarRange, key: 'm', onSelect: () => setPeriod('month') },
@@ -209,6 +212,7 @@ function Reports() {
           {tab === 'ADJUSTMENTS' && <Adjustments r={r} />}
           {tab === 'EXPENSES' && <Costs r={r} vs={vs} canManage={canManageExpenses} />}
           {tab === 'STAFF' && <Team r={r} />}
+          {tab === 'REMOVED' && <RemovedRecords from={from} to={to} />}
           <p className="text-[11px] text-fg-subtle">{r.house.currencyNote} Generated {new Date(r.generatedAt).toLocaleString('en-GB', { timeZone: 'Africa/Kampala' })} (Kampala).</p>
         </div>
       )}

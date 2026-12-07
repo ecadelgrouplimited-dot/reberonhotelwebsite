@@ -35,6 +35,7 @@ import { m, type ExportSpec } from '@/lib/export';
 import { ExportMenu, PrintButton } from '@/components/ui/export-menu';
 import { Button } from '@/components/ui/button';
 import type { BriefInsightsDTO } from '@reberon/contracts';
+import { RemovedNote } from '@/components/reports/removed-records';
 import { AttentionList, BriefKpis, Forecast30, MtdCompare, RoomMoneyStages, TodayRails } from '@/components/reports/brief-insights';
 import { useRouter as useNavRouter } from 'next/navigation';
 import * as SI from 'lucide-react';
@@ -330,6 +331,7 @@ export default function BriefPage() {
         <div className="grid gap-4">
           <BriefKpis x={x} tomorrowArrivals={b.arrivals.length} todayIn={todayArrivals.length} todayOut={todayDepartures.length} />
           <AttentionList items={x.attention} />
+          <RemovedNote from={`${today.slice(0, 8)}01`} to={today} />
         </div>
       ) : (
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-6">

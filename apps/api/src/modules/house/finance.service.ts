@@ -320,6 +320,68 @@ export class FinanceService {
     return { asOf, buckets: B.map((b) => ({ key: b.key, label: b.label, count: b.count, amount: out(b.amount) })), debtors, total: out(total), advanceDeposits: out(adv), advanceDepositCount: deposits.length, overdue: out(overdue), overdueCount };
   }
 
+  /* ───────── removed records: what was deleted or cleared, by whom and why ───────── */
+
+  /** Deleted bookings, launch clear-outs and stays whose test payments were cleared, so the numbers can always be explained. */
+  async removedRecords(from: string, to: string) {
+    const gte = kStart(from);
+    const lt = kStart(plus(to, 1));
+    const [audits, resets] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where: { action: { in: ['reservation.delete', 'launch.clear'] }, createdAt: { gte, lt } },
+        orderBy: { createdAt: 'desc' },
+        include: { actor: { select: { name: true } } },
+        take: 500,
+      }),
+      this.prisma.reservationChange.findMany({
+        where: { kind: 'launch', createdAt: { gte, lt } },
+        orderBy: { createdAt: 'desc' },
+        include: { reservation: { select: { id: true, code: true, currency: true, totalMinor: true, contact: { select: { name: true } } } } },
+        take: 500,
+      }),
+    ]);
+    type B = { code?: string; guestName?: string; status?: string; arrival?: string; departure?: string; totalMinor?: string; paidMinor?: string; currency?: string; reason?: string };
+    const deleted = zero();
+    const paidGone = zero();
+    let bookings = 0;
+    const rows = audits.map((a) => {
+      const b = (a.before ?? {}) as B;
+      const isBooking = a.action === 'reservation.delete';
+      if (isBooking) {
+        bookings += 1;
+        const cur = (b.currency === 'USD' ? 'USD' : 'UGX') as Cur;
+        deleted[cur] += BigInt(b.totalMinor ?? '0');
+        paidGone[cur] += BigInt(b.paidMinor ?? '0');
+      }
+      return {
+        id: a.id,
+        at: a.createdAt.toISOString(),
+        kind: isBooking ? ('BOOKING' as const) : ('CLEAR_OUT' as const),
+        by: a.actor?.name ?? 'System',
+        summary: a.summary ?? '',
+        reason: b.reason ?? null,
+        code: b.code ?? null,
+        guest: b.guestName ?? null,
+        stay: b.arrival && b.departure ? `${b.arrival} → ${b.departure}` : null,
+        status: b.status ?? null,
+        currency: b.currency ?? null,
+        totalMinor: b.totalMinor ?? null,
+        paidMinor: b.paidMinor ?? null,
+      };
+    });
+    return {
+      from,
+      to,
+      bookingsDeleted: bookings,
+      deletedValue: out(deleted),
+      paidOnDeleted: out(paidGone),
+      clearOuts: rows.filter((r) => r.kind === 'CLEAR_OUT').length,
+      staysReset: resets.length,
+      rows,
+      resets: resets.map((r) => ({ id: r.id, at: r.createdAt.toISOString(), reservationId: r.reservation.id, code: r.reservation.code, guest: r.reservation.contact.name, currency: r.reservation.currency, totalMinor: r.reservation.totalMinor.toString(), summary: r.summary })),
+    };
+  }
+
   /* ───────── the full report ───────── */
 
   async finance(from: string, to: string, compare: 'prev' | 'yoy'): Promise<FinanceReportDTO> {

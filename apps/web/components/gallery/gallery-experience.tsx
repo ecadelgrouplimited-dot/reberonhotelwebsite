@@ -519,7 +519,7 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
           </div>
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 p-3 sm:p-5">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-40 p-3 sm:p-5">
           <div className="flex gap-1" aria-hidden>
             {items.map((_, i) => (
               <span key={i} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/25">
