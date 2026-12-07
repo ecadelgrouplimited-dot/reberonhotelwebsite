@@ -6,6 +6,7 @@ import { Contour } from '@/components/ui/contour';
 import { Logo } from './logo';
 import { CurrencyToggle } from './price';
 import { ThemeToggle } from './theme-toggle';
+import { SocialLinks } from './social-links';
 
 export function Footer({ site }: { site: SiteDTO }) {
   const year = new Date().getFullYear();
@@ -24,8 +25,8 @@ export function Footer({ site }: { site: SiteDTO }) {
                   WhatsApp us
                 </a>
               )}
-              <Link className="btn btn-secondary" href="/first-stay">
-                Claim a first stay
+              <Link className="btn btn-secondary" href={site.features.bookingEnabled ? '/book' : '/first-stay'}>
+                {site.features.bookingEnabled ? 'Book a stay' : 'Claim a first stay'}
               </Link>
               <Link className="btn btn-secondary" href="/concierge">
                 Sipi Concierge AI
@@ -34,31 +35,7 @@ export function Footer({ site }: { site: SiteDTO }) {
                 Verify receipt / quote
               </Link>
             </div>
-            {(site.social.tiktok || site.social.instagram || site.social.facebook || site.social.x) && (
-              <div className="mt-6 flex flex-wrap items-center gap-3 text-xs uppercase tracking-widest text-fg-subtle">
-                <span>Follow @reberonhotel:</span>
-                {site.social.tiktok && (
-                  <a href={site.social.tiktok} target="_blank" rel="noopener noreferrer" className="text-fg-muted underline-offset-4 hover:text-fg hover:underline">
-                    TikTok
-                  </a>
-                )}
-                {site.social.instagram && (
-                  <a href={site.social.instagram} target="_blank" rel="noopener noreferrer" className="text-fg-muted underline-offset-4 hover:text-fg hover:underline">
-                    Instagram
-                  </a>
-                )}
-                {site.social.facebook && (
-                  <a href={site.social.facebook} target="_blank" rel="noopener noreferrer" className="text-fg-muted underline-offset-4 hover:text-fg hover:underline">
-                    Facebook
-                  </a>
-                )}
-                {site.social.x && (
-                  <a href={site.social.x} target="_blank" rel="noopener noreferrer" className="text-fg-muted underline-offset-4 hover:text-fg hover:underline">
-                    X
-                  </a>
-                )}
-              </div>
-            )}
+            <SocialLinks social={site.social} className="mt-7" />
           </div>
           <div className="grid gap-10 sm:grid-cols-2 md:grid-cols-4">
             {site.nav.FOOTER_PRIMARY.map((col) => (

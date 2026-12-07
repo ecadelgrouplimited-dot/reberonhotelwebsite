@@ -193,6 +193,7 @@ model MediaAsset {
   roomTypePlans     RoomType[]    @relation("RoomTypeFloorPlan")
   tourPosters       Tour[]        @relation("TourPoster")
   destinationHeroes Destination[] @relation("DestinationHero")
+  galleryItems      GalleryItem[]
 
   @@index([folder])
   @@index([createdAt])
@@ -2967,4 +2968,39 @@ model DeviceCommand {
   device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@index([deviceId, status])
+}
+
+/// The public Gallery: photographs chosen from the Media library (or uploaded there), shown in this order.
+model GalleryAlbum {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  slug      String   @unique
+  title     Json     @default("{}")
+  blurb     Json?
+  order     Int      @default(0)
+  isVisible Boolean  @default(true)
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items GalleryItem[]
+}
+
+model GalleryItem {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  mediaId   String   @unique @db.Uuid
+  albumId   String?  @db.Uuid
+  /// Words for this photo in the gallery (falls back to the library caption)
+  caption   Json?
+  order     Int      @default(0)
+  featured  Boolean  @default(false)
+  isVisible Boolean  @default(true)
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  media MediaAsset   @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  album GalleryAlbum? @relation(fields: [albumId], references: [id], onDelete: SetNull)
+
+  @@index([albumId, order])
+  @@index([isVisible, order])
 }

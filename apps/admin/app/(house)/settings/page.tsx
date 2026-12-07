@@ -25,7 +25,7 @@ const GENERAL_SECTIONS: { title: string; description: string; fields: AdminField
     title: 'Hotel Identity',
     description: 'Core name, tagline, and brand elements displayed across reberonhotel.com.',
     fields: [
-      { kind: 'group', label: '', fields: [{ kind: 'text', name: 'hotel.name', label: 'Hotel name', required: true }, { kind: 'ltext', name: 'hotel.openingLabel', label: 'Opening badge', help: 'e.g. “Opening 2027”' }] },
+      { kind: 'group', label: '', fields: [{ kind: 'text', name: 'hotel.name', label: 'Hotel name', required: true }, { kind: 'ltext', name: 'hotel.openingLabel', label: 'Opening badge', help: 'e.g. “Open now”' }] },
       { kind: 'ltext', name: 'hotel.tagline', label: 'Tagline' },
       { kind: 'ltext', name: 'hotel.footerNote', label: 'Footer note' },
       { kind: 'media', name: 'hotel.logoId', label: 'Logo (optional)', help: 'Defaults to the Reberon wordmark.' },

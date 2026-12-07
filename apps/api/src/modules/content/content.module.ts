@@ -16,12 +16,13 @@ import { SchedulerService } from './scheduler.service.js';
 import { ToursService } from './tours.service.js';
 import { ReviewsReadService } from './reviews-read.service.js';
 import { PublicToursController, ToursAdminController } from './tours.controller.js';
+import { GalleryAdminController, PublicGalleryController } from './gallery.controller.js';
 
 @Module({
   controllers: [
     PublicContentController, PagesAdminController, RoomsAdminController, FacilitiesAdminController, DestinationsAdminController,
     ProgressAdminController, FaqAdminController, SiteStructureAdminController, SettingsAdminController, SiteStatusController, MediaReplaceController, SiteOverviewController,
-    PublicToursController, ToursAdminController,
+    PublicToursController, ToursAdminController, PublicGalleryController, GalleryAdminController,
   ],
   providers: [ResolverService, SettingsService, PagesService, ContentOps, RevalidationListener, SchedulerService, ToursService, ReviewsReadService],
   exports: [ResolverService, SettingsService, ToursService, ReviewsReadService],

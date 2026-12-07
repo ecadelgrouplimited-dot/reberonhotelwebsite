@@ -1,7 +1,7 @@
 import 'server-only';
 import { draftMode, cookies } from 'next/headers';
 import type {
-  SiteDTO, PageDTO, RoomTypeCardDTO, RoomTypeDetailDTO, DestinationCardDTO, DestinationDetailDTO, FacilityDTO, FacilityDetailDTO, ProgressDTO, Paginated, LText, MeDTO, EventCardDTO, EventDetailDTO, JobCardDTO, JobDetailDTO,
+  SiteDTO, PageDTO, RoomTypeCardDTO, RoomTypeDetailDTO, DestinationCardDTO, DestinationDetailDTO, FacilityDTO, FacilityDetailDTO, ProgressDTO, Paginated, LText, MeDTO, EventCardDTO, EventDetailDTO, JobCardDTO, JobDetailDTO, GalleryDTO,
 } from '@reberon/contracts';
 
 const API = process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
@@ -97,6 +97,7 @@ export const api = {
   redirects: () => get<{ fromPath: string; toPath: string; statusCode: number }[]>('/redirects'),
   events: () => get<{ upcoming: EventCardDTO[]; past: EventCardDTO[] }>('/events'),
   event: (slug: string) => get<EventDetailDTO>(`/events/${encodeURIComponent(slug)}`),
+  gallery: () => get<GalleryDTO>('/gallery'),
   jobs: () => get<JobCardDTO[]>('/careers'),
   job: (slug: string) => get<JobDetailDTO>(`/careers/${encodeURIComponent(slug)}`),
 };

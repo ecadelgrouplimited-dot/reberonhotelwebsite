@@ -453,7 +453,7 @@ export function UssdMenu({
 
   function startBooking(room: RoomTypeCardDTO) {
     if (!site.features.bookingEnabled) {
-      window.location.href = `/first-stay?room=${room.slug}#waitlist`;
+      window.location.href = `/first-stay?room=${room.slug}#waitlist`; // only while bookings are off
       return;
     }
     go({ k: 'when', stay: { room } });

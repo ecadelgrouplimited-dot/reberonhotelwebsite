@@ -24,3 +24,4 @@ export * from './devices.js';
 export * from './launch.js';
 export * from './stock.js';
 export * from './reviews.js';
+export * from './gallery.js';

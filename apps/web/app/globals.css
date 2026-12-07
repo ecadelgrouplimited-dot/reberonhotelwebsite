@@ -416,3 +416,24 @@ html[data-a11y-noimg] main :is(img, picture, video, iframe), html[data-a11y-noim
 
 /* Reviews page: "Guests from …" ticker (ADR-079) */
 @keyframes reviews-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+/* ── Gallery ─────────────────────────────────────────────────────────── */
+@keyframes g-kb { from { transform: scale(1.03) translate3d(0, 0, 0); } to { transform: scale(1.16) translate3d(-1.8%, -1.2%, 0); } }
+@keyframes g-kb-alt { from { transform: scale(1.14) translate3d(-1.5%, 1%, 0); } to { transform: scale(1.03) translate3d(1%, 0, 0); } }
+.g-kb { animation: g-kb var(--dur, 9s) linear both; transform-origin: var(--fx, 50%) var(--fy, 50%); }
+.g-kb-alt { animation: g-kb-alt var(--dur, 9s) linear both; transform-origin: var(--fx, 50%) var(--fy, 50%); }
+@keyframes g-rise { from { opacity: 0; transform: translateY(26px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes g-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); } 100% { transform: scale(1); opacity: 1; } }
+.g-tile { opacity: 0; }
+.g-tile[data-in] { animation: g-rise 0.9s var(--ease-out-soft) forwards; animation-delay: var(--delay, 0ms); }
+.g-spot { background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgb(255 255 255 / 0.22), transparent 55%); opacity: 0; transition: opacity 0.4s; }
+.g-tile:hover .g-spot { opacity: 1; }
+.g-viewer-img { animation: g-rise 0.6s var(--ease-out-soft) both; }
+.g-noscroll { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .g-kb, .g-kb-alt { animation: none; }
+  .g-tile { opacity: 1; }
+  .g-tile[data-in] { animation: none; }
+}
+html[data-a11y-motion] .g-kb, html[data-a11y-motion] .g-kb-alt { animation: none; }
+html[data-a11y-motion] .g-tile { opacity: 1; animation: none; }

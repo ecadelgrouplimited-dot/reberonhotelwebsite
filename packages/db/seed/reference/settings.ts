@@ -11,7 +11,7 @@ export const SETTING_DEFAULTS: { key: string; group: SettingGroup; value: unknow
   { key: 'hotel.defaultCurrency', group: 'GENERAL', value: 'UGX' },
   { key: 'hotel.checkInTime', group: 'BOOKING', value: '14:00' },
   { key: 'hotel.checkOutTime', group: 'BOOKING', value: '10:30' },
-  { key: 'hotel.openingLabel', group: 'GENERAL', value: en('Opening 2027') },
+  { key: 'hotel.openingLabel', group: 'GENERAL', value: en('Open now') },
   { key: 'hotel.logoId', group: 'GENERAL', value: null },
   { key: 'hotel.footerNote', group: 'GENERAL', value: en('Technology created and managed by ECADEL GROUP LIMITED.') },
   { key: 'contact.phones', group: 'CONTACT', value: ['+256 700 000 000'] },
@@ -29,7 +29,7 @@ export const SETTING_DEFAULTS: { key: string; group: SettingGroup; value: unknow
   {
     key: 'seo.defaultDescription',
     group: 'SEO',
-    value: en('A twenty-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Claim a first stay.'),
+    value: en('A twenty-room hotel in Kapchorwa, above Sipi Falls and among the coffee of Mount Elgon. Open now: book direct.'),
   },
   { key: 'seo.shareImageId', group: 'SEO', value: null },
   { key: 'features.bookingEnabled', group: 'FEATURES', value: false },

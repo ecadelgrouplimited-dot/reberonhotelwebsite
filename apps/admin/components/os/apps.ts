@@ -63,6 +63,7 @@ const SHORT: Record<string, string> = {
   '/website/pages': 'Pages',
   '/website/rooms': 'Accommodation',
   '/website/facilities': 'Facilities',
+  '/website/gallery': 'Gallery',
   '/website/tours': 'Tours',
   '/website/destinations': 'Guide',
   '/website/rising': 'Rising',

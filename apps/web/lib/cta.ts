@@ -25,7 +25,8 @@ export function resolveCta(cta: Cta, site: SiteDTO, ctx: CtaContext = {}) {
     case 'enquire':
       return { label, href: '/contact#enquire', external: false, kind: 'enquire' as const };
     case 'waitlist':
-      return { label, href: '/first-stay#waitlist', external: false, kind: 'link' as const };
+      // The hotel is open: the old "first stay" button books a room.
+      return { label, href: site.features.bookingEnabled ? '/book' : '/first-stay#waitlist', external: false, kind: 'link' as const };
     case 'book':
       return site.features.bookingEnabled
         ? { label, href: '/book', external: false, kind: 'link' as const }

@@ -11,16 +11,19 @@ const big = (u: string) => abs(u.replace(/\/\d+\.webp$/, '/1280.webp'));
  * priority that puts the home page, the places to stay and the "where is it" pages first.
  */
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [pages, rooms, facilities, destinations] = await Promise.all([
+  const [pages, rooms, facilities, destinations, gallery] = await Promise.all([
     api.pageIndex().catch(() => []),
     api.roomTypes().catch(() => []),
     api.facilities().catch(() => []),
     api.destinations().catch(() => []),
+    api.gallery().catch(() => null),
   ]);
   const images = new Map<string, string[]>();
   for (const r of rooms) if (r.hero) images.set(`/accommodation/${r.slug}`, [big(r.hero.url)]);
   for (const f of facilities) if (f.media?.length) images.set(`/facilities/${f.slug}`, f.media.slice(0, 4).map((m) => big(m.url)));
   for (const d of destinations) if (d.hero) images.set(`/kapchorwa/${d.slug}`, [big(d.hero.url)]);
+
+  if (gallery?.items.length) images.set('/gallery', gallery.items.slice(0, 100).map((i) => big(i.media.url)));
 
   const TOP = new Set(['/accommodation', '/hotel-in-kapchorwa', '/hotels-in-eastern-uganda', '/where-to-stay-near-sipi-falls', '/mount-elgon-accommodation', '/book']);
   const seen = new Set<string>();
@@ -41,5 +44,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
   add('/book', new Date(), 0.9, 'daily');
   add('/concierge', new Date(), 0.6, 'weekly');
+  if (gallery?.items.length) add('/gallery', gallery.updatedAt ?? new Date(), 0.7, 'weekly');
   return entries;
 }
