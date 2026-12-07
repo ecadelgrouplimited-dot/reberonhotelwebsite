@@ -28,6 +28,16 @@ export class ConversationsController {
     return this.ingestion.syncEmails(user);
   }
 
+  /** { ids } — the ones picked; or { status: 'DONE' | 'SPAM' } — everything in that list. */
+  @Post('delete-many')
+  @HttpCode(200)
+  @Requires('inbox:write')
+  deleteMany(@Body() body: { ids?: unknown; status?: unknown }, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : undefined;
+    const status = body?.status === 'DONE' || body?.status === 'SPAM' ? body.status : undefined;
+    return this.inbox.deleteMany({ ids, status }, user, req);
+  }
+
   @Delete('spam')
   @HttpCode(200)
   @Requires('inbox:write')
@@ -486,7 +496,7 @@ export class DashboardController {
       canContent ? this.prisma.mediaAsset.count({ where: { deletedAt: null } }) : Promise.resolve(0),
       canWaitlist ? this.prisma.waitlistEntry.groupBy({ by: ['roomTypeId'], _count: true, where: { status: { in: ['NEW', 'CONTACTED'] } } }) : Promise.resolve([]),
       canWaitlist ? this.prisma.roomType.findMany({ select: { id: true, name: true, order: true } }) : Promise.resolve([]),
-      canInbox ? this.prisma.conversation.findMany({ where: { status: { not: 'SPAM' } }, include: this.inbox.include(user.id), orderBy: { lastMessageAt: 'desc' }, take: 6 }) : Promise.resolve([]),
+      canInbox ? this.prisma.conversation.findMany({ where: { status: { in: ['NEW', 'OPEN', 'WAITING_GUEST'] } }, include: this.inbox.include(user.id), orderBy: { lastMessageAt: 'desc' }, take: 6 }) : Promise.resolve([]), // only what still needs a reply
       canWaitlist ? this.prisma.waitlistEntry.findMany({ include: waitlistInclude, orderBy: { createdAt: 'desc' }, take: 6 }) : Promise.resolve([]),
       canAudit ? this.prisma.auditLog.findMany({ where: { actorType: { in: ['USER', 'GUEST', 'SYSTEM'] }, action: { notIn: ['auth.login', 'auth.login_failed'] } }, include: { actor: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, take: 12 }) : Promise.resolve([]),
       canContent ? this.prisma.progressUpdate.findFirst({ where: { status: 'PUBLISHED', deletedAt: null }, orderBy: { happenedOn: 'desc' } }) : Promise.resolve(null),

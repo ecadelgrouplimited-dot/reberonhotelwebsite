@@ -357,6 +357,27 @@ export class InboxService {
     return { ok: true, deleted: true };
   }
 
+  /** Delete many at once: the ones picked, or every conversation in Done or Spam. One audit entry. */
+  async deleteMany(input: { ids?: string[]; status?: 'DONE' | 'SPAM' }, user: AuthUser, req?: Request) {
+    const where: Prisma.ConversationWhereInput = input.ids?.length ? { id: { in: input.ids.slice(0, 1000) } } : input.status ? { status: input.status } : { id: { in: [] } };
+    const rows = await this.prisma.conversation.findMany({ where, select: { id: true, reference: true } });
+    if (!rows.length) return { ok: true, count: 0 };
+    const ids = rows.map((r) => r.id);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.message.deleteMany({ where: { conversationId: { in: ids } } });
+      await tx.conversationRead.deleteMany({ where: { conversationId: { in: ids } } });
+      await tx.conversation.deleteMany({ where: { id: { in: ids } } });
+    });
+    await this.audit.record({
+      actor: user,
+      action: 'conversation.delete_many',
+      entityType: 'Conversation',
+      summary: `Deleted ${ids.length} conversation${ids.length === 1 ? '' : 's'}${input.status && !input.ids?.length ? ` (everything in ${input.status === 'DONE' ? 'Done' : 'Spam'})` : ''}: ${rows.slice(0, 20).map((r) => r.reference).join(', ')}${rows.length > 20 ? '…' : ''}`,
+      req,
+    });
+    return { ok: true, count: ids.length };
+  }
+
   async clearSpam(user: AuthUser, req?: Request) {
     const spamConvs = await this.prisma.conversation.findMany({
       where: { status: 'SPAM' },

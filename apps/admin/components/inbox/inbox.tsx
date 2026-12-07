@@ -67,12 +67,32 @@ export function Inbox({ selectedId }: { selectedId: string | null }) {
   const can = useCan();
   const qc = useQueryClient();
   const confirm = useConfirm();
+  /** After anything is deleted: the list, the badge, Today's panel and the pulse all forget it at once. */
+  const forgetDeleted = (ids?: string[]) => {
+    qc.invalidateQueries({ queryKey: ['conversations'] });
+    qc.invalidateQueries({ queryKey: ['badge', 'inbox'] });
+    qc.invalidateQueries({ queryKey: ['dashboard'] });
+    qc.invalidateQueries({ queryKey: ['admin-pulse'] });
+    for (const id of ids ?? []) qc.removeQueries({ queryKey: ['conversation', id] });
+  };
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const deleteMany = useMutation({
+    mutationFn: (body: { ids?: string[]; status?: 'DONE' | 'SPAM' }) => post<{ ok: boolean; count: number }>('/conversations/delete-many', body),
+    onSuccess: (res, body) => {
+      forgetDeleted(body.ids);
+      if (selectedId && (!body.ids || body.ids.includes(selectedId))) router.push('/inbox');
+      setPicked(new Set());
+      setPicking(false);
+      toast.success(`Deleted ${res.count} conversation${res.count === 1 ? '' : 's'}`);
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.message : 'Could not delete'),
+  });
 
   const clearSpamMut = useMutation({
     mutationFn: () => del<{ ok: boolean; count: number }>('/conversations/spam'),
     onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['conversations'] });
-      qc.invalidateQueries({ queryKey: ['badge', 'inbox'] });
+      forgetDeleted();
       if (selectedId) {
         qc.invalidateQueries({ queryKey: ['conversation', selectedId] });
         router.push('/inbox');
@@ -124,8 +144,7 @@ export function Inbox({ selectedId }: { selectedId: string | null }) {
   const deleteConvMut = useMutation({
     mutationFn: (id: string) => del(`/conversations/${id}`),
     onSuccess: (_, deletedId) => {
-      qc.invalidateQueries({ queryKey: ['conversations'] });
-      qc.invalidateQueries({ queryKey: ['badge', 'inbox'] });
+      forgetDeleted([deletedId]);
       if (selectedId === deletedId) {
         router.push('/inbox');
       }
@@ -193,7 +212,7 @@ export function Inbox({ selectedId }: { selectedId: string | null }) {
   }, [rows, selectedId, router]);
 
   return (
-    <div className="fade-in -mx-4 -my-6 grid h-[calc(100dvh-4rem)] overflow-hidden sm:-mx-6 lg:-mx-8 lg:-my-8 lg:grid-cols-[23rem_1fr]">
+    <div className="fade-in card grid h-[calc(100dvh-16.5rem)] min-h-[30rem] overflow-hidden p-0 lg:grid-cols-[23rem_1fr]">
       <section className={cn('flex min-h-0 flex-col border-r border-line bg-surface', selectedId && 'hidden lg:flex')}>
         <div className="border-b border-line p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -241,10 +260,55 @@ export function Inbox({ selectedId }: { selectedId: string | null }) {
           items={[
             { value: 'active', label: 'Active', count: (counts.NEW ?? 0) + (counts.OPEN ?? 0) + (counts.WAITING_GUEST ?? 0) },
             { value: 'NEW', label: 'New', count: counts.NEW ?? 0 },
-            { value: 'DONE', label: 'Done' },
+            { value: 'DONE', label: 'Done', count: counts.DONE ?? 0 },
             { value: 'SPAM', label: 'Spam', count: counts.SPAM ?? 0 },
           ]}
         />
+        {can('inbox:write') && rows.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/40 px-4 py-1.5 text-[12px]">
+            {picking ? (
+              <>
+                <span className="flex items-center gap-3">
+                  <button type="button" className="font-semibold hover:underline" onClick={() => setPicked(new Set(picked.size === rows.length ? [] : rows.map((r) => r.id)))}>
+                    {picked.size === rows.length ? 'Pick none' : `Pick all ${rows.length}`}
+                  </button>
+                  <span className="text-fg-muted">{picked.size} picked</span>
+                </span>
+                <span className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-semibold text-danger hover:underline disabled:opacity-40"
+                    disabled={!picked.size || deleteMany.isPending}
+                    onClick={async () => {
+                      if (await confirm({ title: `Delete ${picked.size} conversation${picked.size === 1 ? '' : 's'}?`, body: 'They and all their messages are deleted for good.', confirm: 'Delete', danger: true })) deleteMany.mutate({ ids: [...picked] });
+                    }}
+                  >
+                    <Trash2 className="size-3" /> Delete{picked.size ? ` ${picked.size}` : ''}
+                  </button>
+                  <button type="button" className="text-fg-muted hover:text-fg" onClick={() => { setPicking(false); setPicked(new Set()); }}>Cancel</button>
+                </span>
+              </>
+            ) : (
+              <>
+                <button type="button" className="inline-flex items-center gap-1 font-semibold text-fg-muted hover:text-fg" onClick={() => setPicking(true)}>
+                  <CheckCheck className="size-3.5" /> Select
+                </button>
+                {status === 'DONE' && (counts.DONE ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 font-semibold text-danger hover:underline disabled:opacity-50"
+                    disabled={deleteMany.isPending}
+                    onClick={async () => {
+                      if (await confirm({ title: `Clear all ${counts.DONE} done conversations?`, body: 'Every conversation marked done is deleted for good, with its messages. Open ones are not touched.', confirm: 'Clear all done', danger: true })) deleteMany.mutate({ status: 'DONE' });
+                    }}
+                  >
+                    <Trash2 className="size-3" /> Clear all done
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {status === 'SPAM' && (counts.SPAM ?? 0) > 0 && can('inbox:write') && (
           <div className="flex items-center justify-between border-b border-line bg-surface-2/60 px-4 py-2 text-[12px] text-fg-muted">
             <span>{counts.SPAM} spam conversation{counts.SPAM === 1 ? '' : 's'}</span>
@@ -285,8 +349,19 @@ export function Inbox({ selectedId }: { selectedId: string | null }) {
           {rows.map((c) => {
             const Icon = CHANNEL[c.channel]?.icon ?? Globe;
             return (
-              <li key={c.id} className="group relative">
-                <Link href={`/inbox/${c.id}`} onContextMenu={(e) => rowMenu(e, c)} className={cn('relative flex gap-3 border-b border-line px-4 py-3.5 transition-colors', c.id === selectedId ? 'bg-surface-2' : 'hover:bg-surface-2/60')}>
+              <li key={c.id} className="group relative flex">
+                {picking && (
+                  <label className="flex shrink-0 cursor-pointer items-center border-b border-line pl-3">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-[var(--accent)]"
+                      checked={picked.has(c.id)}
+                      aria-label={`Pick ${c.reference}`}
+                      onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })}
+                    />
+                  </label>
+                )}
+                <Link href={`/inbox/${c.id}`} onContextMenu={(e) => rowMenu(e, c)} className={cn('relative flex min-w-0 flex-1 gap-3 border-b border-line px-4 py-3.5 transition-colors', c.id === selectedId ? 'bg-surface-2' : 'hover:bg-surface-2/60')}>
                   {c.unread && <span className="absolute left-1.5 top-5 size-1.5 rounded-full bg-accent" aria-label="Unread" />}
                   <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-moss-700/10 text-[12px] font-semibold text-brand">
                     {initials(c.contact.name)}
@@ -356,7 +431,7 @@ function Thread({ id }: { id: string }) {
   const [body, setBody] = useState('');
   const [mode, setMode] = useState<'REPLY' | 'NOTE'>('REPLY');
   const endRef = useRef<HTMLDivElement>(null);
-  const { data: c, isLoading } = useQuery({ queryKey: ['conversation', id], queryFn: () => get<ConversationDetailDTO>(`/conversations/${id}`) });
+  const { data: c, isLoading, error } = useQuery({ queryKey: ['conversation', id], queryFn: () => get<ConversationDetailDTO>(`/conversations/${id}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2 });
   const staff = useQuery({ queryKey: ['users'], queryFn: () => get<UserDTO[]>('/users') });
 
   useEffect(() => {
@@ -380,6 +455,9 @@ function Thread({ id }: { id: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['conversations'] });
       qc.invalidateQueries({ queryKey: ['badge', 'inbox'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['admin-pulse'] });
+      qc.removeQueries({ queryKey: ['conversation', id] });
       toast.success('Conversation deleted');
       router.push('/inbox');
     },
@@ -413,6 +491,16 @@ function Thread({ id }: { id: string }) {
     },
   });
 
+  if (error instanceof ApiError && error.status === 404) {
+    return (
+      <Empty
+        icon={<Trash2 className="size-5" />}
+        title="This conversation was deleted"
+        body="It is no longer in the inbox. Pick another one from the list."
+        action={<Button size="sm" variant="secondary" onClick={() => router.push('/inbox')}>Back to the inbox</Button>}
+      />
+    );
+  }
   if (isLoading || !c) {
     return (
       <div className="grid gap-4 p-6">
