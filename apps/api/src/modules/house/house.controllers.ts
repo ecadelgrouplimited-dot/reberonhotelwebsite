@@ -4,7 +4,8 @@ import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import {
   zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
-  zHkStatusInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zRecordStayInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
+  zHkStatusInput,
+  zFreeRoomInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zRecordStayInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
   zRoomCreateInput, zRoomUpdateInput, zDayCloseInput,
   zLostItemCreate, zLostItemDispose, zLostItemPatch, zLostItemReturn,
   zWorkOrderCreate, zWorkOrderNote, zWorkOrderOutOfService, zWorkOrderPatch, zWorkOrderStatus,
@@ -165,6 +166,13 @@ export class RoomsHouseController {
   @Requires('rooms:status')
   status(@Param('roomId') roomId: string, @Body(new ZodPipe(zHkStatusInput)) body: z.infer<typeof zHkStatusInput>, @CurrentUser() user: AuthUser) {
     return this.rack.setStatus(roomId, body.status, body.note, user);
+  }
+
+  @Post('rack/:roomId/free')
+  @HttpCode(200)
+  @Requires('rooms:status')
+  free(@Param('roomId', ParseUUIDPipe) roomId: string, @Body(new ZodPipe(zFreeRoomInput)) body: z.infer<typeof zFreeRoomInput>, @CurrentUser() user: AuthUser) {
+    return this.rack.freeRoom(roomId, body, user);
   }
 
   @Get('housekeeping')

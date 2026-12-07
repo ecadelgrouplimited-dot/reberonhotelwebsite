@@ -10,6 +10,7 @@ import type {
   RoomProfileDTO,
   zHkTaskCreateInput,
   zHkTaskPatch,
+  zFreeRoomInput,
   zRoomBlockInput,
   zRoomCreateInput,
   zRoomUpdateInput,
@@ -94,6 +95,10 @@ export class RackService {
       if (b && !occ) want = b.reason === 'OUT_OF_ORDER' || b.reason === 'MAINTENANCE' ? 'OUT_OF_ORDER' : 'BLOCKED';
       else if (!b && OUT_OF_SERVICE.includes(room.hkStatus)) want = 'VACANT_DIRTY';
       else if (occ && room.hkStatus !== 'OCCUPIED') want = 'OCCUPIED';
+      // "Occupied" with nobody checked in (the stay was deleted, cleared or released): the room is free and needs a look.
+      else if (!occ && !b && room.hkStatus === 'OCCUPIED') want = 'VACANT_DIRTY';
+      if (want === 'VACANT_DIRTY' && room.hkStatus === 'OCCUPIED')
+        await this.audit.record({ actor: null, action: 'room.autofree', entityType: 'Room', entityId: room.id, summary: `Room ${room.number} showed occupied with no guest checked in: freed and marked for cleaning` }).catch(() => undefined);
       if (want && want !== room.hkStatus) {
         await this.prisma.room.update({ where: { id: room.id }, data: { hkStatus: want } });
         room.hkStatus = want;
@@ -148,7 +153,7 @@ export class RackService {
         isActive: room.isActive,
         notes: room.notes,
         features: room.features,
-        occupant: o ? { reservationId: o.reservationId, code: o.reservation.code, guestName: o.reservation.contact.name, departure: iso(o.reservation.departure), departsToday: iso(o.toDate) <= date } : null,
+        occupant: o ? { reservationId: o.reservationId, code: o.reservation.code, guestName: o.reservation.contact.name, departure: iso(o.reservation.departure), departsToday: iso(o.toDate) <= date, overstay: iso(o.reservation.departure) < date } : null,
         arriving: a ? { reservationId: a.reservationId, code: a.reservation.code, guestName: a.reservation.contact.name } : null,
         block: b ? { id: b.id, reason: b.reason, fromDate: iso(b.fromDate), toDate: iso(b.toDate), note: b.note } : null,
         task: task ? { id: task.id, kind: task.kind, status: task.status } : null,
@@ -567,6 +572,49 @@ export class RackService {
     });
     await this.audit.record({ actor, action: 'room.status', entityType: 'Room', entityId: roomId, summary: `Room ${room.number} → ${status.toLowerCase().replace('_', ' ')}` });
     return { ok: true };
+  }
+
+  /**
+   * Free a room: for a rack that says "occupied" when the room is empty. With releaseGuest, a checked-in
+   * guest's hold on the room is let go too (they left, or moved without the desk recording it); the stay
+   * stays open so the bill can still be settled, and the change is written on the booking.
+   */
+  async freeRoom(roomId: string, input: z.infer<typeof zFreeRoomInput>, actor: AuthUser) {
+    const room = await this.prisma.room.findUnique({ where: { id: roomId } });
+    if (!room) throw notFound('Room');
+    if (OUT_OF_SERVICE.includes(room.hkStatus)) throw badRequest(`Room ${room.number} is ${room.hkStatus === 'BLOCKED' ? 'blocked' : 'out of order'}. Release the block instead.`);
+    if (input.status === 'INSPECTED' && !has(actor, 'rooms:inspect')) throw forbidden('A supervisor inspects the room');
+    const today = hotelToday();
+    const d = day(today);
+    const held = await this.prisma.roomAssignment.findMany({
+      where: { roomId, releasedAt: null, fromDate: { lte: d }, toDate: { gte: d }, reservation: { status: 'IN_HOUSE' } },
+      include: { reservation: { select: { id: true, code: true, contact: { select: { name: true } } } } },
+    });
+    if (held.length && !input.releaseGuest) {
+      const r = held[0]!.reservation;
+      throw conflict(`${r.contact.name} (${r.code}) is checked in to room ${room.number}. Check them out, move them, or confirm they have left.`);
+    }
+    if (held.length && !has(actor, 'desk:operate')) throw forbidden('Only the front desk can let go of a checked-in guest');
+    await this.prisma.$transaction(async (tx) => {
+      for (const a of held) {
+        await tx.roomAssignment.update({ where: { id: a.id }, data: { releasedAt: new Date() } });
+        await tx.reservationChange.create({ data: { reservationId: a.reservationId, kind: 'room', summary: `Room ${room.number} freed from the rack: ${input.reason}`, actorId: actor.id } });
+      }
+      await tx.room.update({ where: { id: roomId }, data: { hkStatus: input.status } });
+      await tx.housekeepingTask.updateMany({ where: { roomId, date: d, kind: 'STAYOVER', status: { in: ['TODO', 'IN_PROGRESS'] } }, data: { status: 'SKIPPED' } });
+      if (input.status === 'VACANT_DIRTY') await this.ensureTask(roomId, today, 'DEPARTURE', tx);
+    });
+    const who = held.map((a) => `${a.reservation.contact.name} (${a.reservation.code})`).join(', ');
+    await this.audit.record({
+      actor,
+      action: 'room.free',
+      entityType: 'Room',
+      entityId: roomId,
+      summary: `Freed room ${room.number} → ${input.status.toLowerCase().replace('_', ' ')}${who ? `, let go of ${who}` : ''}: ${input.reason}`,
+      before: { hkStatus: room.hkStatus, guests: held.map((a) => a.reservation.code) },
+      after: { hkStatus: input.status },
+    });
+    return { ok: true, released: held.length };
   }
 
   /* ───────── blocks ───────── */

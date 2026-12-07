@@ -92,6 +92,7 @@ export type BlockGroup = 'Openers' | 'Story & text' | 'Rooms & the house' | 'The
 export const BLOCK_GROUPS: BlockGroup[] = ['Openers', 'Story & text', 'Rooms & the house', 'The place', 'Media', 'Trust', 'Contact & forms', 'Layout'];
 const GROUP_OF: Record<string, BlockGroup> = {
   hero: 'Openers', ctaBand: 'Openers', quote: 'Story & text',
+  chapters: 'Story & text', manifesto: 'Story & text', milestones: 'Story & text',
   story: 'Story & text', richText: 'Story & text', features: 'Story & text', stats: 'Story & text', cards: 'Story & text',
   roomGrid: 'Rooms & the house', roomSpotlight: 'Rooms & the house', facilities: 'Rooms & the house', progressTimeline: 'Rooms & the house', packageCards: 'Rooms & the house',
   destinationCards: 'The place', journey: 'The place', seasonStrip: 'The place', nowStrip: 'The place', map: 'The place',
@@ -138,6 +139,69 @@ export const BLOCKS: BlockDefinition[] = [
       { value: 'stacked', label: 'Image above' },
     ],
     fields: [eyebrow, heading(), { kind: 'lrich', name: 'body', label: 'Body' }, { kind: 'media', name: 'media', label: 'Image' }, { kind: 'ctas', name: 'ctas', label: 'Buttons', max: 2 }],
+  },
+  {
+    type: 'chapters',
+    label: 'Chapters (scroll story)',
+    description: 'A story told in chapters: the photo stays pinned and changes as each chapter scrolls past. For "How it began", "The house", "The people".',
+    icon: 'film',
+    fields: [
+      eyebrow,
+      heading(),
+      intro,
+      {
+        kind: 'list',
+        name: 'items',
+        label: 'Chapters',
+        itemLabel: 'Chapter',
+        max: 8,
+        fields: [
+          { kind: 'text', name: 'kicker', label: 'Small label (a year, a place)', placeholder: '2023' },
+          { kind: 'ltext', name: 'title', label: 'Title', required: true },
+          { kind: 'ltext', name: 'text', label: 'Text', multiline: true },
+          { kind: 'media', name: 'media', label: 'Photo' },
+        ],
+      },
+    ],
+  },
+  {
+    type: 'manifesto',
+    label: 'Manifesto',
+    description: 'One big statement whose words light up as the guest scrolls, signed.',
+    icon: 'quote',
+    fields: [
+      eyebrow,
+      { kind: 'ltext', name: 'text', label: 'Statement', required: true, multiline: true },
+      { kind: 'ltext', name: 'signature', label: 'Signed (name)' },
+      { kind: 'ltext', name: 'role', label: 'Their role' },
+      { kind: 'media', name: 'portrait', label: 'Portrait (small, beside the signature)' },
+      { kind: 'media', name: 'media', label: 'Background image (dimmed)' },
+    ],
+  },
+  {
+    type: 'milestones',
+    label: 'Milestones',
+    description: 'A timeline of dates that drew the place to today. Mark one as the highlight (opening day).',
+    icon: 'milestone',
+    fields: [
+      eyebrow,
+      heading(),
+      intro,
+      {
+        kind: 'list',
+        name: 'items',
+        label: 'Milestones',
+        itemLabel: 'Milestone',
+        max: 12,
+        fields: [
+          { kind: 'text', name: 'date', label: 'When', required: true, placeholder: 'December 2026' },
+          { kind: 'ltext', name: 'title', label: 'What happened', required: true },
+          { kind: 'ltext', name: 'text', label: 'A line more', multiline: true },
+          { kind: 'media', name: 'media', label: 'Photo' },
+          { kind: 'boolean', name: 'highlight', label: 'Highlight this one' },
+        ],
+      },
+    ],
   },
   {
     type: 'stats',

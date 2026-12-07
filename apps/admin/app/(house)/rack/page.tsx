@@ -26,6 +26,7 @@ import {
   Trash2,
   Unlock,
   UserCheck,
+  DoorOpen,
 } from 'lucide-react';
 import type { DeskBoardDTO, HkStatus, HkTaskKind, RackRoomDTO } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
@@ -877,6 +878,30 @@ function RoomDrawer({
     onError: err,
   });
 
+  const [freeForm, setFreeForm] = useState<{ status: 'VACANT_DIRTY' | 'VACANT_CLEAN' | 'INSPECTED'; reason: string }>({ status: 'VACANT_DIRTY', reason: '' });
+  const freeRoom = useMutation({
+    mutationFn: (releaseGuest: boolean) => post<{ released: number }>(`/rack/${room!.id}/free`, { ...freeForm, reason: freeForm.reason.trim(), releaseGuest }),
+    onSuccess: (r) => {
+      toast.success(`Room ${room!.number} is free${r.released ? ' and the guest’s hold on it was let go' : ''}`);
+      setFreeForm({ status: 'VACANT_DIRTY', reason: '' });
+      onChange();
+    },
+    onError: err,
+  });
+  const askFree = async () => {
+    if (!room) return;
+    if (room.occupant) {
+      const ok = await confirm({
+        title: `Free room ${room.number}?`,
+        body: `${room.occupant.guestName} (${room.occupant.code}) is checked in to this room. Free it only if they have left or moved. Their stay stays open, without this room, so the bill can still be settled. This is recorded on the booking and in the audit trail.`,
+        confirm: 'Free the room',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    freeRoom.mutate(!!room.occupant);
+  };
+
   const today = kampalaToday();
   const [block, setBlock] = useState({ fromDate: today, toDate: plus(today, 1), reason: 'MAINTENANCE', note: '' });
   const [taskForm, setTaskForm] = useState<{ kind: HkTaskKind; priority: number; notes: string }>({
@@ -896,6 +921,7 @@ function RoomDrawer({
   useEffect(() => {
     if (room) {
       setDrawerTab('ops');
+      setFreeForm({ status: 'VACANT_DIRTY', reason: '' });
       setBlock({ fromDate: today, toDate: plus(today, 1), reason: 'MAINTENANCE', note: '' });
       setTaskForm({
         kind: room.hkStatus === 'OCCUPIED' ? 'STAYOVER' : 'DEPARTURE',
@@ -1155,6 +1181,48 @@ function RoomDrawer({
                       </Button>
                     )}
                   </div>
+                </section>
+              )}
+
+              {room.hkStatus === 'OCCUPIED' && (
+                <section className={cn('grid gap-2.5 rounded-xl border p-3.5', room.occupant?.overstay || !room.occupant ? 'border-warning/40 bg-warning/5' : 'border-line bg-surface-2/40')}>
+                  <div className="flex items-start gap-2.5">
+                    <DoorOpen className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                    <div className="min-w-0 text-xs">
+                      <p className="font-semibold text-fg">Free this room</p>
+                      <p className="mt-0.5 text-fg-muted">
+                        {!room.occupant
+                          ? 'Nobody is checked in here, yet the rack says occupied. Free it so it can be cleaned and sold.'
+                          : room.occupant.overstay
+                            ? `${room.occupant.guestName} should have left on ${room.occupant.departure} and was never checked out. If the room is empty, free it.`
+                            : 'For a room you know is empty: a test stay, or a guest who left or moved without the desk recording it. Guests who are leaving normally are checked out from the front desk.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Test booking', 'Guest left without check-out', 'Guest moved rooms', 'Marked by mistake'].map((r) => (
+                      <button key={r} type="button" onClick={() => setFreeForm((f) => ({ ...f, reason: r }))} className={cn('rounded-full border px-2.5 py-1 text-[11px] transition', freeForm.reason === r ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-fg-muted hover:text-fg')}>
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+                    <TextInput label="Why is it free?" value={freeForm.reason} onChange={(e) => setFreeForm({ ...freeForm, reason: e.target.value })} placeholder="e.g. Test booking from setup" />
+                    <SelectInput label="Room is now" value={freeForm.status} onChange={(e) => setFreeForm({ ...freeForm, status: e.target.value as typeof freeForm.status })}>
+                      <option value="VACANT_DIRTY">Dirty: needs cleaning</option>
+                      <option value="VACANT_CLEAN">Clean</option>
+                      {can('rooms:inspect') && <option value="INSPECTED">Inspected: ready to sell</option>}
+                    </SelectInput>
+                  </div>
+                  <Button
+                    variant="primary"
+                    icon={<DoorOpen className="size-4" />}
+                    disabled={freeForm.reason.trim().length < 3 || (!!room.occupant && !can('desk:operate'))}
+                    loading={freeRoom.isPending}
+                    onClick={askFree}
+                  >
+                    Free Room {room.number}
+                  </Button>
                 </section>
               )}
 

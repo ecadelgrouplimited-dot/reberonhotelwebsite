@@ -188,6 +188,11 @@
 .words > .w > span { display: inline-block; transform: translateY(105%); animation: word-rise 1.3s var(--ease-out-soft) forwards; animation-delay: calc(250ms + var(--i) * 70ms); }
 @keyframes word-rise { to { transform: none; } }
 
+/* Chapters: the pinned photo drifts slowly while its chapter is read */
+@keyframes chapters-drift { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.1) translate3d(-1.5%, -1%, 0); } }
+.chapters-drift { animation: chapters-drift 14s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .chapters-drift { animation: none; } }
+
 .fade-up { opacity: 0; animation: fade-up 1.2s var(--ease-out-soft) forwards; animation-delay: var(--d, 0.6s); }
 @keyframes fade-up { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 

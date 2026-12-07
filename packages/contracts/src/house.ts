@@ -73,6 +73,15 @@ export const zFolioChargeInput = z.object({
 
 export const zHkStatusInput = z.object({ status: z.enum(HK_STATUSES), note: optText(300) });
 
+/** Free a room the rack shows as taken when it is not: stale "occupied", or a guest who left without being checked out. */
+export const zFreeRoomInput = z.object({
+  /** The state the room is in now that it is free. */
+  status: z.enum(['VACANT_DIRTY', 'VACANT_CLEAN', 'INSPECTED']).default('VACANT_DIRTY'),
+  reason: z.string().trim().min(3, 'Say why the room is free').max(300),
+  /** Also let go of a checked-in guest's hold on the room (the stay stays open, without this room). */
+  releaseGuest: z.boolean().default(false),
+});
+
 export const zHkTaskPatch = z.object({
   status: z.enum(HK_TASK_STATUSES).optional(),
   assigneeId: z.string().uuid().nullable().optional(),
@@ -179,7 +188,7 @@ export interface RackRoomDTO {
   isActive: boolean;
   notes: string | null;
   features: string[];
-  occupant: { reservationId: string; code: string; guestName: string; departure: string; departsToday: boolean } | null;
+  occupant: { reservationId: string; code: string; guestName: string; departure: string; departsToday: boolean; /** Should have left before today and was never checked out. */ overstay: boolean } | null;
   arriving: { reservationId: string; code: string; guestName: string } | null;
   block: { id: string; reason: RoomBlockReason; fromDate: string; toDate: string; note: string | null } | null;
   task: { id: string; kind: HkTaskKind; status: HkTaskStatus } | null;

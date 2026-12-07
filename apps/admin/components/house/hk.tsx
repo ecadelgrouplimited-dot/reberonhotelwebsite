@@ -39,6 +39,7 @@ export function RoomTile({ room, onClick, selected, compact }: { room: RackRoomD
         compact ? 'min-h-[4.25rem]' : 'min-h-[5.75rem]',
         m.tile,
         selected && 'ring-2 ring-fg',
+        room.occupant?.overstay && 'ring-1 ring-danger/60',
         !room.isActive && 'opacity-50',
       )}
       aria-label={`Room ${room.number}, ${room.roomType.name}, ${m.label}${room.occupant ? `, ${room.occupant.guestName}` : ''}`}
@@ -52,7 +53,7 @@ export function RoomTile({ room, onClick, selected, compact }: { room: RackRoomD
         <span className="mt-auto grid w-full gap-0.5 pt-1.5 text-[11px]">
           {room.occupant && (
             <span className="truncate font-medium">
-              {first(room.occupant.guestName)} {room.occupant.departsToday ? <span className="text-warning">· out today</span> : <span className="text-fg-subtle">· → {room.occupant.departure.slice(5).replace('-', '/')}</span>}
+              {first(room.occupant.guestName)} {room.occupant.overstay ? <span className="font-semibold text-danger">· overstay</span> : room.occupant.departsToday ? <span className="text-warning">· out today</span> : <span className="text-fg-subtle">· → {room.occupant.departure.slice(5).replace('-', '/')}</span>}
             </span>
           )}
           {room.arriving && <span className="truncate font-medium text-info">↘ {first(room.arriving.guestName)}</span>}

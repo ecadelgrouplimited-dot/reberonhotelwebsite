@@ -3,6 +3,7 @@ import type { CtaContext } from '@/lib/cta';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { cn } from '@/lib/cn';
 import { Hero } from './hero';
+import { Chapters, Manifesto, Milestones } from './about';
 import { Story, Stats, RoomGrid, RoomSpotlight, Facilities, Features } from './content';
 import { ProgressTimeline, DestinationCards, JourneyBlock, SeasonStrip } from './place';
 import { Quote, Faq, ContactCard, MapBlock, FormBlock, CtaBand, RichTextBlock, Spacer } from './closing';
@@ -29,6 +30,9 @@ function Gallery({ block, media }: BlockProps<{ eyebrow?: LText; heading?: LText
 const REGISTRY: Record<string, (p: BlockProps<never, never>) => React.ReactNode> = {
   hero: Hero as never,
   story: Story as never,
+  chapters: Chapters as never,
+  manifesto: Manifesto as never,
+  milestones: Milestones as never,
   stats: Stats as never,
   roomGrid: RoomGrid as never,
   roomSpotlight: RoomSpotlight as never,
@@ -61,7 +65,7 @@ const REGISTRY: Record<string, (p: BlockProps<never, never>) => React.ReactNode>
 };
 
 /** Blocks that manage their own vertical rhythm (full-bleed or spacing). */
-const BLEED = new Set(['hero', 'quote', 'spacer', 'nowStrip']);
+const BLEED = new Set(['hero', 'quote', 'spacer', 'nowStrip', 'manifesto']);
 
 export function Blocks({ page, site, ctx = {} }: { page: Pick<PageDTO, 'blocks' | 'media'>; site: SiteDTO; ctx?: CtaContext }) {
   return (
