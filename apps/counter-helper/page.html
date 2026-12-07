@@ -5,11 +5,14 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reberon Counter Helper</title>
+<link rel="icon" href="/favicon.ico">
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #f3f1ee; color: #161a2e; font-size: 14px; }
   header { background: #11142a; color: #f6f3ee; padding: 22px 28px; }
-  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header { overflow: hidden; }
+  header img { float: left; width: 46px; height: 46px; margin-right: 14px; border-radius: 10px; }
+  header h1 { margin: 2px 0 0; font-size: 20px; font-weight: 600; }
   header p { margin: 6px 0 0; color: #b9bccb; font-size: 13px; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2bb673; margin-right: 6px; }
   .dot.bad { background: #e0533d; }
@@ -37,6 +40,7 @@
 </head>
 <body>
 <header>
+  <img src="/favicon.ico" alt="">
   <h1>Reberon Counter Helper</h1>
   <p><span id="dot" class="dot"></span><span id="state">Running on this computer</span> · version <span id="ver"></span></p>
 </header>
@@ -70,11 +74,21 @@
     <label class="check"><input type="checkbox" id="auto"> Start the helper with Windows</label>
   </section>
 
+  <section>
+    <h2>3. Updates</h2>
+    <p class="hint">New versions are taken automatically when Windows starts. You can also check now.</p>
+    <p id="upd" style="margin:0">This is version <b id="ver2"></b>.</p>
+    <button type="button" id="check">Check for an update</button>
+    <button type="button" class="primary" id="update" style="display:none">Update now</button>
+    <div id="updMsg" class="msg"></div>
+  </section>
+
   <button type="button" class="primary" id="save">Save</button>
   <button type="button" class="dark" id="open">Open the House now</button>
   <button type="button" id="quit">Stop the helper</button>
+  <button type="button" id="uninstall">Uninstall</button>
   <div id="msg" class="msg"></div>
-  <footer>Listens on this computer only (127.0.0.1:17361) and answers only the House. Settings and a log are kept in %APPDATA%\Reberon Counter Helper.</footer>
+  <footer>Listens on this computer only (127.0.0.1:17361) and answers only the House. Installed in <span id="where"></span>; settings and a log in %APPDATA%\Reberon Counter Helper.</footer>
 </main>
 <script>
 (function () {
@@ -106,7 +120,8 @@
     req('GET', '/v1/settings', null, function (err, j) {
       if (err) return say($('msg'), err);
       var c = j.config;
-      $('ver').innerHTML = j.version;
+      $('ver').innerHTML = j.version; $('ver2').innerHTML = j.version;
+      $('where').innerHTML = ''; $('where').appendChild(document.createTextNode(j.installedAt || ''));
       $('poleOn').checked = c.pole.enabled; $('baud').value = String(c.pole.baud); $('kind').value = c.pole.kind;
       fillPorts(j.ports, c.pole.port);
       $('url').value = c.houseUrl;
@@ -138,6 +153,27 @@
   };
   $('open').onclick = function () { req('POST', '/v1/open', {}, function (err) { say($('msg'), err, 'Opening the House…'); }); };
   $('quit').onclick = function () { if (confirm('Stop the helper? The customer display stops until it starts again (it starts with Windows).')) req('POST', '/v1/quit', {}, function () { say($('msg'), null, 'Stopped. Run Reberon Counter Helper again to start it.'); }); };
+  $('check').onclick = function () {
+    say($('updMsg'), null, 'Checking\u2026');
+    req('GET', '/v1/update', null, function (err, j) {
+      if (err) return say($('updMsg'), err);
+      $('update').style.display = j.available ? '' : 'none';
+      say($('updMsg'), null, j.available ? ('Version ' + j.latest + ' is ready. Update when no bill is open.') : 'You have the newest version.');
+    });
+  };
+  $('update').onclick = function () {
+    $('update').disabled = true; say($('updMsg'), null, 'Downloading and checking\u2026');
+    req('POST', '/v1/update', {}, function (err, j) {
+      $('update').disabled = false;
+      if (err) return say($('updMsg'), err);
+      say($('updMsg'), null, 'Updated to ' + (j.version || 'the newest version') + '. This page reloads in a moment.');
+      setTimeout(function () { location.reload(); }, 5000);
+    });
+  };
+  $('uninstall').onclick = function () {
+    if (!confirm('Uninstall the Counter Helper from this computer? Its shortcuts and settings are removed and the customer display stops.')) return;
+    req('POST', '/v1/uninstall', {}, function (err) { say($('msg'), err, 'Uninstalled. You can close this window.'); });
+  };
   load(); tick(); setInterval(tick, 2000);
 })();
 </script>

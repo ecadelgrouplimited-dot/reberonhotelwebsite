@@ -1,1 +1,3 @@
 dist/
+*.syso
+winres/build.rc

@@ -24,13 +24,16 @@ import (
 )
 
 const (
-	version = "1.0.0"
+	version = "1.1.0"
 	addr    = "127.0.0.1:17361"
 	self    = "http://" + addr
 )
 
 //go:embed page.html
 var page []byte
+
+//go:embed winres/icon.ico
+var icon []byte
 
 type PoleCfg struct {
 	Enabled bool   `json:"enabled"`
@@ -52,7 +55,7 @@ type Config struct {
 func defaults() Config {
 	return Config{
 		HouseURL: "https://reberonhotel.com:8443/pos", AppWindow: true, OpenOnStart: true, Autostart: true,
-		Pole: PoleCfg{Enabled: true, Port: "COM2", Baud: 2400, Kind: "led8"},
+		Pole: PoleCfg{Enabled: true, Port: "COM3", Baud: 2400, Kind: "led8"}, // COM3: Reberon's tills
 	}
 }
 
@@ -269,7 +272,7 @@ func routes() *http.ServeMux {
 			mu.Lock()
 			c := cfg
 			mu.Unlock()
-			writeJSON(w, map[string]any{"config": c, "ports": listPorts(), "browsers": findBrowsers(), "version": version})
+			writeJSON(w, map[string]any{"config": c, "ports": listPorts(), "browsers": findBrowsers(), "version": version, "installedAt": installDir()})
 			return
 		}
 		var c Config
@@ -344,6 +347,45 @@ func routes() *http.ServeMux {
 		}
 		writeJSON(w, map[string]bool{"ok": true})
 	})
+	m.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/x-icon")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(icon)
+	})
+	// Updates: GET checks reberonhotel.com, POST downloads, checks and swaps in the new version.
+	m.HandleFunc("/v1/update", func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w, r, false) {
+			return
+		}
+		rel, err := latestRelease()
+		if err != nil {
+			fail(w, 502, err.Error())
+			return
+		}
+		if r.Method == http.MethodGet {
+			writeJSON(w, map[string]any{"current": version, "latest": rel.Version, "available": newer(rel.Version, version)})
+			return
+		}
+		if !newer(rel.Version, version) {
+			writeJSON(w, map[string]any{"ok": true, "current": version})
+			return
+		}
+		if err := update(rel, "--settings"); err != nil {
+			fail(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "version": rel.Version})
+		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
+	})
+	m.HandleFunc("/v1/uninstall", func(w http.ResponseWriter, r *http.Request) {
+		if !guard(w, r, false) || r.Method != http.MethodPost {
+			return
+		}
+		log.Printf("uninstalling")
+		uninstall()
+		writeJSON(w, map[string]bool{"ok": true})
+		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
+	})
 	m.HandleFunc("/v1/quit", func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w, r, false) || r.Method != http.MethodPost {
 			return
@@ -352,6 +394,40 @@ func routes() *http.ServeMux {
 		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
 	})
 	return m
+}
+
+// update downloads a release, checks it and swaps it in; the new copy starts with `then`.
+func update(rel release, then string) error {
+	log.Printf("updating %s -> %s", version, rel.Version)
+	f, err := download(rel, installDir())
+	if err != nil {
+		return err
+	}
+	if err := applyUpdate(f, then); err != nil {
+		return fmt.Errorf("couldn't put the new version in place: %v", err)
+	}
+	return nil
+}
+
+// listen takes the helper's address; after an install or update the old copy may still be letting go.
+func listen(wait bool) (net.Listener, error) {
+	for i := 0; ; i++ {
+		ln, err := net.Listen("tcp", addr)
+		if err == nil || !wait || i >= 40 {
+			return ln, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// quitRunning asks a helper that is already running (an older copy) to stop, so a new one can take over.
+func quitRunning() {
+	req, _ := http.NewRequest(http.MethodPost, self+"/v1/quit", nil)
+	req.Header.Set("Origin", self)
+	if res, err := (&http.Client{Timeout: 2 * time.Second}).Do(req); err == nil {
+		res.Body.Close()
+		time.Sleep(600 * time.Millisecond)
+	}
 }
 
 func setupLog() {
@@ -367,15 +443,25 @@ func setupLog() {
 
 func main() {
 	setupLog()
-	startup, settings := false, false
+	startup, settings, restart := false, false, false
+	var pass []string
 	for _, a := range os.Args[1:] {
 		startup = startup || a == "--startup"
 		settings = settings || a == "--settings"
+		restart = restart || a == "--restart"
+		if a != "--restart" {
+			pass = append(pass, a)
+		}
+	}
+	cleanupOld()
+	// First run from Downloads: put it in place with its shortcuts, and let that copy carry on.
+	if !restart && selfInstall(pass) {
+		return
 	}
 	c, existed := loadConfig()
 	cfg = c
 
-	ln, err := net.Listen("tcp", addr)
+	ln, err := listen(restart)
 	if err != nil {
 		// Already running: just open what was asked for.
 		if settings || !existed {
@@ -386,6 +472,20 @@ func main() {
 		return
 	}
 	log.Printf("Reberon Counter Helper %s on %s", version, addr)
+	// At Windows start-up nobody is mid-sale: take a published update before opening the House.
+	if startup {
+		if rel, err := latestRelease(); err == nil && newer(rel.Version, version) {
+			ln.Close()
+			if err := update(rel, "--startup"); err == nil {
+				return
+			} else {
+				log.Printf("update: %v", err)
+			}
+			if ln, err = listen(true); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
 	if !existed {
 		_ = saveConfig(c)
 	}

@@ -1,0 +1,30 @@
+// Icon, version details and manifest for ReberonCounterHelper.exe (compiled by build.sh).
+#define RT_MANIFEST 24
+1 ICON "icon.ico"
+1 RT_MANIFEST "app.manifest"
+
+1 VERSIONINFO
+FILEVERSION @MAJ@,@MIN@,@PAT@,0
+PRODUCTVERSION @MAJ@,@MIN@,@PAT@,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Reberon Hotel"
+      VALUE "FileDescription", "Reberon Counter Helper"
+      VALUE "FileVersion", "@VER@"
+      VALUE "InternalName", "ReberonCounterHelper"
+      VALUE "LegalCopyright", "Reberon Hotel"
+      VALUE "OriginalFilename", "ReberonCounterHelper.exe"
+      VALUE "ProductName", "Reberon Counter Helper"
+      VALUE "ProductVersion", "@VER@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

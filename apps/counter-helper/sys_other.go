@@ -30,3 +30,10 @@ func findBrowsers() []browser                     { return nil }
 func setAutostart(on bool) error                  { return errors.New("only on Windows") }
 func openURL(cfg Config, url string, _ bool) error { return exec.Command("xdg-open", url).Start() }
 func dataDir() string                             { return filepath.Join(os.TempDir(), "reberon-counter-helper") }
+
+func installDir() string               { return filepath.Join(os.TempDir(), "reberon-counter-helper-app") }
+func installedExe() string             { return filepath.Join(installDir(), "helper") }
+func cleanupOld()                      {}
+func selfInstall(args []string) bool   { return false }
+func applyUpdate(newFile, then string) error { return errors.New("only on Windows") }
+func uninstall()                       {}
