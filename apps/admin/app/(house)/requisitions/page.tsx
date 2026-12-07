@@ -32,7 +32,7 @@ import type {
   RequisitionDTO,
   RequisitionStatus,
   StaffAnnouncementDTO,
-  TerminalDeviceDTO,
+  DeviceDTO,
 } from '@reberon/contracts';
 import { ApiError, del, get, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
@@ -137,9 +137,29 @@ export default function RequisitionsPage() {
     queryFn: () => get<StaffAnnouncementDTO[]>('/announcements'),
   });
 
+  // The computers actually enrolled (Settings → Computers & Printers), not a hand-kept list.
+  const navRouter = useNavRouter();
+  const canDevices = can('devices:manage');
   const { data: devices, isLoading: devLoading } = useQuery({
     queryKey: ['devices'],
-    queryFn: () => get<TerminalDeviceDTO[]>('/devices'),
+    queryFn: () => get<DeviceDTO[]>('/computers'),
+    enabled: canDevices,
+  });
+  const canDeleteAny = can('records:delete');
+  const [deletingNote, setDeletingNote] = useState<StaffAnnouncementDTO | null>(null);
+  const deleteNote = useMutation({
+    mutationFn: (id: string) => del(`/announcements/${id}`),
+    onSuccess: () => {
+      toast.success('Shift note deleted');
+      qc.invalidateQueries({ queryKey: ['announcements'] });
+      setDeletingNote(null);
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not delete the note'),
+  });
+  const pinNote = useMutation({
+    mutationFn: ({ id, pinned }: { id: string; pinned: boolean }) => post(`/announcements/${id}/pin`, { pinned }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['announcements'] }),
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not change the pin'),
   });
 
   const { data: inventory } = useQuery({
@@ -344,8 +364,8 @@ export default function RequisitionsPage() {
             },
             {
               value: 'DEVICES',
-              label: 'POS & Printers',
-              count: devices?.length ?? 0,
+              label: 'Computers & Printers',
+              count: devices?.filter((d) => !d.revoked).length ?? 0,
             },
           ]}
         />
@@ -693,70 +713,89 @@ export default function RequisitionsPage() {
                       </div>
                       <p className="mt-1 text-[12.5px] text-fg-muted">{c.body}</p>
                     </div>
-                    <div className="shrink-0 text-right text-[11px] text-fg-subtle">
-                      <p className="font-medium text-fg">{c.authorName}</p>
-                      <p>{dateTime(c.createdAt)}</p>
+                    <div className="flex shrink-0 items-start gap-2">
+                      <div className="text-right text-[11px] text-fg-subtle">
+                        <p className="font-medium text-fg">{c.authorName}</p>
+                        <p>{dateTime(c.createdAt)}</p>
+                      </div>
+                      {(canDeleteAny || (c.authorId && c.authorId === me.id)) && (
+                        <div className="flex gap-0.5">
+                          <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" title={c.isPinned ? 'Unpin' : 'Pin to the top'} onClick={() => pinNote.mutate({ id: c.id, pinned: !c.isPinned })}>
+                            {c.isPinned ? 'Unpin' : 'Pin'}
+                          </Button>
+                          <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-rose-600 hover:bg-rose-500/10" title="Delete this note" onClick={() => setDeletingNote(c)}>
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
               </div>
             )
+          ) : !canDevices ? (
+            <Empty icon={<Laptop className="size-4" />} title="Computers and printers are set up by a manager" body="Ask a manager to open Settings → Computers & Printers." />
           ) : devLoading ? (
             <div className="p-4">
               <Skeleton className="h-40" />
             </div>
-          ) : !devices?.length ? (
-            <Empty icon={<Laptop className="size-4" />} title="No terminals registered" />
+          ) : !devices?.filter((d) => !d.revoked).length ? (
+            <Empty
+              icon={<Laptop className="size-4" />}
+              title="No computers enrolled yet"
+              body="A till, desk or kitchen computer appears here once The House Desktop is installed and signed in on it."
+              action={<Button size="sm" variant="secondary" onClick={() => navRouter.push('/settings/devices')}>Open Computers & Printers</Button>}
+            />
           ) : (
             <div className="overflow-x-auto">
+              <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2 text-[12px] text-fg-muted">
+                <span>Live from the computers themselves. Printers, cash drawers and customer displays are set per computer.</span>
+                <Button size="sm" variant="secondary" onClick={() => navRouter.push('/settings/devices')}>Manage</Button>
+              </div>
               <table className="w-full text-left text-[12.5px]">
                 <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
                   <tr>
-                    <th className="px-3.5 py-2">Code</th>
-                    <th className="px-3.5 py-2">Terminal Name</th>
-                    <th className="px-3.5 py-2">Department</th>
-                    <th className="px-3.5 py-2">Type</th>
-                    <th className="px-3.5 py-2">Paper Format</th>
-                    <th className="px-3.5 py-2">IP / Port</th>
-                    <th className="px-3.5 py-2">Last Seen</th>
+                    <th className="px-3.5 py-2">Computer</th>
+                    <th className="px-3.5 py-2">System</th>
+                    <th className="px-3.5 py-2">Signed in</th>
+                    <th className="px-3.5 py-2">Address</th>
+                    <th className="px-3.5 py-2">Last seen</th>
                     <th className="px-3.5 py-2 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {devices.map((d) => (
-                    <tr key={d.id} className="hover:bg-surface-2/30">
-                      <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent">
-                        {d.code}
-                      </td>
-                      <td className="px-3.5 py-2.5 font-semibold">{d.name}</td>
-                      <td className="px-3.5 py-2.5">
-                        <Pill tone="neutral">{DEPT_LABELS[d.department] ?? d.department}</Pill>
-                      </td>
-                      <td className="px-3.5 py-2.5 text-fg-muted">{d.kind}</td>
-                      <td className="px-3.5 py-2.5">
-                        <Pill tone="blue">
-                          <Printer className="mr-1 size-3" /> {d.paperSize}
-                        </Pill>
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[12px]">
-                        {d.ipOrPort ?? 'DHCP'}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-[11.5px] text-fg-subtle">
-                        {dateTime(d.lastSeenAt)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right">
-                        <Pill tone={d.status === 'ONLINE' ? 'green' : 'neutral'} dot>
-                          {d.status}
-                        </Pill>
-                      </td>
-                    </tr>
-                  ))}
+                  {devices
+                    .filter((d) => !d.revoked)
+                    .map((d) => (
+                      <tr key={d.id} className="hover:bg-surface-2/30">
+                        <td className="px-3.5 py-2.5 font-semibold">{d.name}</td>
+                        <td className="px-3.5 py-2.5 text-fg-muted">{[d.platform, d.version && `v${d.version}`].filter(Boolean).join(' · ') || '—'}</td>
+                        <td className="px-3.5 py-2.5 text-fg-muted">{d.state?.signedIn ?? '—'}</td>
+                        <td className="px-3.5 py-2.5 font-mono text-[12px]">{d.localIps[0] ?? d.lastIp ?? '—'}</td>
+                        <td className="px-3.5 py-2.5 text-[11.5px] text-fg-subtle">{d.lastSeenAt ? dateTime(d.lastSeenAt) : 'never'}</td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <Pill tone={d.online ? 'green' : 'neutral'} dot>{d.online ? 'Online' : 'Offline'}</Pill>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
           )}
         </div>
       </div>
+
+      {deletingNote && (
+        <DeleteConfirmDialog
+          open={!!deletingNote}
+          onClose={() => setDeletingNote(null)}
+          onConfirm={() => deleteNote.mutate(deletingNote.id)}
+          title="Delete this shift note?"
+          itemName={deletingNote.title}
+          itemType="Shift note"
+          loading={deleteNote.isPending}
+        />
+      )}
 
       {/* Requisition Detail & Approval Drawer */}
       <RequisitionDetailDialog

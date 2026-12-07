@@ -3490,6 +3490,7 @@ export class OperationsService {
       title: a.title,
       body: a.body,
       priority: a.priority,
+      authorId: a.authorId,
       authorName: a.authorName,
       authorRole: a.authorRole,
       isPinned: a.isPinned,
@@ -3516,11 +3517,31 @@ export class OperationsService {
       title: a.title,
       body: a.body,
       priority: a.priority,
+      authorId: a.authorId,
       authorName: a.authorName,
       authorRole: a.authorRole,
       isPinned: a.isPinned,
       createdAt: a.createdAt.toISOString(),
     };
+  }
+
+  /** Delete a shift note: its author, or anyone allowed to delete records. */
+  async deleteAnnouncement(id: string, actor: AuthUser): Promise<{ ok: boolean }> {
+    const a = await this.prisma.staffAnnouncement.findUnique({ where: { id } });
+    if (!a) throw notFound('Shift note');
+    if (a.authorId !== actor.id && !has(actor, 'records:delete')) throw forbidden('Only its author or a manager can delete this note');
+    await this.prisma.staffAnnouncement.delete({ where: { id } });
+    await this.audit.record({ actor, action: 'announcement.delete', entityType: 'StaffAnnouncement', entityId: id, summary: `Deleted the shift note "${a.title}" by ${a.authorName}`, before: { title: a.title, body: a.body, department: a.department, priority: a.priority, authorName: a.authorName, createdAt: a.createdAt.toISOString() } });
+    return { ok: true };
+  }
+
+  async pinAnnouncement(id: string, pinned: boolean, actor: AuthUser): Promise<{ ok: boolean }> {
+    const a = await this.prisma.staffAnnouncement.findUnique({ where: { id } });
+    if (!a) throw notFound('Shift note');
+    if (a.authorId !== actor.id && !has(actor, 'records:delete')) throw forbidden('Only its author or a manager can pin this note');
+    await this.prisma.staffAnnouncement.update({ where: { id }, data: { isPinned: pinned } });
+    await this.audit.record({ actor, action: pinned ? 'announcement.pin' : 'announcement.unpin', entityType: 'StaffAnnouncement', entityId: id, summary: `${pinned ? 'Pinned' : 'Unpinned'} the shift note "${a.title}"` });
+    return { ok: true };
   }
 
   async devices(): Promise<TerminalDeviceDTO[]> {

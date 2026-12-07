@@ -696,6 +696,18 @@ export class OperationsController {
     return this.ops.createAnnouncement(body, user);
   }
 
+  @Delete('announcements/:id')
+  @Requires('dashboard:view')
+  deleteAnnouncement(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.deleteAnnouncement(id, user);
+  }
+
+  @Post('announcements/:id/pin')
+  @Requires('dashboard:view')
+  pinAnnouncement(@Param('id') id: string, @Body() body: { pinned?: boolean }, @CurrentUser() user: AuthUser) {
+    return this.ops.pinAnnouncement(id, body?.pinned !== false, user);
+  }
+
   @Get('devices')
   @Requires('dashboard:view')
   devices() {

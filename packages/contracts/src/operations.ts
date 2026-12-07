@@ -821,6 +821,7 @@ export const zReviewRequisitionInput = z.object({
 
 export interface StaffAnnouncementDTO {
   id: string;
+  authorId?: string | null;
   department: Department | null;
   title: string;
   body: string;

@@ -75,6 +75,19 @@ export class HrController {
     return this.hr.deleteStaff(id, user);
   }
 
+  /** What a permanent delete would remove (changes nothing). */
+  @Get('staff/:id/removal')
+  @Requires('hr:manage')
+  staffRemoval(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.hr.staffRemoval(id, user);
+  }
+
+  @Delete('staff/:id/permanent')
+  @Requires('hr:manage')
+  deleteStaffPermanently(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+    return this.hr.deleteStaffPermanently(id, user);
+  }
+
   @Post('staff/:id/system-role')
   @Requires('hr:manage')
   assignSystemRole(

@@ -50,7 +50,8 @@ import { money } from '@/lib/money';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Empty, PageHeader, Skeleton, Tabs } from '@/components/ui/bits';
-import { DeleteConfirmDialog } from '@/components/ui/delete-dialog';
+import { Dialog } from '@/components/ui/dialog';
+import { TextInput } from '@/components/ui/field';
 import { m } from '@/lib/export';
 import { ExportMenu } from '@/components/ui/export-menu';
 import { useRouter as useNavRouter } from 'next/navigation';
@@ -311,7 +312,7 @@ export default function HrPage() {
   const deleteStaffMutation = useMutation({
     mutationFn: (id: string) => del(`/hr/staff/${id}`),
     onSuccess: () => {
-      toast.success('Employee marked as terminated and system login revoked');
+      toast.success('Terminated. Their sign-in is off; their records are kept.');
       qc.invalidateQueries({ queryKey: ['hr-staff'] });
       qc.invalidateQueries({ queryKey: ['hr-overview'] });
       setTerminatingStaff(null);
@@ -1114,13 +1115,13 @@ export default function HrPage() {
                                 <Edit className="size-3.5" />
                               </Button>
                             )}
-                            {canDelete && staff.status !== 'TERMINATED' && (
+                            {canDelete && (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => setTerminatingStaff(staff)}
                                 className="h-7 w-7 p-0 text-rose-600 hover:bg-rose-500/10"
-                                title="Terminate employee"
+                                title={staff.status === 'TERMINATED' ? 'Delete permanently' : 'Terminate or delete'}
                               >
                                 <Trash2 className="size-3.5" />
                               </Button>
@@ -1906,18 +1907,84 @@ export default function HrPage() {
       )}
 
       {terminatingStaff && (
-        <DeleteConfirmDialog
-          open={!!terminatingStaff}
+        <RemoveStaffDialog
+          staff={terminatingStaff}
+          terminating={deleteStaffMutation.isPending}
+          onTerminate={() => deleteStaffMutation.mutate(terminatingStaff.id)}
           onClose={() => setTerminatingStaff(null)}
-          onConfirm={() => deleteStaffMutation.mutate(terminatingStaff.id)}
-          title={`Terminate Staff Profile · ${terminatingStaff.fullName}?`}
-          itemName={`${terminatingStaff.fullName} (${terminatingStaff.employeeNumber})`}
-          itemType="Staff Member"
-          warning={`This will mark ${terminatingStaff.fullName} as TERMINATED, revoke any linked system sign-in accounts immediately, and preserve their shift & payroll records for audit history.`}
-          requireMatch="TERMINATE"
-          loading={deleteStaffMutation.isPending}
+          onDeleted={() => {
+            qc.invalidateQueries({ queryKey: ['hr-staff'] });
+            qc.invalidateQueries({ queryKey: ['hr-overview'] });
+            qc.invalidateQueries({ queryKey: ['users'] });
+            setTerminatingStaff(null);
+          }}
         />
       )}
     </div>
+  );
+}
+
+type Removal = { shifts: number; leave: number; payroll: number; payrollPaid: number; documents: number; hasAccount: boolean; isSelf: boolean; blocked: string | null };
+
+/**
+ * Remove someone: terminate (keep their history; sign-in off) or delete permanently (a test entry, or
+ * someone who should never have been on the books) — profile, shifts, leave, payroll, documents and
+ * their House account. What would go is shown first.
+ */
+function RemoveStaffDialog({ staff, terminating, onTerminate, onClose, onDeleted }: { staff: StaffProfileDTO; terminating: boolean; onTerminate: () => void; onClose: () => void; onDeleted: () => void }) {
+  const terminated = staff.status === 'TERMINATED';
+  const [typed, setTyped] = useState('');
+  const { data: r, isLoading } = useQuery({ queryKey: ['hr-staff-removal', staff.id], queryFn: () => get<Removal>(`/hr/staff/${staff.id}/removal`) });
+  const remove = useMutation({
+    mutationFn: () => del(`/hr/staff/${staff.id}/permanent`),
+    onSuccess: () => {
+      toast.success(`${staff.fullName} was deleted permanently`);
+      onDeleted();
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not delete'),
+  });
+  const parts = r
+    ? [
+        r.shifts && `${r.shifts} shift${r.shifts === 1 ? '' : 's'}`,
+        r.leave && `${r.leave} leave request${r.leave === 1 ? '' : 's'}`,
+        r.payroll && `${r.payroll} payroll record${r.payroll === 1 ? '' : 's'}${r.payrollPaid ? ` (${r.payrollPaid} paid)` : ''}`,
+        r.documents && `${r.documents} document${r.documents === 1 ? '' : 's'}`,
+        r.hasAccount && 'their House sign-in',
+      ].filter(Boolean)
+    : [];
+  return (
+    <Dialog open onClose={remove.isPending ? () => {} : onClose} size="md" title={`Remove ${staff.fullName}`} description={`${staff.employeeNumber} · ${staff.jobTitle}`}>
+      <div className="grid gap-3">
+        {!terminated && (
+          <section className="rounded-xl border border-line p-3.5">
+            <p className="text-[14px] font-semibold">Terminate</p>
+            <p className="mt-0.5 text-[12.5px] text-fg-muted">They have left. Their sign-in is switched off at once; their shifts, payroll and documents are kept for the records. You can delete them later.</p>
+            <Button className="mt-2.5" variant="secondary" loading={terminating} onClick={onTerminate}>Terminate {staff.firstName}</Button>
+          </section>
+        )}
+        <section className="rounded-xl border border-danger/40 bg-danger/[0.03] p-3.5">
+          <p className="text-[14px] font-semibold text-danger">Delete permanently</p>
+          <p className="mt-0.5 text-[12.5px] text-fg-muted">For a test entry or someone who should not be on the books. They disappear from HR, rosters, payroll and sign-in. This cannot be undone.</p>
+          {isLoading || !r ? (
+            <Skeleton className="mt-2 h-10" />
+          ) : r.blocked ? (
+            <p className="mt-2 text-[12.5px] font-semibold text-danger">{r.blocked}</p>
+          ) : (
+            <>
+              <p className="mt-2 text-[12.5px]">
+                Also removed: {parts.length ? <b>{parts.join(', ')}</b> : 'nothing else'}.
+                {r.payrollPaid > 0 && <span className="mt-1 block text-warning">Paid payroll goes from the staff-cost figures too. If it was real, terminate instead.</span>}
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-end gap-2">
+                <TextInput label="Type DELETE" wrapClassName="w-40" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
+                <Button variant="danger" icon={<Trash2 className="size-4" />} loading={remove.isPending} disabled={typed.trim() !== 'DELETE'} onClick={() => remove.mutate()}>
+                  Delete permanently
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </Dialog>
   );
 }

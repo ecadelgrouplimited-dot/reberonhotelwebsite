@@ -82,6 +82,8 @@ export class HrService implements OnApplicationBootstrap {
   async ensureDefaultStaff(): Promise<void> {
     const count = await this.prisma.staffProfile.count();
     if (count > 0) return;
+    // People were deleted on purpose: never bring the starter list back.
+    if (await this.prisma.auditLog.count({ where: { action: 'staff.delete' } })) return;
 
     const users = await this.prisma.user.findMany({
       select: { id: true, email: true },
@@ -995,6 +997,68 @@ export class HrService implements OnApplicationBootstrap {
       summary: `Terminated staff profile ${existing.firstName} ${existing.lastName} (${existing.employeeNumber})`,
     });
 
+    return { ok: true };
+  }
+
+  /** What deleting a person permanently would remove, shown before the owner decides. */
+  async staffRemoval(id: string, actor: AuthUser) {
+    const st = await this.prisma.staffProfile.findUnique({
+      where: { id },
+      include: { _count: { select: { shifts: true, leaveRequests: true, payrollRecords: true, documents: true } } },
+    });
+    if (!st) throw notFound('Staff Profile');
+    const user = st.userId ? await this.prisma.user.findUnique({ where: { id: st.userId }, select: { id: true, role: true, deletedAt: true } }) : null;
+    const paid = await this.prisma.staffPayrollRecord.count({ where: { staffId: id, paymentStatus: 'PAID' } });
+    const account = user && !user.deletedAt ? user : null;
+    return {
+      shifts: st._count.shifts,
+      leave: st._count.leaveRequests,
+      payroll: st._count.payrollRecords,
+      payrollPaid: paid,
+      documents: st._count.documents,
+      hasAccount: Boolean(account),
+      isSelf: account?.id === actor.id,
+      blocked: account?.id === actor.id ? 'You cannot delete yourself.' : account?.role === 'OWNER' && actor.role !== 'OWNER' ? 'Only the owner can delete an owner.' : null,
+    };
+  }
+
+  /**
+   * Delete a person for good (a test entry, or someone who should not be on the books): the HR
+   * profile with its shifts, leave, payroll and documents, and their House account (hidden like a
+   * deleted account: email freed, sessions ended; receipts and logs that name them still read right).
+   * One audit entry keeps a copy of what was removed.
+   */
+  async deleteStaffPermanently(id: string, actor: AuthUser): Promise<{ ok: boolean }> {
+    if (!has(actor, 'records:delete')) throw forbidden('You are not allowed to delete staff profiles');
+    const check = await this.staffRemoval(id, actor);
+    if (check.blocked) throw forbidden(check.blocked);
+    const st = await this.prisma.staffProfile.findUniqueOrThrow({
+      where: { id },
+      include: { shifts: true, leaveRequests: true, payrollRecords: true, documents: true },
+    });
+    const account = st.userId ? await this.prisma.user.findFirst({ where: { id: st.userId, deletedAt: null }, select: { id: true, email: true } }) : null;
+    const name = `${st.firstName} ${st.lastName}`;
+    await this.prisma.$transaction(async (tx) => {
+      if (account) {
+        await tx.session.updateMany({ where: { userId: account.id, revokedAt: null }, data: { revokedAt: new Date() } });
+        await tx.user.update({
+          where: { id: account.id },
+          data: { deletedAt: new Date(), status: 'DISABLED', canSignIn: false, email: account.email ? `deleted_${Date.now()}_${account.email}` : null },
+        });
+      }
+      await tx.staffProfile.delete({ where: { id } }); // shifts, leave, payroll and documents go with it
+      await this.audit.record(
+        {
+          actor,
+          action: 'staff.delete',
+          entityType: 'StaffProfile',
+          entityId: id,
+          summary: `Deleted ${name} (${st.employeeNumber}) permanently${account ? ', with their House account' : ''}: ${check.shifts} shifts, ${check.leave} leave requests, ${check.payroll} payroll records, ${check.documents} documents`,
+          before: JSON.parse(JSON.stringify(st, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))),
+        },
+        tx,
+      );
+    });
     return { ok: true };
   }
 
