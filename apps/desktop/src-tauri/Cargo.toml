@@ -1,6 +1,6 @@
 [package]
 name = "reberon-house"
-version = "1.0.22"
+version = "1.0.23"
 description = "The House Desktop — Reberon Hotel. Tauri 2 shell + Rust core: session in the OS keyring, encrypted offline store, outbox sync."
 authors = ["Ecadel Group Limited"]
 edition = "2021"
