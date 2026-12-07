@@ -593,6 +593,7 @@ export default function HousekeepingPage() {
                             className="h-7 rounded-md border border-line bg-surface px-2 text-xs font-medium text-fg focus:border-fg focus:outline-none"
                           >
                             <option value="">Unassigned</option>
+                            {t.assignee && !staff.some((st) => st.id === t.assignee!.id) && <option value={t.assignee.id}>{t.assignee.name}</option>}
                             {staff.map((st) => (
                               <option key={st.id} value={st.id}>
                                 {st.name}
@@ -859,7 +860,18 @@ function DispatchTaskDialog({
           </SelectInput>
         </div>
 
-        <SelectInput label="Assign Staff (optional)" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+        <SelectInput
+          label="Assign to (Housekeeping)"
+          hint={
+            staff.length ? undefined : (
+              <>
+                Nobody is in the Housekeeping department yet. <Link href="/hr" className="font-semibold underline">Add them in HR</Link> (department: Housekeeping &amp; Laundry).
+              </>
+            )
+          }
+          value={assigneeId}
+          onChange={(e) => setAssigneeId(e.target.value)}
+        >
           <option value="">Unassigned (Open Queue)</option>
           {staff.map((s) => (
             <option key={s.id} value={s.id}>

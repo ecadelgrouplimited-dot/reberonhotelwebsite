@@ -351,8 +351,7 @@ export class RackService {
       this.prisma.roomBlock.findMany({ where: { roomId: id, releasedAt: null, toDate: { gt: day(today) } }, orderBy: { fromDate: 'asc' } }),
     ]);
     const assigneeIds = [...new Set(tasks.map((t) => t.assigneeId).filter((x): x is string => !!x))];
-    const people = assigneeIds.length ? await this.prisma.user.findMany({ where: { id: { in: assigneeIds } }, select: { id: true, name: true } }) : [];
-    const who = new Map(people.map((p) => [p.id, p.name]));
+    const who = await this.assigneeNames(assigneeIds);
 
     // Only stays that really happened (or are happening) count as use and revenue.
     const lived = assignments.filter((a) => ['IN_HOUSE', 'CHECKED_OUT'].includes(a.reservation.status));
@@ -406,6 +405,56 @@ export class RackService {
 
   /* ───────── housekeeping ───────── */
 
+  /**
+   * Who can be given a room to clean: the people in HR's Housekeeping department who have not left.
+   * Someone with a House sign-in is known by their account (so "My rooms" finds them); someone with a
+   * staff record only, by that record.
+   */
+  async housekeepers(): Promise<{ id: string; name: string }[]> {
+    const [profiles, accounts, allProfiles] = await Promise.all([
+      this.prisma.staffProfile.findMany({ where: { departmentCode: 'HOUSEKEEPING', status: { not: 'TERMINATED' } }, select: { id: true, firstName: true, lastName: true, userId: true } }),
+      this.prisma.user.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, select: { id: true, name: true, role: true } }),
+      this.prisma.staffProfile.findMany({ select: { userId: true, firstName: true, lastName: true, departmentCode: true, status: true } }),
+    ]);
+    const byId = new Map(accounts.map((u) => [u.id, u]));
+    const byName = new Map(accounts.map((u) => [u.name.trim().toLowerCase(), u]));
+    const profileOf = new Map(allProfiles.filter((p) => p.userId).map((p) => [p.userId!, p]));
+    const profileByName = new Map(allProfiles.filter((p) => !p.userId).map((p) => [`${p.firstName} ${p.lastName}`.trim().toLowerCase(), p]));
+    const out = new Map<string, string>();
+    for (const p of profiles) {
+      const name = `${p.firstName} ${p.lastName}`.trim();
+      // Their House account: the one linked, else one with the same name (a staff record made before the link existed).
+      const acct = (p.userId && byId.get(p.userId)) || (!p.userId ? byName.get(name.toLowerCase()) : undefined);
+      out.set(acct?.id ?? p.id, name);
+    }
+    // Accounts with the Housekeeping role count too, unless their HR record (linked, or by name) says
+    // they left or work in another department: HR's department is what counts.
+    for (const u of accounts) {
+      if (u.role !== 'HOUSEKEEPING' || out.has(u.id)) continue;
+      const hr = profileOf.get(u.id) ?? profileByName.get(u.name.trim().toLowerCase());
+      if (hr && (hr.status === 'TERMINATED' || hr.departmentCode !== 'HOUSEKEEPING')) continue;
+      out.set(u.id, u.name);
+    }
+    return [...out].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  /** Names for task assignees: a House account or an HR staff record. */
+  private async assigneeNames(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const want = [...new Set(ids)];
+    if (!want.length) return out;
+    for (const u of await this.prisma.user.findMany({ where: { id: { in: want } }, select: { id: true, name: true } })) out.set(u.id, u.name);
+    const rest = want.filter((x) => !out.has(x));
+    if (rest.length) for (const p of await this.prisma.staffProfile.findMany({ where: { id: { in: rest } }, select: { id: true, firstName: true, lastName: true } })) out.set(p.id, `${p.firstName} ${p.lastName}`.trim());
+    return out;
+  }
+
+  /** A room is only given to someone in Housekeeping (anyone may still take one themselves). */
+  private async assertHousekeeper(assigneeId: string | null | undefined, actor: AuthUser) {
+    if (!assigneeId || assigneeId === actor.id) return;
+    if (!(await this.housekeepers()).some((h) => h.id === assigneeId)) throw badRequest('Rooms are given to people in the Housekeeping department. Add them under HR (department: Housekeeping & Laundry).', [{ path: 'assigneeId', message: 'Not in Housekeeping' }]);
+  }
+
   async board(date = hotelToday()): Promise<HkBoardDTO> {
     if (date === hotelToday()) await this.syncToday(date);
     const d = day(date);
@@ -414,11 +463,11 @@ export class RackService {
       this.rack(date),
       this.booking.roomTypeNames(),
       this.occupancy(date),
-      this.prisma.user.findMany({ where: { status: 'ACTIVE', role: { in: ['HOUSEKEEPING', 'MANAGER', 'OWNER'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      this.housekeepers(),
     ]);
     const people = new Map(staff.map((s) => [s.id, s.name]));
     const missing = tasks.map((t) => t.assigneeId).filter((id): id is string => !!id && !people.has(id));
-    if (missing.length) for (const u of await this.prisma.user.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } })) people.set(u.id, u.name);
+    for (const [id, name] of await this.assigneeNames(missing)) people.set(id, name);
     const rank: Record<HkTaskStatus, number> = { IN_PROGRESS: 0, TODO: 1, DONE: 2, INSPECTED: 3, SKIPPED: 4 };
     const dto: HkTaskDTO[] = tasks
       .map((t) => {
@@ -448,6 +497,7 @@ export class RackService {
   async createTask(input: z.infer<typeof zHkTaskCreateInput>, actor: AuthUser) {
     const room = await this.prisma.room.findUnique({ where: { id: input.roomId } });
     if (!room) throw notFound('Room');
+    await this.assertHousekeeper(input.assigneeId, actor);
     const date = input.date || hotelToday();
     const d = day(date);
 
@@ -517,6 +567,7 @@ export class RackService {
     if (!task) throw notFound('Task');
     const supervisor = has(actor, 'rooms:inspect');
     if (body.assigneeId !== undefined && !supervisor && body.assigneeId !== actor.id && body.assigneeId !== null) throw forbidden('Only a supervisor can give a room to someone else');
+    if (body.assigneeId !== undefined && body.assigneeId !== task.assigneeId) await this.assertHousekeeper(body.assigneeId, actor);
     if (body.status === 'INSPECTED' && !supervisor) throw forbidden('A supervisor inspects the room');
     if (body.status === 'INSPECTED' && task.status !== 'DONE' && task.status !== 'INSPECTED') throw badRequest('Clean the room before inspecting it');
 
