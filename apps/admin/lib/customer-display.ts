@@ -1,4 +1,6 @@
 'use client';
+import { toCounterHelper } from './counter-link';
+
 /**
  * What the guest sees on a customer-facing second screen (The House Desktop's customer display).
  * The POS publishes its ticket here whenever it changes; on the web nothing listens, so it costs
@@ -39,4 +41,5 @@ export function publishCustomerView(view: CustomerView | null) {
   if (key === last) return;
   last = key;
   window.dispatchEvent(new CustomEvent('rb:customer-view', { detail: view }));
+  toCounterHelper(view);
 }

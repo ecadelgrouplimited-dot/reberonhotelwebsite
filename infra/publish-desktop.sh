@@ -100,6 +100,14 @@ for f in dl["files"]:
     rec = " · Recommended for hotel Windows PCs" if f["name"].endswith("-setup.exe") else ""
     rows += f'<a class="row" href="{f["url"]}"><div><strong>{f["label"]}</strong><span>{f["name"]} · {f["size"]/1048576:.1f} MB{rec}</span></div><span class="btn">Download</span></a>'
 json.dump(dl, open(path, "w"), indent=2)
+# The Counter Helper for Windows 7 POS terminals (infra/publish-counter-helper.sh), when published.
+helper = ""
+hp = os.path.join(d, "counter-helper.json")
+if os.path.exists(hp):
+    h = json.load(open(hp))
+    helper = (f'<h2>Windows 7 POS terminals</h2><p class="sub2">For tills that can&rsquo;t run The House Desktop. It opens the House in the browser, starts with Windows and shows each bill on the terminal&rsquo;s red customer display. Nothing to install: download it, run it once, pick the display&rsquo;s port and press Test.</p>'
+              f'<a class="row" href="{base}/{h["name"]}"><div><strong>Reberon Counter Helper {h["version"]} for Windows 7, 8, 10 and 11</strong><span>{h["name"]} · {h["size"]/1048576:.1f} MB · SHA-256 {h["sha256"][:16]}…</span></div><span class="btn">Download</span></a>'
+              '<p class="note"><strong>Browser on Windows 7:</strong> Chrome and Edge stopped at version 109 there, which shows the House with some colours missing. Install <a href="https://win32subsystem.live/supermium/" style="color:#f0a35e">Supermium</a> (a current Chromium that runs on Windows 7); the helper uses it automatically. Settings any time: <strong>http://127.0.0.1:17361</strong> on the till.</p>')
 html = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>The House Desktop · Reberon Hotel</title>
@@ -114,6 +122,7 @@ h1{margin:0 0 6px;font-size:26px}p.sub{margin:0 0 24px;color:rgba(255,255,255,.7
 .row:hover{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.06)}
 .row span{display:block;font-size:12px;color:rgba(255,255,255,.65);margin-top:2px}
 .row .btn{font-size:13px;font-weight:600;color:#f0a35e;white-space:nowrap}
+h2{margin:30px 0 4px;font-size:18px}p.sub2{margin:0 0 14px;color:rgba(255,255,255,.7);font-size:13.5px}
 .note{margin-top:20px;font-size:12.5px;color:rgba(255,255,255,.65);border-top:1px solid rgba(255,255,255,.1);padding-top:16px}
 </style></head><body><main>
 <h1>The House Desktop @V@</h1>
@@ -122,7 +131,8 @@ h1{margin:0 0 6px;font-size:26px}p.sub{margin:0 0 24px;color:rgba(255,255,255,.7
 <div class="list">@ROWS@</div>
 <p class="note"><strong>First launch on Windows:</strong> if SmartScreen says &ldquo;Windows protected your PC&rdquo;, click <strong>More info → Run anyway</strong> once.</p>
 <p class="note"><strong>Linux:</strong> the AppImage, .deb and .rpm all update themselves.</p>
-</main></body></html>""".replace("@V@", version).replace("@B@", base).replace("@ROWS@", rows)
+@HELPER@
+</main></body></html>""".replace("@V@", version).replace("@B@", base).replace("@ROWS@", rows).replace("@HELPER@", helper)
 open(os.path.join(d, "index.html"), "w").write(html)
 PY
 

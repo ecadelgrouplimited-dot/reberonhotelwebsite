@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reberon Counter Helper</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Tahoma, Arial, sans-serif; background: #f3f1ee; color: #161a2e; font-size: 14px; }
+  header { background: #11142a; color: #f6f3ee; padding: 22px 28px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header p { margin: 6px 0 0; color: #b9bccb; font-size: 13px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2bb673; margin-right: 6px; }
+  .dot.bad { background: #e0533d; }
+  main { max-width: 760px; margin: 0 auto; padding: 22px 20px 60px; }
+  section { background: #fff; border: 1px solid #e4e0da; border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; }
+  h2 { margin: 0 0 4px; font-size: 15px; }
+  .hint { margin: 0 0 14px; color: #6b6f80; font-size: 12.5px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: #4a4e60; margin: 12px 0 5px; }
+  input[type=text], select { width: 100%; padding: 9px 11px; border: 1px solid #d6d1ca; border-radius: 9px; font: inherit; background: #fff; }
+  .row { overflow: hidden; margin: 0 -6px; }
+  .col { float: left; width: 33.33%; padding: 0 6px; }
+  .check { display: block; font-weight: 400; color: #161a2e; font-size: 13.5px; margin: 10px 0 0; }
+  .check input { margin-right: 8px; vertical-align: -1px; }
+  button { font: inherit; font-weight: 600; border-radius: 10px; padding: 10px 16px; border: 1px solid #d6d1ca; background: #fff; color: #161a2e; cursor: pointer; margin: 14px 8px 0 0; }
+  button.primary { background: #e07a2e; border-color: #e07a2e; color: #fff; }
+  button.dark { background: #11142a; border-color: #11142a; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 13px; display: none; }
+  .msg.ok { display: block; background: #e8f6ee; color: #17683f; }
+  .msg.bad { display: block; background: #fdecea; color: #9d2a1a; }
+  .led { font-family: "Consolas", monospace; background: #0b0b0d; color: #ff4b2b; border-radius: 10px; padding: 12px 16px; font-size: 26px; letter-spacing: 3px; text-align: right; margin-top: 12px; }
+  .led small { display: block; font-size: 10px; letter-spacing: 1px; color: #a33; text-align: left; font-family: "Segoe UI", Arial, sans-serif; }
+  footer { color: #8a8d9b; font-size: 12px; text-align: center; margin-top: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reberon Counter Helper</h1>
+  <p><span id="dot" class="dot"></span><span id="state">Running on this computer</span> · version <span id="ver"></span></p>
+</header>
+<main>
+  <section>
+    <h2>1. The customer display</h2>
+    <p class="hint">The small red price display on the back of this terminal. Pick its port and press <b>Test</b>: it should show 8888.88. If not, try the next port (it is usually COM2, COM3 or COM4 at 2400).</p>
+    <label class="check"><input type="checkbox" id="poleOn"> Show the bill on the customer display</label>
+    <div class="row">
+      <div class="col"><label for="port">Port</label><select id="port"></select></div>
+      <div class="col"><label for="baud">Speed</label><select id="baud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div>
+      <div class="col"><label for="kind">Kind</label><select id="kind"><option value="led8">Red number (LED)</option><option value="vfd">Two text lines (VFD)</option></select></div>
+    </div>
+    <button type="button" id="test">Test (8888.88)</button>
+    <button type="button" id="clear">Show 0.00</button>
+    <button type="button" id="refresh">Look for ports again</button>
+    <div class="led"><small>NOW SHOWING</small><span id="now">0.00</span></div>
+    <div id="poleMsg" class="msg"></div>
+  </section>
+
+  <section>
+    <h2>2. The House</h2>
+    <p class="hint">The helper opens the House in this browser as its own window, and the POS sends each bill to the display above.</p>
+    <label for="url">House address</label>
+    <input type="text" id="url" spellcheck="false">
+    <label for="browser">Browser</label>
+    <select id="browser"></select>
+    <label class="check"><input type="checkbox" id="app"> Open as an app window (no address bar)</label>
+    <label class="check"><input type="checkbox" id="kiosk"> Full screen, nothing else on screen (kiosk)</label>
+    <label class="check"><input type="checkbox" id="openOnStart"> Open the House when the helper starts</label>
+    <label class="check"><input type="checkbox" id="auto"> Start the helper with Windows</label>
+  </section>
+
+  <button type="button" class="primary" id="save">Save</button>
+  <button type="button" class="dark" id="open">Open the House now</button>
+  <button type="button" id="quit">Stop the helper</button>
+  <div id="msg" class="msg"></div>
+  <footer>Listens on this computer only (127.0.0.1:17361) and answers only the House. Settings and a log are kept in %APPDATA%\Reberon Counter Helper.</footer>
+</main>
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function req(method, path, body, done) {
+    var x = new XMLHttpRequest();
+    x.open(method, path, true);
+    x.setRequestHeader('Content-Type', 'application/json');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      done(x.status >= 200 && x.status < 300 ? null : ((j && j.error) || ('The helper said ' + x.status)), j);
+    };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+  function say(el, err, ok) { el.className = 'msg ' + (err ? 'bad' : 'ok'); el.innerHTML = ''; el.appendChild(document.createTextNode(err || ok)); }
+  function opt(sel, value, text) { var o = document.createElement('option'); o.value = value; o.appendChild(document.createTextNode(text)); sel.appendChild(o); }
+  function pole() { return { enabled: $('poleOn').checked, port: $('port').value, baud: parseInt($('baud').value, 10), kind: $('kind').value }; }
+  function fillPorts(ports, current) {
+    var s = $('port'); s.innerHTML = '';
+    var list = (ports || []).slice();
+    for (var i = 1; i <= 8; i++) { if (list.indexOf('COM' + i) < 0) list.push('COM' + i); }
+    if (current && list.indexOf(current) < 0) list.unshift(current);
+    for (var k = 0; k < list.length; k++) opt(s, list[k], list[k] + ((ports || []).indexOf(list[k]) >= 0 ? '' : ' (not found)'));
+    s.value = current || list[0];
+  }
+  function load() {
+    req('GET', '/v1/settings', null, function (err, j) {
+      if (err) return say($('msg'), err);
+      var c = j.config;
+      $('ver').innerHTML = j.version;
+      $('poleOn').checked = c.pole.enabled; $('baud').value = String(c.pole.baud); $('kind').value = c.pole.kind;
+      fillPorts(j.ports, c.pole.port);
+      $('url').value = c.houseUrl;
+      var b = $('browser'); b.innerHTML = '';
+      opt(b, '', 'Automatic' + (j.browsers && j.browsers.length ? ' (' + j.browsers[0].Name + ')' : ' (the default browser)'));
+      for (var i = 0; j.browsers && i < j.browsers.length; i++) opt(b, j.browsers[i].Path, j.browsers[i].Name);
+      if (c.browser) { var found = false; for (var k = 0; k < b.options.length; k++) found = found || b.options[k].value === c.browser; if (!found) opt(b, c.browser, c.browser); }
+      b.value = c.browser || '';
+      $('app').checked = c.appWindow; $('kiosk').checked = c.kiosk; $('openOnStart').checked = c.openOnStart; $('auto').checked = c.autostart;
+    });
+  }
+  function tick() {
+    req('GET', '/v1/status', null, function (err, j) {
+      if (err || !j) { $('dot').className = 'dot bad'; $('state').innerHTML = 'Not running'; return; }
+      var bad = j.pole.enabled && !j.pole.ok;
+      $('dot').className = 'dot' + (bad ? ' bad' : '');
+      $('state').innerHTML = bad ? 'Running · the display isn’t answering' : 'Running on this computer';
+      var s = j.showing || {};
+      var label = { total: 'TOTAL ', collect: 'CASH ', change: 'CHANGE ', price: 'PRICE ' }[s.what] || '';
+      $('now').innerHTML = label + (s.amount && s.what !== 'idle' ? s.amount : '0.00');
+    });
+  }
+  $('test').onclick = function () { req('POST', '/v1/test', { pole: pole() }, function (err) { say($('poleMsg'), err, 'Sent. If the display shows 8888.88, this is the right port: press Save.'); }); };
+  $('clear').onclick = function () { req('POST', '/v1/test', { pole: pole(), clear: true }, function (err) { say($('poleMsg'), err, 'Sent 0.00.'); }); };
+  $('refresh').onclick = load;
+  $('save').onclick = function () {
+    var c = { houseUrl: $('url').value, browser: $('browser').value, appWindow: $('app').checked, kiosk: $('kiosk').checked, openOnStart: $('openOnStart').checked, autostart: $('auto').checked, pole: pole() };
+    req('POST', '/v1/settings', c, function (err) { say($('msg'), err, 'Saved. Open the House and ring up a bill: the total shows on the display.'); });
+  };
+  $('open').onclick = function () { req('POST', '/v1/open', {}, function (err) { say($('msg'), err, 'Opening the House…'); }); };
+  $('quit').onclick = function () { if (confirm('Stop the helper? The customer display stops until it starts again (it starts with Windows).')) req('POST', '/v1/quit', {}, function () { say($('msg'), null, 'Stopped. Run Reberon Counter Helper again to start it.'); }); };
+  load(); tick(); setInterval(tick, 2000);
+})();
+</script>
+</body>
+</html>
