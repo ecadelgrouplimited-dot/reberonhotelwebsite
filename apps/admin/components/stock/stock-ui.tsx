@@ -27,7 +27,8 @@ import { DataTable, fmtDay, mm } from '@/components/reports/finance-ui';
 
 /* ───────── shared formatting ───────── */
 
-export const CONSUMED = ['CONSUMABLE', 'BEVERAGE', 'FOOD_KITCHEN'];
+/** Used-up stock: everything but linen and fixed assets (custom categories included, ADR-088). */
+export const isConsumed = (category: string) => !['LINEN_GYM', 'LINEN_ROOM', 'FIXED_ASSET'].includes(category);
 
 export const STATUS: Record<StockReconItemDTO['status'], { label: string; tone: 'red' | 'amber' | 'green' | 'neutral' }> = {
   PROBLEM: { label: 'Problem', tone: 'red' },
@@ -226,7 +227,7 @@ export function RecipeDialog({ item, stock, onClose }: { item: MenuRecipeDTO | n
   useEffect(() => {
     if (item) setLines(item.lines.length ? item.lines.map((l) => ({ inventoryItemId: l.inventoryItemId, quantity: String(l.quantity), note: l.note ?? '' })) : [{ inventoryItemId: '', quantity: '', note: '' }]);
   }, [item]);
-  const usable = useMemo(() => stock.filter((s) => CONSUMED.includes(s.category)).sort((a, b) => a.name.localeCompare(b.name)), [stock]);
+  const usable = useMemo(() => stock.filter((s) => isConsumed(s.category)).sort((a, b) => a.name.localeCompare(b.name)), [stock]);
   const byId = useMemo(() => new Map(stock.map((s) => [s.id, s])), [stock]);
 
   const cost = lines.reduce((s, l) => {
@@ -333,7 +334,7 @@ export function WasteDialog({ open, stock, onClose }: { open: boolean; stock: In
       setNotes('');
     }
   }, [open]);
-  const usable = useMemo(() => stock.filter((s) => CONSUMED.includes(s.category)).sort((a, b) => a.name.localeCompare(b.name)), [stock]);
+  const usable = useMemo(() => stock.filter((s) => isConsumed(s.category)).sort((a, b) => a.name.localeCompare(b.name)), [stock]);
   const it = usable.find((s) => s.id === itemId);
   const save = useMutation({
     mutationFn: () => post('/stock/waste', { itemId, quantity: Number(quantity), reason, notes: notes.trim() || undefined }),

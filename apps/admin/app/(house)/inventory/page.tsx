@@ -44,7 +44,7 @@ import type {
 } from '@reberon/contracts';
 import { skuFromName, type InventoryUnitDTO, type StoreLocationDTO } from '@reberon/contracts';
 import { cn } from '@/lib/cn';
-import { LOCATIONS_KEY, LocationSelect, UNITS_KEY, UnitSelect } from '@/components/stock/pickers';
+import { CATEGORY_TONE_CLASSES, CategorySelect, LOCATIONS_KEY, LocationSelect, UNITS_KEY, UnitSelect, useItemCategories } from '@/components/stock/pickers';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { money, toMinorStr } from '@/lib/money';
@@ -65,14 +65,19 @@ import { useSupplierNames } from '@/components/inventory/requisition-steps';
 import { WasteDialog } from '@/components/stock/stock-ui';
 import { useBarcodeScanner } from '@/lib/barcode-scan';
 
-const CATEGORY_SHORT: Record<InventoryCategory, string> = {
-  LINEN_GYM: 'Gym Linen (Moss)',
-  LINEN_ROOM: 'Room Linen (White)',
-  CONSUMABLE: 'Consumable & Toiletries',
-  BEVERAGE: 'Beverage & Bar',
-  FOOD_KITCHEN: 'Kitchen Provisions',
-  FIXED_ASSET: 'Fixed Asset & Equipment',
-};
+/** An item's category, by name and colour, from Inventory → Categories (ADR-088). */
+function useCategoryInfo() {
+  const { data } = useItemCategories();
+  return useMemo(() => {
+    const by = new Map((data ?? []).map((c) => [c.code, c]));
+    return {
+      list: data ?? [],
+      name: (code: string) => by.get(code)?.name ?? code.replace(/_/g, ' ').toLowerCase().replace(/^./, (x) => x.toUpperCase()),
+      tone: (code: string) => CATEGORY_TONE_CLASSES[by.get(code)?.tone ?? 'neutral'] ?? CATEGORY_TONE_CLASSES.neutral,
+    };
+  }, [data]);
+}
+
 
 const MOVEMENT_LABELS: Record<StockMovementType, string> = {
   STOCK_IN: 'Stock In',
@@ -99,6 +104,7 @@ export default function InventoryPage() {
   const can = useCan();
   const me = useMe();
   const canDelete = can('records:delete');
+  const cats = useCategoryInfo();
 
   const [tab, setTab] = useState<'ALL' | InventoryCategory | 'MOVEMENTS'>('ALL');
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
@@ -210,7 +216,7 @@ export default function InventoryPage() {
           rows: filteredItems.map((i) => [
             i.sku,
             i.name,
-            CATEGORY_SHORT[i.category] ?? i.category,
+            cats.name(i.category),
             i.department,
             i.location ?? '',
             i.onHand,
@@ -365,36 +371,11 @@ export default function InventoryPage() {
           onChange={setTab}
           items={[
             { value: 'ALL', label: 'All SKUs', count: items.length },
-            {
-              value: 'LINEN_GYM',
-              label: 'Gym Linen',
-              count: items.filter((i) => i.category === 'LINEN_GYM').length,
-            },
-            {
-              value: 'LINEN_ROOM',
-              label: 'Room Linen',
-              count: items.filter((i) => i.category === 'LINEN_ROOM').length,
-            },
-            {
-              value: 'CONSUMABLE',
-              label: 'Consumables',
-              count: items.filter((i) => i.category === 'CONSUMABLE').length,
-            },
-            {
-              value: 'BEVERAGE',
-              label: 'Beverages',
-              count: items.filter((i) => i.category === 'BEVERAGE').length,
-            },
-            {
-              value: 'FOOD_KITCHEN',
-              label: 'Kitchen Store',
-              count: items.filter((i) => i.category === 'FOOD_KITCHEN').length,
-            },
-            {
-              value: 'FIXED_ASSET',
-              label: 'Fixed Assets',
-              count: items.filter((i) => i.category === 'FIXED_ASSET').length,
-            },
+            // One tab per category from Inventory → Categories that is in use (or switched on).
+            ...[...cats.list.filter((c) => c.isActive || items.some((i) => i.category === c.code)).map((c) => ({ code: c.code, label: c.name })),
+                ...[...new Set(items.map((i) => i.category))].filter((code) => !cats.list.some((c) => c.code === code)).map((code) => ({ code, label: cats.name(code) }))]
+              .map((c) => ({ value: c.code, label: c.label, count: items.filter((i) => i.category === c.code).length }))
+              .filter((t) => t.count > 0 || tab === t.value),
             {
               value: 'MOVEMENTS',
               label: 'Stock Ledger',
@@ -598,17 +579,7 @@ export default function InventoryPage() {
                           )}
                         </td>
                         <td className="px-3.5 py-2 whitespace-nowrap">
-                          <Pill
-                            tone={
-                              it.category === 'LINEN_GYM'
-                                ? 'green'
-                                : it.category === 'LINEN_ROOM'
-                                  ? 'blue'
-                                  : 'neutral'
-                            }
-                          >
-                            {CATEGORY_SHORT[it.category] ?? it.category}
-                          </Pill>
+                          <Pill className={cats.tone(it.category)}>{cats.name(it.category)}</Pill>
                         </td>
                         <td className="px-3.5 py-2 text-[11.5px] text-fg-muted whitespace-nowrap">
                           {DEPT_LABELS[it.department] ?? it.department}
@@ -844,6 +815,7 @@ function ItemDetailDialog({
   canDelete: boolean;
 }) {
   const can = useCan();
+  const cats = useCategoryInfo();
   const itemId = item?.id;
 
   const { data: movements, isLoading } = useQuery({
@@ -864,7 +836,7 @@ function ItemDetailDialog({
       onClose={onClose}
       size="lg"
       title={`${item.sku} · ${item.name}`}
-      description={`${CATEGORY_SHORT[item.category] ?? item.category} · ${DEPT_LABELS[item.department] ?? item.department}`}
+      description={`${cats.name(item.category)} · ${DEPT_LABELS[item.department] ?? item.department}`}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           {canDelete ? (
@@ -1228,17 +1200,7 @@ function EditInventoryItemDialog({
         />
 
         <div className="grid grid-cols-2 gap-2.5">
-          <SelectInput
-            label="Category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value as InventoryCategory)}
-          >
-            {Object.entries(CATEGORY_SHORT).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </SelectInput>
+          <CategorySelect value={category} onChange={setCategory} />
 
           <SelectInput
             label="Department"
@@ -1420,7 +1382,12 @@ function CreateInventoryItemDialog({
   const [skuEdit, setSkuEdit] = useState<string | null>(null);
   const [editingSku, setEditingSku] = useState(false);
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<InventoryCategory>('CONSUMABLE');
+  const [category, setCategory] = useState<InventoryCategory>('');
+  // Until one is chosen: the first category on the list.
+  const { data: catList } = useItemCategories();
+  useEffect(() => {
+    if (!category && catList?.length) setCategory((catList.find((c) => c.code === 'CONSUMABLE' && c.isActive) ?? catList.find((c) => c.isActive) ?? catList[0]!).code);
+  }, [catList, category]);
   const [department, setDepartment] = useState<Department>('HOUSEKEEPING');
   const [unit, setUnit] = useState('PIECE');
   const [onHand, setOnHand] = useState('50');
@@ -1486,7 +1453,7 @@ function CreateInventoryItemDialog({
           <Button
             variant="primary"
             loading={m.isPending}
-            disabled={!name.trim() || (editingSku && !!skuEdit && skuEdit.trim().length < 2) || (!skuEdit && skuFromName(name).length < 2)}
+            disabled={!name.trim() || !category || (editingSku && !!skuEdit && skuEdit.trim().length < 2) || (!skuEdit && skuFromName(name).length < 2)}
             onClick={() => m.mutate()}
           >
             Create SKU
@@ -1522,17 +1489,16 @@ function CreateInventoryItemDialog({
             )}
             {!editingSku && <span className="text-[11px] text-fg-subtle">Made automatically. A number is added if it is already taken.</span>}
           </div>
-          <SelectInput
-            label="Category"
+          <CategorySelect
             value={category}
-            onChange={(e) => setCategory(e.target.value as InventoryCategory)}
-          >
-            {Object.entries(CATEGORY_SHORT).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </SelectInput>
+            onChange={setCategory}
+            onPicked={(c) => {
+              // A new item starts from the category's defaults (still editable).
+              setUnit(c.defaultUnit);
+              setParLevel(String(c.defaultParLevel));
+              if (c.departmentCode && c.departmentCode in DEPT_LABELS) setDepartment(c.departmentCode as Department);
+            }}
+          />
         </div>
 
         <div className="grid grid-cols-3 gap-2.5">

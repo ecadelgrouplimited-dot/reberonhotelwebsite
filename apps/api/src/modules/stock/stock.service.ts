@@ -42,7 +42,9 @@ const qtyText = (n: number, unit: string) => `${Number.isInteger(r3(n)) ? r3(n) 
 const WASTE = new Set<string>(WASTE_REASONS);
 
 /** The categories whose stock is used up (linen and fixed assets are not consumed). */
-const CONSUMED = ['CONSUMABLE', 'BEVERAGE', 'FOOD_KITCHEN'] as const;
+/** Stock that is used up: every category except linen (it goes round the laundry) and fixed assets.
+ *  Custom categories from Inventory → Categories count as used up too (ADR-088). */
+const NOT_CONSUMED = ['LINEN_GYM', 'LINEN_ROOM', 'FIXED_ASSET'];
 
 /** Thresholds for the automatic findings. */
 const GAP_PERCENT_WARN = 5;
@@ -341,7 +343,7 @@ export class StockService {
     const prevFrom = plus(from, -days);
 
     const items = await this.prisma.inventoryItem.findMany({
-      where: { category: { in: [...CONSUMED] }, ...(department ? { department: department as never } : {}) },
+      where: { category: { notIn: NOT_CONSUMED }, ...(department ? { department: department as never } : {}) },
       include: { recipeLines: true },
       orderBy: { name: 'asc' },
     });
@@ -613,7 +615,7 @@ export class StockService {
   async itemStory(itemId: string, from: string, to: string): Promise<ItemStoryDTO> {
     const it = await this.prisma.inventoryItem.findUnique({ where: { id: itemId } });
     if (!it) throw notFound('Inventory item');
-    const recon = CONSUMED.includes(it.category as never) ? await this.reconcile(from, to) : null;
+    const recon = !NOT_CONSUMED.includes(it.category) ? await this.reconcile(from, to) : null;
     const moves = await this.prisma.stockMovement.findMany({ where: { itemId }, orderBy: { createdAt: 'desc' }, take: 400, include: { supplier: { select: { id: true, name: true } } } });
     const buys = moves.filter((m) => m.type === 'STOCK_IN' && m.costMinor != null && m.quantity > 0).reverse();
     const sup = new Map<string, { supplierId: string | null; name: string; purchases: number; quantity: number; cost: number; last: number; lastAt: Date }>();
@@ -684,7 +686,7 @@ export class StockService {
       }
     }
     // Stock sitting still: value on the shelf, no movement for 30 days.
-    const still = await this.prisma.inventoryItem.findMany({ where: { category: { in: [...CONSUMED] }, onHand: { gt: 0 }, movements: { none: { createdAt: { gte: kStart(plus(to, -29)) } } } }, select: { id: true, name: true, onHand: true, unit: true, avgCostMinor: true, currency: true } });
+    const still = await this.prisma.inventoryItem.findMany({ where: { category: { notIn: NOT_CONSUMED }, onHand: { gt: 0 }, movements: { none: { createdAt: { gte: kStart(plus(to, -29)) } } } }, select: { id: true, name: true, onHand: true, unit: true, avgCostMinor: true, currency: true } });
     for (const s of still) {
       const v = s.avgCostMinor * BigInt(s.onHand);
       if (v < 50_000n) continue;

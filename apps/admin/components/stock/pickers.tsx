@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Check, X } from 'lucide-react';
-import { unitCodeFrom, type InventoryUnitDTO, type StoreLocationDTO } from '@reberon/contracts';
+import { unitCodeFrom, type InventoryUnitDTO, type ItemCategoryDTO, type StoreLocationDTO } from '@reberon/contracts';
 import { ApiError, OfflineQueuedError, api, get } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { SelectInput, TextInput } from '@/components/ui/field';
@@ -12,6 +12,24 @@ const NEW = '__new__';
 
 export const UNITS_KEY = ['inventory-units'];
 export const LOCATIONS_KEY = ['inventory-locations'];
+/** A category's colour (its tone), as Inventory → Categories shows it */
+export const CATEGORY_TONE_CLASSES: Record<string, string> = {
+  neutral: 'bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700',
+  emerald: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800',
+  sky: 'bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 border-sky-300 dark:border-sky-800',
+  rose: 'bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300 dark:border-rose-800',
+  amber: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800',
+  indigo: 'bg-indigo-50 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800',
+  violet: 'bg-violet-50 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 border-violet-300 dark:border-violet-800',
+};
+
+/** Shared with Inventory → Categories, so a category added there shows here at once. */
+export const CATEGORIES_KEY = ['item-categories'];
+
+/** The categories from Inventory → Categories (ADR-088), kept warm for the forms and labels. */
+export function useItemCategories() {
+  return useQuery({ queryKey: CATEGORIES_KEY, queryFn: () => get<ItemCategoryDTO[]>('/inventory/categories'), staleTime: 60_000 });
+}
 
 /**
  * A pick-list with a quick "Add new…" at the bottom. The new entry is saved (or queued offline, where it
@@ -126,6 +144,39 @@ export function LocationSelect({ label = 'Store location', value, onChange }: { 
         }
         void qc.invalidateQueries({ queryKey: LOCATIONS_KEY });
         return text;
+      }}
+    />
+  );
+}
+
+/** The item's category: the list from Inventory → Categories, with "Add new category…" at the bottom.
+ *  `onPicked` hands over the category, so the form can take its default unit and par level. */
+export function CategorySelect({ label = 'Category', value, onChange, onPicked }: { label?: string; value: string; onChange: (v: string) => void; onPicked?: (c: ItemCategoryDTO) => void }) {
+  const qc = useQueryClient();
+  const { data } = useItemCategories();
+  const options = (data ?? []).filter((c) => c.isActive).map((c) => ({ value: c.code, label: c.name }));
+  // A category that has since been switched off still shows by name on an item that has it.
+  const off = (data ?? []).find((c) => c.code === value && !c.isActive);
+  return (
+    <QuickPick
+      label={label} value={value} current={value} noun="category" placeholder="e.g. Gym equipment"
+      options={off ? [{ value: off.code, label: `${off.name} (switched off)` }, ...options] : options}
+      onChange={(v) => {
+        onChange(v);
+        const c = (data ?? []).find((x) => x.code === v);
+        if (c) onPicked?.(c);
+      }}
+      onAdd={async (text) => {
+        const code = unitCodeFrom(text).slice(0, 40);
+        if (code.length < 2) throw new ApiError(400, 'BAD', 'Use at least two letters or numbers', []);
+        if (text.trim().length < 2) throw new ApiError(400, 'BAD', 'Give the category a name', []);
+        try {
+          await api<ItemCategoryDTO>('/inventory/categories', { method: 'POST', body: { code, name: text.trim() }, quiet: true });
+        } catch (e) {
+          if (!(e instanceof OfflineQueuedError)) throw e;
+        }
+        await qc.invalidateQueries({ queryKey: CATEGORIES_KEY });
+        return code;
       }}
     />
   );

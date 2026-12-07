@@ -1616,15 +1616,6 @@ enum EventType {
   CUSTOM
 }
 
-enum InventoryCategory {
-  LINEN_GYM
-  LINEN_ROOM
-  CONSUMABLE
-  BEVERAGE
-  FOOD_KITCHEN
-  FIXED_ASSET
-}
-
 enum StockMovementType {
   STOCK_IN
   STOCK_OUT
@@ -1967,7 +1958,7 @@ model InventoryItem {
   id             String            @id @default(uuid(7)) @db.Uuid
   sku            String            @unique
   name           String
-  category       InventoryCategory
+  category       String            /// an ItemCategory code (ADR-088)
   department     Department
   unit           String            @default("PIECE")
   onHand         Int               @default(0)

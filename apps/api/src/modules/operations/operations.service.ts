@@ -492,7 +492,7 @@ export class OperationsService {
 
   async posStockItems() {
     const items = await this.prisma.inventoryItem.findMany({
-      where: { category: { in: ['BEVERAGE', 'FOOD_KITCHEN', 'CONSUMABLE'] } },
+      where: { category: { notIn: ['LINEN_GYM', 'LINEN_ROOM', 'FIXED_ASSET'] } }, // used-up stock, custom categories included
       orderBy: { name: 'asc' },
       select: {
         id: true, sku: true, name: true, category: true, department: true, onHand: true, unit: true,
@@ -2660,7 +2660,7 @@ export class OperationsService {
 
   async listInventoryByCategory(category?: string) {
     const items = await this.prisma.inventoryItem.findMany({
-      where: category ? { category: category as any } : undefined,
+      where: category ? { category } : undefined,
       orderBy: { name: 'asc' },
     });
     return items.map((i) => ({
@@ -2725,7 +2725,18 @@ export class OperationsService {
     };
   }
 
+  /** An item's category is one from the Categories page (ADR-088): its code, as stored. */
+  private async itemCategoryCode(raw: string, mustBeActive: boolean): Promise<string> {
+    await this.ensureDefaultItemCategories();
+    const code = raw.trim().toUpperCase().replace(/\s+/g, '_');
+    const cat = await this.prisma.itemCategory.findUnique({ where: { code }, select: { code: true, name: true, isActive: true } });
+    if (!cat) throw badRequest(`There is no category "${raw}". Choose one from the list, or add it under Inventory → Categories.`, [{ path: 'category', message: 'Unknown category' }]);
+    if (mustBeActive && !cat.isActive) throw badRequest(`The category "${cat.name}" is switched off. Switch it on under Inventory → Categories, or choose another.`, [{ path: 'category', message: 'Inactive category' }]);
+    return cat.code;
+  }
+
   async createInventoryItem(input: z.infer<typeof zCreateInventoryItemInput>, actor: AuthUser): Promise<InventoryItemDTO> {
+    const category = await this.itemCategoryCode(input.category, true);
     let sku: string;
     if (input.sku) {
       sku = input.sku.toUpperCase();
@@ -2743,7 +2754,7 @@ export class OperationsService {
           ...(input.id ? { id: input.id } : {}),
           sku,
           name: input.name,
-          category: input.category as any,
+          category,
           department: input.department as any,
           unit: input.unit,
           onHand: input.onHand,
@@ -2776,7 +2787,8 @@ export class OperationsService {
 
     const data: Record<string, unknown> = {};
     if (input.name !== undefined) data.name = input.name;
-    if (input.category !== undefined) data.category = input.category;
+    // Kept as it is when unchanged, even if that category has since been switched off.
+    if (input.category !== undefined && input.category !== existing.category) data.category = await this.itemCategoryCode(input.category, true);
     if (input.department !== undefined) data.department = input.department;
     if (input.unit !== undefined) data.unit = input.unit;
     if (input.parLevel !== undefined) data.parLevel = input.parLevel;
@@ -4619,7 +4631,7 @@ export class OperationsService {
     });
 
     const items = await this.prisma.inventoryItem.findMany({
-      where: { category: updated.code as any },
+      where: { category: updated.code },
       select: { onHand: true, unitCostMinor: true },
     });
     const totalVal = items.reduce((sum, i) => sum + BigInt(i.onHand) * BigInt(i.unitCostMinor), 0n);
@@ -4649,7 +4661,7 @@ export class OperationsService {
     const existing = await this.prisma.itemCategory.findUnique({ where: { id } });
     if (!existing) throw notFound('ItemCategory');
 
-    const count = await this.prisma.inventoryItem.count({ where: { category: existing.code as any } });
+    const count = await this.prisma.inventoryItem.count({ where: { category: existing.code } });
     if (count > 0) {
       await this.prisma.itemCategory.update({
         where: { id },
