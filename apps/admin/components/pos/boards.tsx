@@ -1,6 +1,8 @@
 'use client';
 import { useMemo, useState } from 'react';
 import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   Ban,
   BellRing,
   ChefHat,
@@ -111,6 +113,8 @@ export function KitchenBoard({
   const [day, setDay] = useState<DayFilter>('ALL');
   const [q, setQ] = useState('');
   const [item, setItem] = useState<string | null>(null);
+  // Newest first by default, so the ticket just sent is at the top; the kitchen can flip to oldest first.
+  const [newestFirst, setNewestFirst] = useState(true);
   const today = kampalaDay(now);
   const yesterday = kampalaDay(now - 86_400_000);
   const dayOf = (c: KitchenCard): Exclude<DayFilter, 'ALL'> => {
@@ -136,7 +140,7 @@ export function KitchenBoard({
   }, [bySearch]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = bySearch
     .filter((c) => !item || linesOf(c).some((l) => l.itemName === item))
-    .sort((a, b) => Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt));
+    .sort((a, b) => (Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt)) * (newestFirst ? -1 : 1));
   const dayCount = (d: DayFilter) => byStation.filter((c) => d === 'ALL' || dayOf(c) === d).length;
   const stale = byStation.filter((c) => dayOf(c) !== 'TODAY');
 
@@ -199,6 +203,15 @@ export function KitchenBoard({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          onClick={() => setNewestFirst((v) => !v)}
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-[12px] font-semibold text-fg-muted hover:text-fg"
+          title="Change the order of the tickets in each column"
+        >
+          {newestFirst ? <ArrowDownWideNarrow className="size-3.5" /> : <ArrowUpNarrowWide className="size-3.5" />}
+          {newestFirst ? 'Newest first' : 'Oldest first'}
+        </button>
         {onClear && stale.length > 0 && (
           <Button
             size="sm"
@@ -289,6 +302,7 @@ export function KitchenBoard({
                                 {it.quantity}
                               </span>
                               <span className="font-semibold">{it.itemName}</span>
+                              <span className="float-right ml-2 font-mono text-[11.5px] text-fg-muted tabular">{money(it.totalMinor, o.currency)}</span>
                               {it.notes && (
                                 <span className="mt-0.5 block pl-9 text-[11.5px] font-semibold text-warning">↳ {it.notes}</span>
                               )}

@@ -72,8 +72,12 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
     );
     for (const it of shown) {
       lines.push({ t: 'text', text: `${it.quantity} x ${it.itemName}`, bold: true, big: true });
+      // The price, so the station can check the bill against what it makes.
+      const each = it.quantity > 0 ? it.totalMinor / BigInt(it.quantity) : it.totalMinor;
+      lines.push({ t: 'row', left: it.quantity > 1 ? `   ${it.quantity} x ${money(each, o.currency)}` : '', right: money(it.totalMinor, o.currency) });
       if (it.notes) lines.push({ t: 'text', text: `   > ${it.notes}`, bold: true });
     }
+    lines.push({ t: 'rule' }, { t: 'row', left: 'Ticket total', right: money(shown.reduce((a, it) => a + it.totalMinor, 0n), o.currency), bold: true });
     if (o.notes && !added) lines.push({ t: 'rule' }, { t: 'text', text: `Note: ${o.notes}`, bold: true });
     lines.push({ t: 'rule' });
     return { kind: 'KOT', title: `${o.orderNumber} · ${kot ?? (added ? 'Added items' : 'Kitchen ticket')}`, station: o.outlet.deviceStation, outletId: o.outlet.id, cash: false, lines };

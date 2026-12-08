@@ -1748,7 +1748,7 @@ export class OperationsService {
     const rowsHtml = order.items
       .map((it) =>
         isKot
-          ? `<li class="li"><div class="kq"><span class="qty">${it.quantity}×</span><span class="kn">${esc(it.itemName)}</span></div>${it.notes ? `<div class="nt">↳ ${esc(it.notes)}</div>` : ''}</li>`
+          ? `<li class="li"><div class="kq"><span class="qty">${it.quantity}×</span><span class="kn">${esc(it.itemName)}</span></div><div class="kp"><span>${it.quantity > 1 ? `${it.quantity} × ${num(it.unitPriceMinor)}` : ''}</span><b>${num(it.totalMinor)}</b></div>${it.notes ? `<div class="nt">↳ ${esc(it.notes)}</div>` : ''}</li>`
           : `<li class="li"><div class="nm">${esc(it.itemName)}</div>${it.notes ? `<div class="nt">↳ ${esc(it.notes)}</div>` : ''}<div class="am"><span>${it.quantity} × ${num(it.unitPriceMinor)}</span><b>= ${num(it.totalMinor)}</b></div></li>`,
       )
       .join('');
@@ -1775,7 +1775,7 @@ export class OperationsService {
       ${order.notes ? `<p class="onote">Note: ${esc(order.notes)}</p>` : ''}
       ${
         isKot
-          ? TEAR_FEED_HTML
+          ? `<div class="ktot"><span>Ticket total</span><b>${fmtMoney(order.items.reduce((a, it) => a + it.totalMinor, 0n), order.currency)}</b></div>${TEAR_FEED_HTML}`
           : `<section class="tot">
               ${
                 hasDiscount
@@ -1810,6 +1810,8 @@ export class OperationsService {
       .kq { display: flex; align-items: baseline; gap: 1.2mm; font-size: 11px; line-height: 1.2; }
       .qty { font-weight: 800; white-space: nowrap; }
       .kn { font-weight: 700; }
+      .kp { display: flex; justify-content: space-between; gap: 2mm; font-size: 9px; margin-top: .3mm; padding-left: 1mm; }
+      .ktot { display: flex; justify-content: space-between; margin-top: 1.2mm; padding-top: 1mm; border-top: 1.5px solid #000; font-size: 10.5px; font-weight: 800; }
       .nt { font-size: 8.5px; font-weight: 700; margin-top: .4mm; padding-left: 1mm; }
       .onote { margin: 1.2mm 0; padding: 1mm; border-top: 1px dashed #000; border-bottom: 1px dashed #000; text-align: center; font-weight: 700; font-size: 8.5px; }
       .tot { margin-top: 1.2mm; }
