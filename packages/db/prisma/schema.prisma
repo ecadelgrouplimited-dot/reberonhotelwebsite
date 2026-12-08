@@ -179,6 +179,9 @@ model MediaAsset {
   credit        String?
   isRendering   Boolean     @default(false)
   variants      Json        @default("[]")
+  /// Videos (ADR-092): length, and the converted files {sources:[{file,width,height,bytes}], preview, hasAudio}
+  durationMs    Int?
+  video         Json?
   folder        String?
   tags          String[]    @default([])
   uploadedById  String?     @db.Uuid

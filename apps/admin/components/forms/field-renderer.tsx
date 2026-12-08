@@ -9,7 +9,9 @@ import { get, thumb } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { FieldShell, Switch } from '@/components/ui/field';
 import { Button } from '@/components/ui/button';
-import { MediaPicker, useUpload } from '@/components/media/media-picker';
+import { MediaPicker, VideoUploads, useUpload } from '@/components/media/media-picker';
+import { isVideoFile } from '@/lib/upload-video';
+import type { MediaAccept } from '@reberon/contracts';
 import { RichEditor } from './rich-editor';
 
 /** Extra field kinds used by entity editors (on top of the block FieldDefs). */
@@ -149,9 +151,9 @@ function Field({ def, value, onChange, error, errors, path }: { def: Exclude<Adm
         </FieldShell>
       );
     case 'media':
-      return <MediaField label={def.label} help={help} error={error} ids={value ? [value as string] : []} onChange={(ids) => onChange(ids[0] ?? null)} />;
+      return <MediaField label={def.label} help={help} error={error} ids={value ? [value as string] : []} onChange={(ids) => onChange(ids[0] ?? null)} accept={def.accept} />;
     case 'mediaList':
-      return <MediaField label={def.label} help={help} error={error} ids={(value as string[]) ?? []} onChange={onChange} multiple />;
+      return <MediaField label={def.label} help={help} error={error} ids={(value as string[]) ?? []} onChange={onChange} multiple accept={def.accept} />;
     case 'ref':
       return <RefSelect label={def.label} help={help} error={error} entity={def.entity} value={(value as string) ?? ''} onChange={onChange} required={def.required} />;
     case 'refs':
@@ -170,7 +172,11 @@ function Thumb({ id }: { id: string }) {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   return failed && attempt >= 12 ? (
-    <span className="grid size-full place-items-center p-2 text-center text-[10.5px] text-fg-subtle">Still processing…</span>
+    <span className="grid size-full place-items-center p-2 text-center text-[10.5px] text-fg-subtle">
+      Still processing…
+      {/* keep asking quietly */}
+      <img key={attempt} src={`${thumb(id, 320)}?r=${attempt}`} alt="" className="hidden" onLoad={() => setFailed(false)} onError={() => attempt < 80 && setTimeout(() => setAttempt((a) => a + 1), 6000)} />
+    </span>
   ) : (
     <>
       <img
@@ -180,7 +186,8 @@ function Thumb({ id }: { id: string }) {
         className="size-full object-cover"
         onError={() => {
           setFailed(true);
-          if (attempt < 12) setTimeout(() => setAttempt((a) => a + 1), 1500);
+          // Photos take seconds; a video's poster comes when it has converted (minutes).
+          if (attempt < 80) setTimeout(() => setAttempt((a) => a + 1), attempt < 12 ? 1500 : 6000);
         }}
         onLoad={() => setFailed(false)}
       />
@@ -189,11 +196,12 @@ function Thumb({ id }: { id: string }) {
   );
 }
 
-function MediaField({ label, help, error, ids, onChange, multiple }: { label: string; help?: string; error?: string; ids: string[]; onChange: (ids: string[]) => void; multiple?: boolean }) {
+function MediaField({ label, help, error, ids, onChange, multiple, accept = 'image' }: { label: string; help?: string; error?: string; ids: string[]; onChange: (ids: string[]) => void; multiple?: boolean; accept?: MediaAccept }) {
   const [open, setOpen] = useState(false);
   const [drag, setDrag] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { upload, busy } = useUpload();
+  const { upload, busy, videos } = useUpload();
+  const fits = (f: File) => (accept === 'video' ? isVideoFile(f) : accept === 'visual' ? isVideoFile(f) || f.type.startsWith('image/') : f.type.startsWith('image/'));
   const move = (i: number, d: number) => {
     const n = [...ids];
     const [x] = n.splice(i, 1);
@@ -201,14 +209,15 @@ function MediaField({ label, help, error, ids, onChange, multiple }: { label: st
     onChange(n);
   };
   const addFiles = async (files: FileList | File[]) => {
-    const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    const list = Array.from(files).filter(fits);
     if (!list.length) return;
     const up = await upload(multiple ? list : list.slice(0, 1));
     const newIds = up.map((u) => u.id);
     if (newIds.length) onChange(multiple ? [...ids, ...newIds] : newIds.slice(0, 1));
   };
   return (
-    <FieldShell label={label} hint={help ?? (multiple ? 'Drop photos here, or add from the library. The first is the main one.' : undefined)} error={error}>
+    <FieldShell label={label} hint={help ?? (multiple ? `Drop ${accept === 'visual' ? 'photos or videos' : accept === 'video' ? 'videos' : 'photos'} here, or add from the library. The first is the main one.` : undefined)} error={error}>
+      <VideoUploads videos={videos} />
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -255,9 +264,9 @@ function MediaField({ label, help, error, ids, onChange, multiple }: { label: st
         {!multiple && ids.length > 0 && (
           <Button size="sm" className="self-end" onClick={() => setOpen(true)}>Replace</Button>
         )}
-        <input ref={fileRef} type="file" accept="image/*" multiple={multiple} hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={fileRef} type="file" accept={accept === 'video' ? 'video/*,.mov,.mkv' : accept === 'visual' ? 'image/*,video/*,.mov,.mkv' : 'image/*'} multiple={multiple} hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} />
       </div>
-      <MediaPicker open={open} onClose={() => setOpen(false)} multiple={multiple} initial={multiple ? [] : ids} onPick={(picked) => onChange(multiple ? [...ids, ...picked.filter((p) => !ids.includes(p))] : picked.slice(0, 1))} />
+      <MediaPicker open={open} onClose={() => setOpen(false)} multiple={multiple} accept={accept} initial={multiple ? [] : ids} onPick={(picked) => onChange(multiple ? [...ids, ...picked.filter((p) => !ids.includes(p))] : picked.slice(0, 1))} />
     </FieldShell>
   );
 }

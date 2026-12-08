@@ -835,6 +835,100 @@ describe('POS stock limits, removed items and old tickets (ADR-091)', () => {
   });
 });
 
+describe('videos in the Media library and the gallery (ADR-092)', () => {
+  test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const sup = await owner.get('/admin/media/video-support');
+    assert.equal(sup.status, 200);
+    assert.equal(sup.body.maxBytes, 500 * 1024 * 1024);
+    // Not a video / too big: refused before anything is sent.
+    assert.equal((await owner.post('/admin/media/uploads', { name: 'x.png', type: 'image/png', bytes: 1000 })).status, 400);
+    if (!sup.body.available) {
+      // No ffmpeg on this machine: the House says so instead of accepting a file it can't convert.
+      const r = await owner.post('/admin/media/uploads', { name: 'clip.mp4', type: 'video/mp4', bytes: 1000 });
+      assert.equal(r.status, 400);
+      assert.match(r.body.detail, /ffmpeg/);
+      return;
+    }
+    assert.equal((await owner.post('/admin/media/uploads', { name: 'big.mp4', type: 'video/mp4', bytes: 600 * 1024 * 1024 })).status, 400);
+
+    // A 3-second test film with sound, made here.
+    const { execFileSync } = await import('node:child_process');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'rb-video-'));
+    const file = join(dir, 'clip.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', file]);
+    const bytes = readFileSync(file);
+    rmSync(dir, { recursive: true, force: true });
+
+    const start = await owner.post('/admin/media/uploads', { name: 'TEST clip.mp4', type: 'video/mp4', bytes: bytes.length, alt: 'TEST film' });
+    assert.equal(start.status, 201, JSON.stringify(start.body));
+    const { uploadId, chunks } = start.body as { uploadId: string; chunks: number; chunkBytes: number };
+    assert.equal(chunks, 1);
+    // Completing too early names what is missing.
+    assert.equal((await owner.post(`/admin/media/uploads/${uploadId}/complete`)).status, 400);
+    const put = async (body: Buffer) => {
+      const fd = new FormData();
+      fd.append('chunk', new Blob([body]), '0');
+      const res = await fetch(`${API}/v1/admin/media/uploads/${uploadId}/0`, {
+        method: 'PUT',
+        headers: { 'x-forwarded-for': RUN_IP, 'x-reberon-client': 'admin', cookie: [...owner.cookies].map(([k, v]) => `${k}=${v}`).join('; ') },
+        body: fd,
+      });
+      return res.status;
+    };
+    assert.equal(await put(bytes.subarray(0, 100)), 400, 'a short piece is refused, to be sent again');
+    assert.equal(await put(bytes), 200);
+    const status = await owner.get(`/admin/media/uploads/${uploadId}`);
+    assert.deepEqual(status.body.received, [0]);
+    // Another person can't finish someone else's upload.
+    const manager = await as('manager@reberonhotel.com');
+    assert.ok([400, 403].includes((await manager.post(`/admin/media/uploads/${uploadId}/complete`)).status));
+    const done = await owner.post(`/admin/media/uploads/${uploadId}/complete`);
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    assert.equal(done.body.kind, 'VIDEO');
+    const id = done.body.id as string;
+    let galleryItem: string | null = null;
+    try {
+      let m = done.body;
+      for (let i = 0; i < 90 && m.status === 'PROCESSING'; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        m = (await owner.get(`/admin/media/${id}`)).body;
+      }
+      assert.equal(m.status, 'READY', JSON.stringify(m));
+      assert.equal(m.width, 1280);
+      assert.ok(Math.abs(m.durationMs - 3000) < 300);
+      assert.equal(m.video.hasAudio, true);
+      assert.deepEqual(m.video.sources.map((x: { width: number; height: number }) => `${x.width}x${x.height}`), ['1280x720']);
+      assert.ok(m.video.preview);
+      assert.ok(m.lqip?.startsWith('data:image/webp'));
+      // The file plays from any point (range requests) — what phones do.
+      const src = new URL(m.video.sources[0].src);
+      const ranged = await fetch(`${API}/media${src.pathname.replace(/^.*\/media/, '')}`, { headers: { range: 'bytes=0-99' } });
+      assert.equal(ranged.status, 206);
+      assert.equal(ranged.headers.get('content-type'), 'video/mp4');
+
+      // Into the gallery, and on the public page with its player sources.
+      const add = await owner.post('/admin/gallery/items', { mediaIds: [id] });
+      assert.equal(add.body.added, 1, JSON.stringify(add.body));
+      const pub = (await new Client().get('/public/gallery')).body as { items: { id: string; media: { id: string; video?: { sources: unknown[] } } }[] };
+      const shown = pub.items.find((x) => x.media.id === id);
+      assert.ok(shown?.media.video?.sources.length, 'the gallery serves the video');
+      galleryItem = shown!.id;
+
+      // Another frame as the poster: the address changes so caches show it.
+      const poster = await owner.post(`/admin/media/${id}/poster`, { atMs: 2000 });
+      assert.equal(poster.status, 201, JSON.stringify(poster.body));
+      assert.match(poster.body.url, /\?v=\w+$/);
+    } finally {
+      if (galleryItem) await owner.del(`/admin/gallery/items/${galleryItem}`);
+      await owner.del(`/admin/media/${id}`);
+    }
+  });
+});
+
 describe('booking price calendar (ADR-058)', () => {
   test('one entry per night, never in the past, bounded, filterable by room and party', async () => {
     const c = new Client();

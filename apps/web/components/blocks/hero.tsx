@@ -5,6 +5,7 @@ import { Words } from '@/components/ui/words';
 import { CtaButton } from '@/components/site/cta-button';
 import { resolveCta } from '@/lib/cta';
 import { cn } from '@/lib/cn';
+import { ReberonVideo, isPlayable } from '@/components/ui/video-player';
 import { HeroSlides } from './hero-slides';
 import type { BlockProps } from './types';
 
@@ -40,7 +41,8 @@ function Ctas({ ctas, site, ctx, light }: { ctas: Cta[]; site: BlockProps['site'
 
 export function Hero({ block, media, site, ctx, index }: BlockProps<HeroData>) {
   const d = block.data;
-  const images = (d.media ?? []).map((id) => media[id]).filter(Boolean) as MediaRef[];
+  // A video still converting is left out until it can play.
+  const images = ((d.media ?? []).map((id) => media[id]).filter(Boolean) as MediaRef[]).filter((m) => m.kind !== 'VIDEO' || isPlayable(m));
   const variant = block.variant ?? 'fullbleed';
   const first = index === 0;
   const heading = t(d.heading);
@@ -55,7 +57,11 @@ export function Hero({ block, media, site, ctx, index }: BlockProps<HeroData>) {
           <Ctas ctas={d.ctas ?? []} site={site} ctx={ctx} />
         </div>
         <div className="relative" data-reveal="mask">
-          <MediaImage media={images[0]} sizes="(min-width: 1024px) 45vw, 100vw" priority={first} className="aspect-[4/5] rounded-[var(--r-xl)] md:aspect-[5/6]" imgClassName="ken-burns" badge />
+          {isPlayable(images[0]) ? (
+            <ReberonVideo media={images[0]} ambient className="aspect-[4/5] rounded-[var(--r-xl)] md:aspect-[5/6]" />
+          ) : (
+            <MediaImage media={images[0]} sizes="(min-width: 1024px) 45vw, 100vw" priority={first} className="aspect-[4/5] rounded-[var(--r-xl)] md:aspect-[5/6]" imgClassName="ken-burns" badge />
+          )}
           <svg className="absolute -bottom-6 -left-6 hidden h-24 w-24 text-gold-400 md:block" viewBox="0 0 100 100" aria-hidden>
             <circle cx="50" cy="50" r="48" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="2 5" />
           </svg>
@@ -68,7 +74,12 @@ export function Hero({ block, media, site, ctx, index }: BlockProps<HeroData>) {
   const mist = variant === 'mist';
   const slides = images.slice(0, mist ? 3 : 1).map((m, i) => (
     <div className="hero-parallax absolute inset-0" key={m.id}>
-      <MediaImage media={m} sizes="100vw" priority={first && i === 0} className="absolute inset-0" imgClassName="ken-burns" />
+      {isPlayable(m) ? (
+        // Silent, looping, behind the words; the poster for reduced motion and data saver.
+        <ReberonVideo media={m} ambient className="absolute inset-0" />
+      ) : (
+        <MediaImage media={m} sizes="100vw" priority={first && i === 0} className="absolute inset-0" imgClassName="ken-burns" />
+      )}
       {/* The label belongs to the image on screen: it fades in and out with its slide. */}
       {m.isRendering && <RenderingBadge className="!top-24 !right-[clamp(1rem,4vw,2.5rem)]" />}
     </div>

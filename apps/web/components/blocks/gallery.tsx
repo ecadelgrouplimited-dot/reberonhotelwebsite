@@ -14,13 +14,34 @@ import {
   Grid2X2,
   Maximize2,
   Mountain,
+  Play,
   Sparkles,
 } from 'lucide-react';
 import type { MediaRef } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
 import { cn } from '@/lib/cn';
 import { cleanMediaCaption } from '@/lib/media-clean';
+import { HoverPreview, formatDuration, isPlayable } from '@/components/ui/video-player';
 import { Lightbox } from './lightbox';
+
+/** Play mark and length on a video's poster. */
+function VideoMark({ m, small }: { m: MediaRef; small?: boolean }) {
+  if (!isPlayable(m)) return null;
+  return small ? (
+    <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/15" aria-hidden>
+      <Play className="size-4 fill-white text-white drop-shadow" />
+    </span>
+  ) : (
+    <>
+      <span className="pointer-events-none absolute left-1/2 top-1/2 grid size-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-basalt-950 shadow-lg transition-all duration-500 group-hover:scale-90 group-hover:opacity-0" aria-hidden>
+        <Play className="ml-0.5 size-6 fill-current" />
+      </span>
+      <span className="pointer-events-none absolute left-3 top-3 flex items-center gap-1 rounded-full bg-basalt-950/70 px-2 py-0.5 text-xs font-semibold tabular text-mist-50 backdrop-blur" aria-hidden>
+        <Play className="size-3 fill-current" /> {formatDuration(m.video?.durationMs ?? 0)}
+      </span>
+    </>
+  );
+}
 
 /* ── Each page of the book tells only what is stored with the photo (Media library). ── */
 interface PlateText {
@@ -54,13 +75,17 @@ function Tile({
   natural?: boolean;
 }) {
   const label = cleanMediaCaption(t(m.caption), t(m.alt)) ?? `Photo ${plateIndex !== undefined ? plateIndex + 1 : ''}`.trim();
+  const [hovered, setHovered] = useState(false);
+  const video = isPlayable(m);
   return (
     <button
       type="button"
       onClick={onClick}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
       className={cn('zoom-on-hover group relative block w-full overflow-hidden rounded-[var(--r-md)] focus-visible:outline-offset-4', className)}
       style={{ backgroundColor: m.dominantColor ?? undefined, aspectRatio: natural ? `${m.width ?? 4} / ${m.height ?? 3}` : undefined }}
-      aria-label={`Open photo: ${label}`}
+      aria-label={`${video ? 'Play video' : 'Open photo'}: ${label}`}
     >
       <Image
         src={m.url}
@@ -72,7 +97,9 @@ function Tile({
         placeholder={m.lqip ? 'blur' : 'empty'}
         blurDataURL={m.lqip ?? undefined}
       />
+      {video && <HoverPreview media={m} active={hovered} />}
       <span className="absolute inset-0 bg-basalt-950/0 transition-colors duration-500 group-hover:bg-basalt-950/15" />
+      <VideoMark m={m} />
       <span className="absolute bottom-3 right-3 flex size-8 items-center justify-center rounded-full bg-basalt-950/75 text-mist-50 opacity-0 backdrop-blur-xs transition-opacity duration-300 group-hover:opacity-100">
         <Expand className="size-4" />
       </span>
@@ -194,9 +221,10 @@ function BookGallery({
                   blurDataURL={activePlate.media.lqip ?? undefined}
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-basalt-950/60 via-transparent to-transparent opacity-0 transition-opacity duration-300 group-hover/photo:opacity-100" />
+                <VideoMark m={activePlate.media} />
                 <div className="absolute bottom-4 right-4 flex items-center gap-2 rounded-full bg-basalt-950/85 px-4 py-2 font-mono text-xs text-mist-50 shadow-md backdrop-blur-md">
                   <Maximize2 className="size-3.5" />
-                  <span>View larger</span>
+                  <span>{isPlayable(activePlate.media) ? 'Play video' : 'View larger'}</span>
                 </div>
               </div>
 
@@ -297,6 +325,7 @@ function BookGallery({
                   placeholder={p.media.lqip ? 'blur' : 'empty'}
                   blurDataURL={p.media.lqip ?? undefined}
                 />
+                <VideoMark m={p.media} small />
                 <span className="absolute bottom-1 left-1.5 rounded-sm bg-basalt-950/80 px-1.5 py-0.5 font-mono text-[9px] text-white">
                   {idx + 1}
                 </span>
@@ -311,12 +340,14 @@ function BookGallery({
 
 /* ── GalleryGrid Main Component with Multiple Exploring Modes ── */
 export function GalleryGrid({
-  items,
+  items: all,
   variant = 'book',
 }: {
   items: MediaRef[];
   variant?: string;
 }) {
+  // A video still converting has nothing to show yet.
+  const items = useMemo(() => all.filter((m) => m.kind !== 'VIDEO' || isPlayable(m)), [all]);
   // If explicitly requested or by default, provide the book lookbook experience!
   const grid = variant === 'masonry' ? 'masonry' : 'mosaic';
   const [viewMode, setViewMode] = useState<'book' | 'filmstrip' | 'mosaic' | 'masonry'>(

@@ -3,18 +3,27 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, Calendar, ChevronLeft, ChevronRight, Expand, MessageCircle, Pause, Play, RotateCcw, Share2, Shuffle, Sparkles, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, Calendar, ChevronLeft, ChevronRight, Expand, MessageCircle, Pause, Play, RotateCcw, Share2, Shuffle, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import type { GalleryDTO, GalleryItemDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
 import { cn } from '@/lib/cn';
 import { cleanMediaCaption } from '@/lib/media-clean';
 import { Words } from '@/components/ui/words';
 import { ShareSheet } from '@/components/site/share-sheet';
+import { HoverPreview, ReberonVideo, formatDuration, isPlayable } from '@/components/ui/video-player';
 
 /* ── words and addresses ─────────────────────────────────────────────── */
 
 const captionOf = (i: GalleryItemDTO) => t(i.caption).trim() || cleanMediaCaption(t(i.media.caption), null) || '';
-const altOf = (i: GalleryItemDTO, name: string) => captionOf(i) || `Photograph at ${name}, Kapchorwa`;
+const isVideo = (i: GalleryItemDTO) => isPlayable(i.media);
+const altOf = (i: GalleryItemDTO, name: string) => captionOf(i) || `${isVideo(i) ? 'Video' : 'Photograph'} at ${name}, Kapchorwa`;
+/** "12 photographs", "3 videos", "12 photographs and 3 videos" */
+const countWords = (items: GalleryItemDTO[]) => {
+  const v = items.filter(isVideo).length;
+  const p = items.length - v;
+  const part = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return [p && part(p, 'photograph'), v && part(v, 'video')].filter(Boolean).join(' and ') || '0 photographs';
+};
 const focus = (i: GalleryItemDTO) => ({ ['--fx' as string]: `${i.media.focalX * 100}%`, ['--fy' as string]: `${i.media.focalY * 100}%` });
 const objectPos = (i: GalleryItemDTO) => ({ objectPosition: `${i.media.focalX * 100}% ${i.media.focalY * 100}%` });
 const photoUrl = (id: string) => `${window.location.origin}/gallery?photo=${id}`;
@@ -146,7 +155,7 @@ export function GalleryExperience({ data, siteName, bookHref, bookLabel, whatsap
           </div>
           {shown < list.length && <div ref={sentinel} className="h-24" aria-hidden />}
           <p className="mt-10 text-center text-sm text-fg-subtle">
-            {list.length} photograph{list.length === 1 ? '' : 's'}
+            {countWords(list)}
           </p>
         </div>
       </section>
@@ -188,9 +197,13 @@ function Hero({ data, feature, siteName, onStory, albums }: { data: GalleryDTO; 
       {feature.map((f, i) => (
         <div key={f.id} className={cn('absolute inset-0 -z-10 transition-opacity duration-[1800ms] ease-in-out', i === at ? 'opacity-100' : 'opacity-0')} aria-hidden={i !== at}>
           <div className="hero-parallax absolute inset-0">
-            <div key={i === at ? `on-${at}` : `off-${i}`} className={cn('absolute inset-0', i === at && (i % 2 ? 'g-kb-alt' : 'g-kb'))} style={{ ...focus(f), ['--dur' as string]: '12s' }}>
-              <Image src={f.media.url} alt="" fill priority={i === 0} sizes="100vw" className="object-cover" style={objectPos(f)} placeholder={f.media.lqip ? 'blur' : 'empty'} blurDataURL={f.media.lqip ?? undefined} />
-            </div>
+            {isVideo(f) ? (
+              i === at && <ReberonVideo media={f.media} ambient className="absolute inset-0" />
+            ) : (
+              <div key={i === at ? `on-${at}` : `off-${i}`} className={cn('absolute inset-0', i === at && (i % 2 ? 'g-kb-alt' : 'g-kb'))} style={{ ...focus(f), ['--dur' as string]: '12s' }}>
+                <Image src={f.media.url} alt="" fill priority={i === 0} sizes="100vw" className="object-cover" style={objectPos(f)} placeholder={f.media.lqip ? 'blur' : 'empty'} blurDataURL={f.media.lqip ?? undefined} />
+              </div>
+            )}
           </div>
         </div>
       ))}
@@ -207,7 +220,7 @@ function Hero({ data, feature, siteName, onStory, albums }: { data: GalleryDTO; 
             <Play className="size-4 fill-current" /> Watch the story
           </button>
           <a href="#photos" className="btn btn-secondary btn-lg gap-2 text-mist-50">
-            Browse {data.items.length} photographs <ArrowDown className="size-4" />
+            Browse {countWords(data.items)} <ArrowDown className="size-4" />
           </a>
         </div>
 
@@ -237,6 +250,8 @@ function Hero({ data, feature, siteName, onStory, albums }: { data: GalleryDTO; 
 
 function Tile({ item, index, siteName, onOpen }: { item: GalleryItemDTO; index: number; siteName: string; onOpen: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const video = isVideo(item);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -265,7 +280,11 @@ function Tile({ item, index, siteName, onOpen }: { item: GalleryItemDTO; index: 
         e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
         e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
       }}
-      aria-label={cap ? `Open photograph: ${cap}` : 'Open photograph'}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={() => setHovered(false)}
+      aria-label={`${video ? 'Play video' : 'Open photograph'}${cap ? `: ${cap}` : ''}`}
       style={{ ['--delay' as string]: `${(index % 4) * 90}ms`, aspectRatio: `${m.width ?? 3} / ${m.height ?? 2}`, backgroundColor: m.dominantColor ?? undefined }}
       className="g-tile group relative mb-3 block w-full break-inside-avoid overflow-hidden rounded-[var(--r-md)] focus-visible:outline-offset-4 md:mb-4"
     >
@@ -279,7 +298,18 @@ function Tile({ item, index, siteName, onOpen }: { item: GalleryItemDTO; index: 
         placeholder={m.lqip ? 'blur' : 'empty'}
         blurDataURL={m.lqip ?? undefined}
       />
+      {video && <HoverPreview media={m} active={hovered} />}
       <span className="g-spot pointer-events-none absolute inset-0" aria-hidden />
+      {video && (
+        <>
+          <span className="pointer-events-none absolute left-1/2 top-1/2 grid size-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-basalt-950 shadow-lg transition-all duration-500 group-hover:scale-90 group-hover:opacity-0" aria-hidden>
+            <Play className="ml-0.5 size-6 fill-current" />
+          </span>
+          <span className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-basalt-950/70 px-2 py-0.5 text-xs font-semibold tabular text-mist-50 backdrop-blur transition-opacity duration-300 group-hover:opacity-0" aria-hidden>
+            <Play className="size-3 fill-current" /> {formatDuration(m.video?.durationMs ?? 0)}
+          </span>
+        </>
+      )}
       <span className="absolute inset-0 bg-gradient-to-t from-basalt-950/75 via-transparent to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-60" aria-hidden />
       {item.featured && (
         <span className="absolute left-3 top-3 grid size-7 place-items-center rounded-full bg-basalt-950/70 text-gold-400 backdrop-blur" aria-label="Featured">
@@ -287,7 +317,7 @@ function Tile({ item, index, siteName, onOpen }: { item: GalleryItemDTO; index: 
         </span>
       )}
       <span className="absolute right-3 top-3 grid size-9 translate-y-1 place-items-center rounded-full bg-white/90 text-basalt-950 opacity-0 shadow-md transition-all duration-300 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:opacity-100">
-        <Expand className="size-4" />
+        {video ? <Play className="ml-0.5 size-4 fill-current" /> : <Expand className="size-4" />}
       </span>
       {cap && (
         <span className="absolute inset-x-0 bottom-0 translate-y-2 p-4 text-left text-sm font-medium leading-snug text-mist-50 opacity-0 transition-all duration-500 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100">
@@ -348,7 +378,7 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
     <dialog
       ref={ref}
       className="sheet"
-      aria-label="Photograph viewer"
+      aria-label="Photograph and video viewer"
       onClose={onClose}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
     >
@@ -378,7 +408,7 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
             <button type="button" onClick={onStory} className="hidden items-center gap-2 rounded-full border border-white/25 px-4 py-2 text-sm hover:bg-white/10 sm:flex">
               <Play className="size-4" /> Story
             </button>
-            <button type="button" onClick={() => setShare((s) => !s)} aria-expanded={share} className="grid size-11 place-items-center rounded-full border border-white/25 hover:bg-white/10" aria-label="Share this photograph">
+            <button type="button" onClick={() => setShare((s) => !s)} aria-expanded={share} className="grid size-11 place-items-center rounded-full border border-white/25 hover:bg-white/10" aria-label={isVideo(item) ? 'Share this video' : 'Share this photograph'}>
               <Share2 className="size-5" />
             </button>
             <button type="button" onClick={onClose} className="grid size-11 place-items-center rounded-full border border-white/25 hover:bg-white/10" aria-label="Close">
@@ -389,23 +419,29 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
 
         {share && (
           <div className="absolute right-3 top-[4.5rem] z-20 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl bg-bg p-4 text-fg shadow-2xl sm:right-5">
-            <p className="mb-3 text-sm font-medium">Share this photograph</p>
-            <ShareSheet url={url} title={cap || `${siteName}, Kapchorwa`} text="A photograph from Reberon Hotel" />
+            <p className="mb-3 text-sm font-medium">{isVideo(item) ? 'Share this video' : 'Share this photograph'}</p>
+            <ShareSheet url={url} title={cap || `${siteName}, Kapchorwa`} text={isVideo(item) ? 'A video from Reberon Hotel' : 'A photograph from Reberon Hotel'} />
           </div>
         )}
 
         <div className="relative z-10 min-h-0 flex-1">
-          <Image
-            key={item.id}
-            src={item.media.url}
-            alt={altOf(item, siteName)}
-            fill
-            sizes="100vw"
-            priority
-            className="g-viewer-img object-contain p-2 sm:p-8"
-            placeholder={item.media.lqip ? 'blur' : 'empty'}
-            blurDataURL={item.media.lqip ?? undefined}
-          />
+          {isVideo(item) ? (
+            <div className="absolute inset-0 p-2 sm:px-20 sm:py-6">
+              <ReberonVideo key={item.id} media={item.media} title={altOf(item, siteName)} autoPlay dark className="size-full rounded-xl" />
+            </div>
+          ) : (
+            <Image
+              key={item.id}
+              src={item.media.url}
+              alt={altOf(item, siteName)}
+              fill
+              sizes="100vw"
+              priority
+              className="g-viewer-img object-contain p-2 sm:p-8"
+              placeholder={item.media.lqip ? 'blur' : 'empty'}
+              blurDataURL={item.media.lqip ?? undefined}
+            />
+          )}
           {total > 1 && (
             <>
               <button type="button" onClick={() => go(-1)} className="absolute left-2 top-1/2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-black/35 backdrop-blur transition hover:bg-black/55 sm:left-5" aria-label="Previous photograph">
@@ -416,7 +452,7 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
               </button>
             </>
           )}
-          {neighbours.map((n) => (
+          {neighbours.filter((n) => !isVideo(n)).map((n) => (
             <Image key={n.id} src={n.media.url} alt="" width={16} height={16} sizes="100vw" loading="eager" className="pointer-events-none absolute size-px opacity-0" aria-hidden />
           ))}
         </div>
@@ -431,8 +467,13 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
           {total > 1 && (
             <div ref={strip} className="snap-x-strip flex gap-2 overflow-x-auto pb-1" role="listbox" aria-label="All photographs">
               {items.map((x, i) => (
-                <button key={x.id} type="button" role="option" aria-selected={i === index} onClick={() => setIndex(i)} className={cn('relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border-2 transition-all duration-300 sm:h-16 sm:w-24', i === index ? 'scale-105 border-white' : 'border-transparent opacity-50 hover:opacity-100')} aria-label={`Photograph ${i + 1}`}>
+                <button key={x.id} type="button" role="option" aria-selected={i === index} onClick={() => setIndex(i)} className={cn('relative h-14 w-20 shrink-0 overflow-hidden rounded-lg border-2 transition-all duration-300 sm:h-16 sm:w-24', i === index ? 'scale-105 border-white' : 'border-transparent opacity-50 hover:opacity-100')} aria-label={`${isVideo(x) ? 'Video' : 'Photograph'} ${i + 1}`}>
                   <Image src={x.media.url} alt="" fill sizes="96px" className="object-cover" style={objectPos(x)} placeholder={x.media.lqip ? 'blur' : 'empty'} blurDataURL={x.media.lqip ?? undefined} />
+                  {isVideo(x) && (
+                    <span className="absolute inset-0 grid place-items-center bg-black/20" aria-hidden>
+                      <Play className="size-4 fill-white text-white drop-shadow" />
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -446,6 +487,8 @@ function Viewer({ items, index, setIndex, onClose, onStory, albumName, siteName,
 /* ── story: the gallery as a short film ──────────────────────────────── */
 
 const SLIDE_MS = 6000;
+/** A video in the story plays to its end, or this long at most. */
+const STORY_VIDEO_MAX_S = 30;
 
 function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: GalleryItemDTO[]; siteName: string; bookHref: string; bookLabel: string; onClose: () => void }) {
   const reduced = useReducedMotion();
@@ -454,8 +497,10 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
   const [paused, setPaused] = useState(false);
   const [hold, setHold] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [sound, setSound] = useState(false);
   const done = idx >= items.length;
   const stopped = paused || hold || reduced || done;
+  const onVideo = !done && !!items[idx] && isVideo(items[idx]!);
 
   useEffect(() => {
     const d = ref.current;
@@ -469,7 +514,7 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
   const prev = useCallback(() => { setProgress(0); setIdx((i) => Math.max(0, i - 1)); }, []);
 
   useEffect(() => {
-    if (stopped) return;
+    if (stopped || onVideo) return; // a video keeps its own time
     let last = performance.now();
     let raf = 0;
     let p = 0;
@@ -485,7 +530,7 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [stopped, idx, items.length]);
+  }, [stopped, onVideo, idx, items.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -502,7 +547,26 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
   return (
     <dialog ref={ref} className="sheet" aria-label="Photo story" onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <div className="relative h-full overflow-hidden bg-basalt-950 text-mist-50 select-none">
-        {item && (
+        {item && onVideo && (
+          <ReberonVideo
+            key={idx}
+            media={item.media}
+            title={altOf(item, siteName)}
+            bare
+            autoPlay={!reduced}
+            muted={!sound}
+            fit="cover"
+            paused={stopped}
+            className="absolute inset-0"
+            onTime={(t, d) => {
+              const cap = Math.min(d || STORY_VIDEO_MAX_S, STORY_VIDEO_MAX_S);
+              setProgress(Math.min(1, t / cap));
+              if (t >= cap) next();
+            }}
+            onEnded={next}
+          />
+        )}
+        {item && !onVideo && (
           <div key={idx} className={cn('absolute inset-0', idx % 2 ? 'g-kb-alt' : 'g-kb')} style={{ ...focus(item), ['--dur' as string]: `${SLIDE_MS * 1.15}ms`, animationPlayState: stopped ? 'paused' : 'running' }}>
             <Image src={item.media.url} alt={altOf(item, siteName)} fill priority sizes="100vw" className="object-cover" style={objectPos(item)} placeholder={item.media.lqip ? 'blur' : 'empty'} blurDataURL={item.media.lqip ?? undefined} />
           </div>
@@ -530,6 +594,11 @@ function Story({ items, siteName, bookHref, bookLabel, onClose }: { items: Galle
           <div className="pointer-events-auto mt-4 flex items-center justify-between">
             <p className="text-sm font-medium tracking-wide">{siteName}</p>
             <div className="flex gap-2">
+              {onVideo && item?.media.video?.hasAudio && (
+                <button type="button" onClick={() => setSound((v) => !v)} className="grid size-10 place-items-center rounded-full bg-black/35 backdrop-blur hover:bg-black/55" aria-label={sound ? 'Mute' : 'Sound on'}>
+                  {sound ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                </button>
+              )}
               {!done && !reduced && (
                 <button type="button" onClick={() => setPaused((p) => !p)} className="grid size-10 place-items-center rounded-full bg-black/35 backdrop-blur hover:bg-black/55" aria-label={paused ? 'Play' : 'Pause'}>
                   {paused ? <Play className="size-4 fill-current" /> : <Pause className="size-4" />}

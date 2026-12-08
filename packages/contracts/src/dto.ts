@@ -9,9 +9,21 @@ import type {
   WaitlistStatus, ContactSource, MediaKind, MediaStatus,
 } from './enums.js';
 
+/** A converted video's files (ADR-092). The poster is the MediaRef's own image (url, lqip, sizes). */
+export interface MediaVideo {
+  durationMs: number;
+  /** Largest first; every source is H.264/AAC MP4 that starts playing before it has fully loaded. */
+  sources: { src: string; width: number; height: number; bytes: number }[];
+  /** A few silent seconds at low size, for hover previews and backgrounds */
+  preview: string | null;
+  hasAudio: boolean;
+}
+
 export interface MediaRef {
   id: string;
   kind: MediaKind;
+  /** Videos only, once converted */
+  video?: MediaVideo | null;
   url: string; // largest webp variant (pattern: …/{width}.webp) or file url for documents
   width: number | null;
   height: number | null;
@@ -342,6 +354,26 @@ export interface AdminMediaDTO extends MediaRef {
   folder: string | null;
   createdAt: string;
   usageCount?: number;
+  /** Videos: length, how far conversion has got (0–100) while converting, and why it failed */
+  durationMs?: number | null;
+  progress?: number | null;
+  error?: string | null;
+}
+
+/** A resumable video upload (ADR-092): send pieces of `chunkBytes`, in any order, again if one fails. */
+export interface MediaUploadSessionDTO {
+  uploadId: string;
+  chunkBytes: number;
+  chunks: number;
+  received: number[];
+}
+
+export interface MediaVideoSupportDTO {
+  available: boolean;
+  maxBytes: number;
+  maxSeconds: number;
+  chunkBytes: number;
+  types: string[];
 }
 
 export interface AdminPageSummaryDTO {

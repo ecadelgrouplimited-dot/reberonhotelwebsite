@@ -12,12 +12,15 @@ export type FieldDef =
   | { kind: 'number'; name: string; label: string; required?: boolean; min?: number; max?: number; help?: string }
   | { kind: 'boolean'; name: string; label: string; help?: string }
   | { kind: 'select'; name: string; label: string; options: { value: string; label: string }[]; required?: boolean }
-  | { kind: 'media'; name: string; label: string; required?: boolean; help?: string }
-  | { kind: 'mediaList'; name: string; label: string; min?: number; help?: string }
+  | { kind: 'media'; name: string; label: string; required?: boolean; help?: string; accept?: MediaAccept }
+  | { kind: 'mediaList'; name: string; label: string; min?: number; help?: string; accept?: MediaAccept }
   | { kind: 'refs'; name: string; label: string; entity: RefEntity; help?: string }
   | { kind: 'ref'; name: string; label: string; entity: RefEntity; required?: boolean; help?: string }
   | { kind: 'ctas'; name: string; label: string; max?: number }
   | { kind: 'list'; name: string; label: string; itemLabel: string; fields: FieldDef[]; max?: number };
+
+/** What a media field may hold: photos (default), videos, or either. */
+export type MediaAccept = 'image' | 'video' | 'visual';
 
 export type RefEntity = 'roomType' | 'facility' | 'destination' | 'faqGroup';
 
@@ -123,7 +126,7 @@ export const BLOCKS: BlockDefinition[] = [
       eyebrow,
       heading('Headline', true),
       { kind: 'ltext', name: 'sub', label: 'Sub-headline', multiline: true },
-      { kind: 'mediaList', name: 'media', label: 'Images (first is main; mist uses up to 3 layers)', min: 0 },
+      { kind: 'mediaList', name: 'media', label: 'Images or videos (first is main; mist uses up to 3 layers)', min: 0, accept: 'visual', help: 'A video plays silently behind the headline, looping; phones on data saver and visitors who prefer less motion see its poster.' },
       { kind: 'ctas', name: 'ctas', label: 'Buttons', max: 3 },
       { kind: 'boolean', name: 'showScrollCue', label: 'Show scroll cue' },
     ],
@@ -257,7 +260,7 @@ export const BLOCKS: BlockDefinition[] = [
   {
     type: 'gallery',
     label: 'Gallery',
-    description: 'A set of photos or drawings.',
+    description: 'A set of photos, drawings or videos.',
     icon: 'images',
     variants: [
       { value: 'book', label: 'Book flip slider' },
@@ -265,7 +268,7 @@ export const BLOCKS: BlockDefinition[] = [
       { value: 'filmstrip', label: 'Filmstrip (horizontal scroll)' },
       { value: 'masonry', label: 'Masonry' },
     ],
-    fields: [eyebrow, heading(), { kind: 'mediaList', name: 'media', label: 'Images', min: 1 }],
+    fields: [eyebrow, heading(), { kind: 'mediaList', name: 'media', label: 'Photos and videos', min: 1, accept: 'visual' }],
   },
   {
     type: 'progressTimeline',
@@ -530,7 +533,7 @@ export const BLOCKS: BlockDefinition[] = [
   {
     type: 'video',
     label: 'Video',
-    description: 'A film from YouTube, Vimeo or a video link, with a poster image.',
+    description: 'A film from the Media library, YouTube, Vimeo or a video link.',
     icon: 'play',
     variants: [
       { value: 'contained', label: 'Within the page' },
@@ -540,8 +543,9 @@ export const BLOCKS: BlockDefinition[] = [
       eyebrow,
       heading(),
       intro,
-      { kind: 'text', name: 'url', label: 'Video link', required: true, placeholder: 'https://youtu.be/… · https://vimeo.com/… · https://…/film.mp4', help: 'Plays only when the visitor presses play — nothing loads before that.' },
-      { kind: 'media', name: 'poster', label: 'Poster image', help: 'Shown before play. YouTube’s own thumbnail is used if empty.' },
+      { kind: 'media', name: 'video', label: 'Video from the Media library', accept: 'video', help: 'Upload it in Media first. Plays in our own player; nothing loads until the visitor presses play.' },
+      { kind: 'text', name: 'url', label: 'Or a video link', placeholder: 'https://youtu.be/… · https://vimeo.com/… · https://…/film.mp4', help: 'Used when no library video is chosen.' },
+      { kind: 'media', name: 'poster', label: 'Poster image', help: 'Shown before play. A library video has its own; YouTube’s thumbnail is used if empty.' },
       { kind: 'ltext', name: 'caption', label: 'Caption' },
     ],
   },

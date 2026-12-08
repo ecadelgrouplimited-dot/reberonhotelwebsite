@@ -125,3 +125,6 @@ export const del = <T = void>(path: string, body?: unknown) => api<T>(path, { me
 export const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000';
 export const MEDIA_URL = process.env.NEXT_PUBLIC_MEDIA_URL ?? 'http://localhost:4000/media';
 export const thumb = (id: string, w: 320 | 640 | 960 | 1280 = 640) => `${MEDIA_URL}/i/${id}/${w}.webp`;
+/** A library item's picture at a width: a video's poster carries `?v=` when its frame was changed (ADR-092). */
+export const posterOf = (m: { id: string; kind?: string; url: string }, w: 320 | 640 | 960 | 1280 = 640) =>
+  m.kind === 'VIDEO' && /\/i\/[^/]+\/\d+\.webp/.test(m.url) ? m.url.replace(/\/(\d+)\.webp/, `/${w}.webp`) : thumb(m.id, w);

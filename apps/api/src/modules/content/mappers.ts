@@ -11,12 +11,38 @@ export function mediaUrl(id: string, width = 1920) {
   return `${env.MEDIA_PUBLIC_URL}/i/${id}/${width}.webp`;
 }
 
+/** The stored description of a converted video (ADR-092). */
+export interface StoredVideo {
+  sources: { file: string; width: number; height: number; bytes: number }[];
+  preview: string | null;
+  hasAudio: boolean;
+  /** Set when someone picked another poster frame: the poster's address changes with it */
+  posterV?: string;
+  /** Why conversion failed (shown in the House) */
+  error?: string;
+}
+
+export function videoOf(m: Pick<MediaAsset, 'id' | 'kind' | 'status' | 'video' | 'durationMs'>): MediaRef['video'] {
+  if (m.kind !== 'VIDEO' || m.status !== 'READY' || !m.video || typeof m.video !== 'object') return null;
+  const v = m.video as unknown as StoredVideo;
+  const base = `${env.MEDIA_PUBLIC_URL}/v/${m.id}`;
+  return {
+    durationMs: m.durationMs ?? 0,
+    sources: (v.sources ?? []).map((s) => ({ src: `${base}/${s.file}`, width: s.width, height: s.height, bytes: s.bytes })),
+    preview: v.preview ? `${base}/${v.preview}` : null,
+    hasAudio: !!v.hasAudio,
+  };
+}
+
 export function toMediaRef(m: MediaAsset): MediaRef {
   const doc = m.kind === 'DOCUMENT';
   return {
     id: m.id,
     kind: m.kind,
-    url: doc ? `${env.MEDIA_PUBLIC_URL}/f/${m.id}/${encodeURIComponent(m.originalName)}` : mediaUrl(m.id),
+    ...(m.kind === 'VIDEO' ? { video: videoOf(m) } : {}),
+    url: doc
+      ? `${env.MEDIA_PUBLIC_URL}/f/${m.id}/${encodeURIComponent(m.originalName)}`
+      : mediaUrl(m.id) + (m.kind === 'VIDEO' && (m.video as StoredVideo | null)?.posterV ? `?v=${(m.video as unknown as StoredVideo).posterV}` : ''),
     width: m.width,
     height: m.height,
     alt: lt(m.alt),

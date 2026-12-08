@@ -45,7 +45,7 @@ export class PublicGalleryController {
         readText(this.prisma),
         this.prisma.galleryAlbum.findMany({ where: { isVisible: true }, orderBy: { order: 'asc' } }),
         this.prisma.galleryItem.findMany({
-          where: { isVisible: true, media: { deletedAt: null, status: 'READY', kind: 'IMAGE' } },
+          where: { isVisible: true, media: { deletedAt: null, status: 'READY', kind: { in: ['IMAGE', 'VIDEO'] } } },
           include: { media: true },
           orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
         }),
@@ -102,14 +102,14 @@ export class GalleryAdminController {
   async add(@Body(new ZodPipe(zGalleryAddInput)) body: z.infer<typeof zGalleryAddInput>, @CurrentUser() user: AuthUser, @Req() req: Request) {
     if (body.albumId && !(await this.prisma.galleryAlbum.findUnique({ where: { id: body.albumId } }))) throw notFound('Album');
     const ids = [...new Set(body.mediaIds)];
-    const media = await this.prisma.mediaAsset.findMany({ where: { id: { in: ids }, deletedAt: null, kind: 'IMAGE' }, select: { id: true } });
+    const media = await this.prisma.mediaAsset.findMany({ where: { id: { in: ids }, deletedAt: null, kind: { in: ['IMAGE', 'VIDEO'] } }, select: { id: true } });
     const have = new Set((await this.prisma.galleryItem.findMany({ where: { mediaId: { in: ids } }, select: { mediaId: true } })).map((r) => r.mediaId));
     const fresh = ids.filter((id) => media.some((m) => m.id === id) && !have.has(id));
     if (!fresh.length) return { added: 0, skipped: ids.length };
     const last = await this.prisma.galleryItem.aggregate({ _max: { order: true } });
     const start = (last._max.order ?? -1) + 1;
     await this.prisma.galleryItem.createMany({ data: fresh.map((mediaId, i) => ({ mediaId, albumId: body.albumId ?? null, order: start + i })) });
-    await this.ops.done(user, req, 'gallery.add', 'GalleryItem', fresh[0]!, `Added ${fresh.length} photo${fresh.length > 1 ? 's' : ''} to the gallery`, TAGS);
+    await this.ops.done(user, req, 'gallery.add', 'GalleryItem', fresh[0]!, `Added ${fresh.length} photo${fresh.length > 1 ? 's or videos' : ' or video'} to the gallery`, TAGS);
     return { added: fresh.length, skipped: ids.length - fresh.length };
   }
 
@@ -117,7 +117,7 @@ export class GalleryAdminController {
   @Get('library')
   @Requires('content:read')
   async library(): Promise<GalleryLibraryDTO> {
-    const where = { deletedAt: null, kind: 'IMAGE', status: 'READY', galleryItems: { none: {} } } as const;
+    const where = { deletedAt: null, kind: { in: ['IMAGE', 'VIDEO'] as ('IMAGE' | 'VIDEO')[] }, status: 'READY' as const, galleryItems: { none: {} } };
     const [real, drawings] = await Promise.all([
       this.prisma.mediaAsset.count({ where: { ...where, isRendering: false } }),
       this.prisma.mediaAsset.count({ where: { ...where, isRendering: true } }),
@@ -132,7 +132,7 @@ export class GalleryAdminController {
   async importLibrary(@Body(new ZodPipe(zGalleryImportInput)) body: z.infer<typeof zGalleryImportInput>, @CurrentUser() user: AuthUser, @Req() req: Request) {
     if (body.albumId && !(await this.prisma.galleryAlbum.findUnique({ where: { id: body.albumId } }))) throw notFound('Album');
     const rows = await this.prisma.mediaAsset.findMany({
-      where: { deletedAt: null, kind: 'IMAGE', status: 'READY', galleryItems: { none: {} }, ...(body.includeDrawings ? {} : { isRendering: false }) },
+      where: { deletedAt: null, kind: { in: ['IMAGE', 'VIDEO'] }, status: 'READY', galleryItems: { none: {} }, ...(body.includeDrawings ? {} : { isRendering: false }) },
       select: { id: true },
       orderBy: [{ originalName: 'asc' }, { createdAt: 'asc' }],
       take: 1000,
@@ -141,7 +141,7 @@ export class GalleryAdminController {
     const last = await this.prisma.galleryItem.aggregate({ _max: { order: true } });
     const start = (last._max.order ?? -1) + 1;
     await this.prisma.galleryItem.createMany({ data: rows.map((r, i) => ({ mediaId: r.id, albumId: body.albumId ?? null, order: start + i })), skipDuplicates: true });
-    await this.ops.done(user, req, 'gallery.import', 'GalleryItem', rows[0]!.id, `Imported ${rows.length} photographs from the Media library into the gallery`, TAGS);
+    await this.ops.done(user, req, 'gallery.import', 'GalleryItem', rows[0]!.id, `Imported ${rows.length} photographs and videos from the Media library into the gallery`, TAGS);
     return { added: rows.length };
   }
 

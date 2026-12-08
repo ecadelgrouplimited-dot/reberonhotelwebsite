@@ -9,7 +9,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Check, Copy, ExternalLink, Eye, EyeOff, FolderPlus, GripVertical, ImagePlus, Images, Library, Pencil, Sparkles, Star, Trash2, Type, X } from 'lucide-react';
 import type { AdminGalleryAlbumDTO, AdminGalleryDTO, AdminGalleryItemDTO, GalleryLibraryDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
-import { ApiError, WEB_URL, del, get, patch, post, put, thumb } from '@/lib/api';
+import { ApiError, WEB_URL, del, get, patch, post, put, posterOf } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { PageHeader, Pill, Skeleton } from '@/components/ui/bits';
 import { useConfirm } from '@/components/ui/confirm';
 import { MediaPicker } from '@/components/media/media-picker';
+import { HoverPreview, ReberonVideo, formatDuration, isPlayable } from '@/components/media/video-player';
 
 const KEY = ['gallery'];
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -158,7 +159,7 @@ export function GalleryManager() {
           {write && (
             <div className="flex flex-wrap justify-center gap-2">
               {total > 0 && <Button variant="primary" size="lg" icon={<Library className="size-4" />} loading={importAll.isPending} onClick={() => void doImport()}>Import all {total} real photographs</Button>}
-              <Button size="lg" icon={<ImagePlus className="size-4" />} onClick={() => setPicker(true)}>Choose or upload photos</Button>
+              <Button size="lg" icon={<ImagePlus className="size-4" />} onClick={() => setPicker(true)}>Choose or upload photos and videos</Button>
             </div>
           )}
         </div>
@@ -196,7 +197,7 @@ export function GalleryManager() {
         </div>
       )}
 
-      <MediaPicker open={picker} onClose={() => setPicker(false)} multiple onPick={(ids) => ids.length && add.mutate(ids)} />
+      <MediaPicker open={picker} onClose={() => setPicker(false)} multiple accept="visual" onPick={(ids) => ids.length && add.mutate(ids)} />
       {editing && <ItemDialog item={editing} albums={albums} onClose={() => setEditId(null)} onSaved={refresh} onRemove={() => bulk.mutate({ ids: [editing.id], remove: true }, { onSuccess: () => setEditId(null) })} />}
       {albumEdit && <AlbumDialog album={albumEdit === 'new' ? null : albumEdit} onClose={() => setAlbumEdit(null)} onSaved={(id) => { refresh(); if (id) setAlbum(id); }} onDeleted={() => { setAlbum('all'); refresh(); }} />}
       {textOpen && data && <TextDialog text={data.text} onClose={() => setTextOpen(false)} onSaved={refresh} />}
@@ -212,11 +213,19 @@ function TileCard({ item, albums, selected, selecting, write, onSelect, onOpen, 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: !write });
   const cap = capOf(item);
   const album = albums.find((a) => a.id === item.albumId);
+  const [hover, setHover] = useState(false);
+  const video = item.media.kind === 'VIDEO';
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={cn('group relative', isDragging && 'z-10 opacity-90')}>
       <div className={cn('relative overflow-hidden rounded-xl border bg-surface-2 ring-offset-2 ring-offset-bg transition', selected ? 'ring-2 ring-accent' : 'border-line', !item.isVisible && 'opacity-55')}>
-        <button type="button" onClick={onOpen} className="block aspect-[4/3] w-full" style={{ background: item.media.dominantColor ?? undefined }} aria-label={cap || 'Edit photo'}>
-          {item.ready ? <img src={thumb(item.media.id, 640)} alt="" loading="lazy" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center text-[11px] text-fg-subtle">Processing…</span>}
+        <button type="button" onClick={onOpen} onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: item.media.dominantColor ?? undefined }} aria-label={cap || (video ? 'Edit video' : 'Edit photo')}>
+          {item.ready ? <img src={posterOf(item.media, 640)} alt="" loading="lazy" className="size-full object-cover transition duration-500 group-hover:scale-[1.04]" /> : <span className="grid size-full place-items-center text-[11px] text-fg-subtle">{video ? 'Converting… (shows on the website when ready)' : 'Processing…'}</span>}
+          {isPlayable(item.media) && <HoverPreview media={item.media} active={hover} />}
+          {video && item.ready && (
+            <span className="pointer-events-none absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10.5px] font-semibold tabular text-white">
+              ▶ {formatDuration(item.media.video?.durationMs ?? 0)}
+            </span>
+          )}
         </button>
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-1.5">
           {write ? (
@@ -258,7 +267,7 @@ function ItemDialog({ item, albums, onClose, onSaved, onRemove }: { item: AdminG
     onError: (e) => toast.error(errText(e, 'Could not save')),
   });
   return (
-    <Dialog open onClose={onClose} size="lg" title="This photograph"
+    <Dialog open onClose={onClose} size="lg" title={item.media.kind === 'VIDEO' ? 'This video' : 'This photograph'}
       footer={<>
         {write && <Button variant="ghost" className="mr-auto text-danger" icon={<Trash2 className="size-3.5" />} onClick={onRemove}>Take out of gallery</Button>}
         <Button variant="ghost" onClick={onClose}>Close</Button>
@@ -266,10 +275,16 @@ function ItemDialog({ item, albums, onClose, onSaved, onRemove }: { item: AdminG
       </>}>
       <fieldset disabled={!write} className="grid gap-5 sm:grid-cols-[1.2fr_1fr]">
         <div className="overflow-hidden rounded-xl bg-surface-2" style={{ background: item.media.dominantColor ?? undefined }}>
-          {item.ready ? <img src={thumb(item.media.id, 960)} alt="" className="max-h-[60vh] w-full object-contain" /> : <p className="grid h-60 place-items-center text-[12px] text-fg-subtle">Still processing…</p>}
+          {isPlayable(item.media) ? (
+            <ReberonVideo media={item.media} dark className="aspect-video w-full" />
+          ) : item.ready ? (
+            <img src={posterOf(item.media, 960)} alt="" className="max-h-[60vh] w-full object-contain" />
+          ) : (
+            <p className="grid h-60 place-items-center text-[12px] text-fg-subtle">Still processing…</p>
+          )}
         </div>
         <div className="grid content-start gap-4">
-          <label className="grid gap-1.5 text-[12.5px] font-medium">Words under the photograph
+          <label className="grid gap-1.5 text-[12.5px] font-medium">Words under the {item.media.kind === 'VIDEO' ? 'video' : 'photograph'}
             <textarea className="input min-h-24" maxLength={160} placeholder="e.g. Breakfast on the terrace, Mount Elgon behind" value={caption} onChange={(e) => setCaption(e.target.value)} />
             <span className="text-[11.5px] font-normal text-fg-subtle">Shown on hover and in the viewer. Leave empty for no words.</span>
           </label>

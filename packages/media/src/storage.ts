@@ -17,6 +17,8 @@ export interface StorageDriver {
   get(key: string): Promise<Buffer>;
   remove(prefix: string): Promise<void>;
   publicUrl(key: string): string;
+  /** A real file path for tools that need one (ffmpeg). Local storage only. */
+  localPath?(key: string): string;
 }
 
 /** Local-disk driver for development. Files under `{root}/public/*` are served by the api at MEDIA_PUBLIC_URL. */
@@ -27,6 +29,9 @@ export class LocalStorage implements StorageDriver {
     private readonly baseUrl = process.env.MEDIA_PUBLIC_URL ?? 'http://localhost:4000/media',
   ) {
     this.root = isAbsolute(dir) ? dir : resolve(repoRoot(), dir);
+  }
+  localPath(key: string) {
+    return this.path(key);
   }
   private path(key: string) {
     const p = resolve(this.root, key);
@@ -59,4 +64,9 @@ export const mediaKeys = {
   original: (id: string, ext: string) => `originals/${id}.${ext}`,
   variant: (id: string, width: number) => `public/i/${id}/${width}.webp`,
   file: (id: string, name: string) => `public/f/${id}/${name}`,
+  /** Converted video files: public/v/{id}/{720|1080|…}.mp4 and preview.mp4 */
+  video: (id: string, file: string) => `public/v/${id}/${file}`,
+  /** Pieces of a resumable upload while it arrives */
+  uploadPart: (uploadId: string, index: number) => `tmp/uploads/${uploadId}/${String(index).padStart(5, '0')}`,
+  uploadDir: (uploadId: string) => `tmp/uploads/${uploadId}`,
 };

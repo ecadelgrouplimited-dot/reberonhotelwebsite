@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { MediaRef } from '@reberon/contracts';
 import { t } from '@reberon/contracts/text';
 import { cleanMediaCaption } from '@/lib/media-clean';
+import { ReberonVideo, isPlayable } from '@/components/ui/video-player';
 
 /** Accessible lightbox: keyboard arrows, swipe, Escape; triggers are the gallery tiles. */
 export function Lightbox({ items, children }: { items: MediaRef[]; children: (open: (i: number) => void) => ReactNode }) {
@@ -37,7 +38,7 @@ export function Lightbox({ items, children }: { items: MediaRef[]; children: (op
   return (
     <>
       {children(open)}
-      <dialog ref={ref} className="sheet" onClose={close} aria-label="Photo viewer">
+      <dialog ref={ref} className="sheet" onClose={close} aria-label="Photo and video viewer">
         <div
           className="flex h-full flex-col bg-basalt-950/95 text-mist-50"
           onTouchStart={(e) => (touch.current = e.touches[0]?.clientX ?? null)}
@@ -55,7 +56,12 @@ export function Lightbox({ items, children }: { items: MediaRef[]; children: (op
             </button>
           </div>
           <div className="relative flex-1">
-            {m && (
+            {m && isPlayable(m) && (
+              <div className="absolute inset-0 px-2 pb-2 sm:px-20">
+                <ReberonVideo key={m.id} media={m} title={cleanMediaCaption(t(m.caption), t(m.alt)) ?? 'Video'} autoPlay dark className="size-full rounded-xl" />
+              </div>
+            )}
+            {m && !isPlayable(m) && (
               <Image key={m.id} src={m.url} alt={t(m.alt)} fill sizes="100vw" className="fade-up object-contain" style={{ ['--d' as string]: '0s' }} placeholder={m.lqip ? 'blur' : 'empty'} blurDataURL={m.lqip ?? undefined} />
             )}
             <button type="button" onClick={() => go(-1)} className="absolute left-3 top-1/2 grid size-12 -translate-y-1/2 place-items-center rounded-full bg-white/10 backdrop-blur hover:bg-white/20" aria-label="Previous">

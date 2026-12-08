@@ -336,6 +336,19 @@ export const zMediaPatch = z.object({
   folder: z.string().max(80).nullable().optional(),
 });
 
+/** Start a resumable video upload (ADR-092). */
+export const zMediaUploadStart = z.object({
+  name: z.string().trim().min(1).max(200),
+  type: z.string().max(80),
+  bytes: z.number().int().positive(),
+  folder: z.string().max(80).nullable().optional(),
+  alt: z.string().max(400).optional(),
+  isRendering: z.boolean().optional(),
+});
+
+/** Use the frame at this moment of a video as its poster. */
+export const zMediaPosterInput = z.object({ atMs: z.number().int().min(0).max(24 * 3_600_000) });
+
 /* ---------- Inbox & waitlist ---------- */
 
 export const zConversationPatch = z.object({
