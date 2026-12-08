@@ -778,6 +778,63 @@ describe('barcodes: scan and sell, scan to receive and count (ADR-057)', () => {
   });
 });
 
+describe('POS stock limits, removed items and old tickets (ADR-091)', () => {
+  test('a stock-tracked item cannot be sold past zero; a sold item is removed from the menu, not "sold out"; old tickets clear', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const sku = `TEST-ST-${Date.now().toString(36).toUpperCase()}`;
+    const inv = await owner.post('/admin/inventory/items', { sku, name: 'TEST Juice', category: 'BEVERAGE', department: 'BAR', unit: 'BOTTLE', onHand: 2 });
+    assert.equal(inv.status, 201, JSON.stringify(inv.body));
+    const outlets = (await owner.get('/admin/pos/outlets')).body as { id: string; code: string; categories: { id: string; items: { id: string }[] }[] }[];
+    const bar = outlets.find((o) => o.code === 'BAR') ?? outlets[0]!;
+    const pos = await owner.post('/admin/pos/items', { categoryId: bar.categories[0]!.id, sku: `${sku}-POS`, name: 'TEST Juice', priceMinorUGX: '4000', inventoryItemId: inv.body.id });
+    assert.equal(pos.status, 201, JSON.stringify(pos.body));
+    const posId = pos.body.id as string;
+    const order = (qty: number) => owner.post('/admin/pos/orders', { outletId: bar.id, paymentMethod: 'CASH', currency: 'UGX', items: [{ itemId: posId, quantity: qty }] });
+    const bills: string[] = [];
+    try {
+      const tooMany = await order(3);
+      assert.equal(tooMany.status, 400);
+      assert.match(tooMany.body.detail, /Not enough in stock: TEST Juice/);
+      const ok = await order(2);
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      bills.push(ok.body.id);
+      const none = await order(1);
+      assert.equal(none.status, 400, 'nothing left');
+      // A round on the open bill is checked too.
+      const round = await owner.post(`/admin/pos/orders/${ok.body.id}/items`, { items: [{ itemId: posId, quantity: 1 }] });
+      assert.equal(round.status, 400, "a round past the stock is refused too");
+
+      // Old tickets: a manager marks them served; the bill stays open.
+      const ticketIds = (ok.body.tickets as { id: string }[]).map((t) => t.id);
+      assert.ok(ticketIds.length >= 1);
+      const desk = await as('desk@reberonhotel.com');
+      assert.equal((await desk.post('/admin/pos/tickets/clear', { ids: ticketIds })).status, 403);
+      const cleared = await owner.post('/admin/pos/tickets/clear', { ids: ticketIds });
+      assert.ok([200, 201].includes(cleared.status), JSON.stringify(cleared.body));
+      assert.equal(cleared.body.cleared, ticketIds.length);
+      const bill = ((await owner.get('/admin/pos/orders')).body as { id: string; isSettled: boolean; tickets: { status: string }[] }[]).find((o) => o.id === ok.body.id)!;
+      assert.equal(bill.isSettled, false);
+      assert.ok(bill.tickets.every((t) => t.status === 'COMPLETED'));
+
+      // Deleting an item that was sold removes it from the menu (kept for the bills), and it can be put back.
+      const del = await owner.del(`/admin/pos/items/${posId}`);
+      assert.equal(del.status, 200, JSON.stringify(del.body));
+      assert.equal(del.body.archived, true);
+      const onMenu = () =>
+        owner.get('/admin/pos/outlets').then((r) => (r.body as { categories: { items: { id: string }[] }[] }[]).some((o) => o.categories.some((c) => c.items.some((i) => i.id === posId))));
+      assert.equal(await onMenu(), false);
+      const removed = (await owner.get('/admin/pos/items/removed')).body as { id: string; bills: number }[];
+      assert.equal(removed.find((r) => r.id === posId)?.bills, 1);
+      const back = await owner.post(`/admin/pos/items/${posId}/restore`);
+      assert.ok([200, 201].includes(back.status), JSON.stringify(back.body));
+      assert.equal(await onMenu(), true);
+    } finally {
+      for (const id of bills) await owner.patch(`/admin/pos/orders/${id}/status`, { status: 'CANCELLED' });
+      await owner.del(`/admin/pos/items/${posId}`);
+    }
+  });
+});
+
 describe('booking price calendar (ADR-058)', () => {
   test('one entry per night, never in the past, bounded, filterable by room and party', async () => {
     const c = new Client();

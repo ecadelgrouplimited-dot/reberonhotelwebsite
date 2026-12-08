@@ -126,7 +126,7 @@ export class StockService {
 
   async menu(): Promise<MenuRecipeDTO[]> {
     const items = await this.prisma.posItem.findMany({
-      where: { clubService: null },
+      where: { clubService: null, archivedAt: null },
       include: { category: { include: { outlet: true } }, recipe: { include: { inventoryItem: true } } },
       orderBy: [{ category: { outlet: { name: 'asc' } } }, { category: { sortOrder: 'asc' } }, { name: 'asc' }],
     });

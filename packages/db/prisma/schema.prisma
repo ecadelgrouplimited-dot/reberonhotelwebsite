@@ -1675,6 +1675,8 @@ model PosCategory {
   sortOrder Int      @default(0)
   isActive  Boolean  @default(true)
   isSeed    Boolean  @default(false)
+  /// Removed from the menu but kept: some of its items are on past bills
+  archivedAt DateTime?
 
   outlet PosOutlet @relation(fields: [outletId], references: [id], onDelete: Cascade)
   items  PosItem[]
@@ -1698,6 +1700,8 @@ model PosItem {
   /// How long the package lasts, in days (1 = day pass)
   clubDays        Int?
   isSeed          Boolean  @default(false)
+  /// Removed from the menu (deleted) but kept because past bills name it. Never "sold out".
+  archivedAt      DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

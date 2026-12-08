@@ -43,6 +43,21 @@ export interface PosTicketDTO {
 }
 
 export const zPosTicketStatusInput = z.object({ status: z.enum(['PENDING', 'PREPARING', 'READY', 'COMPLETED']) });
+/** Clear old kitchen tickets from the board at once (marked served; the bills are untouched). */
+export const zPosTicketsClearInput = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) });
+
+/** A menu item removed from the menu but kept, because past bills name it. */
+export interface PosRemovedItemDTO {
+  id: string;
+  name: string;
+  sku: string;
+  outletName: string;
+  categoryName: string;
+  priceMinorUGX: string;
+  archivedAt: string;
+  /** How many bill lines name it */
+  bills: number;
+}
 
 export interface PosPaymentPartDTO {
   method: PosPaymentMethod;

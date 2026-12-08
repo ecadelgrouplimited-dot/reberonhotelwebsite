@@ -49,7 +49,7 @@ export interface PosOrderForSlip {
  * Kitchen/bar ticket or bill. `last`: only the last N items (time-ordered ids) — the ticket
  * for items just added to an open order.
  */
-export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null; ticket?: { seq: number; round: number } } = {}): SlipDTO {
+export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null; ticket?: { seq: number; round: number; createdAt?: Date } } = {}): SlipDTO {
   const paid = Boolean(o.documentId || o.folioLineId);
   const items = [...o.items].sort((a, b) => (a.id < b.id ? -1 : 1));
   const shown = opts.last && opts.last > 0 && opts.last < items.length ? items.slice(-opts.last) : items;
@@ -64,7 +64,9 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
       { t: 'rule' },
       { t: 'text', text: where, align: 'center', bold: true, big: true },
       { t: 'row', left: 'Bill', right: o.orderNumber },
-      { t: 'row', left: 'Time', right: stamp(new Date()) },
+      // When it was ordered (this round), and when this copy came out — a reprint says so.
+      { t: 'row', left: 'Ordered', right: stamp(opts.ticket?.createdAt ?? o.createdAt) },
+      { t: 'row', left: 'Printed', right: stamp(new Date()) },
       { t: 'row', left: 'Served by', right: o.servedByName || 'Staff' },
       { t: 'rule' },
     );
@@ -85,7 +87,9 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
     { t: 'rule' },
     { t: 'text', text: where, align: 'center', bold: true },
     { t: 'row', left: 'Bill', right: o.orderNumber },
-    { t: 'row', left: 'Time', right: stamp(o.settledAt ?? o.createdAt) },
+    { t: 'row', left: 'Opened', right: stamp(o.createdAt) },
+    ...(o.settledAt ? [{ t: 'row' as const, left: 'Paid', right: stamp(o.settledAt) }] : []),
+    { t: 'row', left: 'Printed', right: stamp(new Date()) },
     { t: 'row', left: 'Guest', right: o.customerName || 'Walk-in' },
     { t: 'row', left: 'Served by', right: o.servedByName || 'Staff' },
     { t: 'rule' },

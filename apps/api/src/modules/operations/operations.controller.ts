@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { zDrawerOpenInput, zPosTicketStatusInput } from '@reberon/contracts';
+import { zDrawerOpenInput, zPosTicketStatusInput, zPosTicketsClearInput } from '@reberon/contracts';
 import {
   zAppendPosOrderItemsInput,
   zAdjustStockCountInput,
@@ -89,8 +89,8 @@ export class OperationsController {
 
   @Get('pos/orders')
   @Requires('pos:operate')
-  orders(@Query('outletId') outletId?: string, @Query('status') status?: string) {
-    return this.ops.orders({ outletId, status });
+  orders(@Query('outletId') outletId?: string, @Query('status') status?: string, @Query('day') day?: string) {
+    return this.ops.orders({ outletId, status, day });
   }
 
   @Post('pos/orders')
@@ -152,6 +152,14 @@ export class OperationsController {
   @Requires('pos:operate')
   ticketStatus(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zPosTicketStatusInput)) body: z.infer<typeof zPosTicketStatusInput>, @CurrentUser() user: AuthUser) {
     return this.ops.updateTicketStatus(id, body.status, user);
+  }
+
+  /** Clear many old kitchen tickets off the board at once (marked served). Managers only. */
+  @Post('pos/tickets/clear')
+  @HttpCode(200)
+  @Requires('pos:manage')
+  clearTickets(@Body(new ZodPipe(zPosTicketsClearInput)) body: z.infer<typeof zPosTicketsClearInput>, @CurrentUser() user: AuthUser) {
+    return this.ops.clearTickets(body.ids, user);
   }
 
   /** Every opening of a desktop till's cash drawer is recorded here (queued while offline). */
@@ -224,6 +232,20 @@ export class OperationsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.ops.toggleItem(id, body, user);
+  }
+
+  /** Items removed from the menu but kept for the past bills that name them. */
+  @Get('pos/items/removed')
+  @Requires('pos:manage')
+  removedItems() {
+    return this.ops.removedItems();
+  }
+
+  @Post('pos/items/:id/restore')
+  @HttpCode(200)
+  @Requires('pos:manage')
+  restoreItem(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.ops.restoreItem(id, user);
   }
 
   @Delete('pos/items/:id')

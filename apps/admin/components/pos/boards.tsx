@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Ban,
   BellRing,
@@ -13,7 +13,10 @@ import {
   PlusCircle,
   Printer,
   Receipt,
+  Search,
+  Trash2,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import type { PosOrderDTO, PosOrderStatus, PosOutletDTO, PosTicketDTO } from '@reberon/contracts';
 import { money } from '@/lib/money';
@@ -58,6 +61,23 @@ export interface KitchenCard {
   ticket: PosTicketDTO;
 }
 
+const kampalaDay = (iso: string | number) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date(iso));
+/** "Tue 9 Dec, 14:05" — every ticket and bill says when it was made, not only how long ago. */
+export const stamp = (iso: string | null) =>
+  iso
+    ? new Intl.DateTimeFormat('en-GB', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Africa/Kampala',
+      }).format(new Date(iso))
+    : '';
+
+type DayFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'OLDER';
+
 const clock = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(new Date(iso)) : '');
 
 /**
@@ -72,6 +92,8 @@ export function KitchenBoard({
   onAdvance,
   onAddItems,
   busyId,
+  onClear,
+  clearing = false,
 }: {
   cards: KitchenCard[];
   outlets: PosOutletDTO[];
@@ -81,11 +103,42 @@ export function KitchenBoard({
   /** Add a round (a drink, a plate…) to this bill from this screen */
   onAddItems: (o: PosOrderDTO) => void;
   busyId: string | null;
+  /** Managers: mark these tickets served without cooking them (left-over tickets from earlier days). */
+  onClear?: (ticketIds: string[]) => void;
+  clearing?: boolean;
 }) {
   const [outletId, setOutletId] = useState('ALL');
-  const shown = cards
-    .filter((c) => outletId === 'ALL' || c.ticket.outletId === outletId)
+  const [day, setDay] = useState<DayFilter>('ALL');
+  const [q, setQ] = useState('');
+  const [item, setItem] = useState<string | null>(null);
+  const today = kampalaDay(now);
+  const yesterday = kampalaDay(now - 86_400_000);
+  const dayOf = (c: KitchenCard): Exclude<DayFilter, 'ALL'> => {
+    const d = kampalaDay(c.ticket.createdAt);
+    return d === today ? 'TODAY' : d === yesterday ? 'YESTERDAY' : 'OLDER';
+  };
+  const linesOf = (c: KitchenCard) => c.order.items.filter((it) => c.ticket.itemIds.includes(it.id));
+  const byStation = cards.filter((c) => outletId === 'ALL' || c.ticket.outletId === outletId);
+  const byDay = byStation.filter((c) => day === 'ALL' || dayOf(c) === day);
+  const needle = q.trim().toLowerCase();
+  const bySearch = needle
+    ? byDay.filter((c) =>
+        [c.order.tableOrRoom, c.order.orderNumber, c.order.servedByName, c.order.customerName, `kot ${c.ticket.seq}`, ...linesOf(c).map((l) => l.itemName)]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(needle)),
+      )
+    : byDay;
+  // How many of each item the visible tickets ask for — "12 × Rolex" — and a tap shows only those.
+  const itemTotals = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of bySearch) for (const l of linesOf(c)) map.set(l.itemName, (map.get(l.itemName) ?? 0) + l.quantity);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [bySearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = bySearch
+    .filter((c) => !item || linesOf(c).some((l) => l.itemName === item))
     .sort((a, b) => Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt));
+  const dayCount = (d: DayFilter) => byStation.filter((c) => d === 'ALL' || dayOf(c) === d).length;
+  const stale = byStation.filter((c) => dayOf(c) !== 'TODAY');
 
   return (
     <div className="space-y-3">
@@ -111,6 +164,80 @@ export function KitchenBoard({
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="relative min-w-48 flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Item, table, bill or waiter…"
+            className="h-8 w-full rounded-lg border border-line bg-surface pl-8 pr-7 text-[12.5px] outline-none focus:border-fg"
+            aria-label="Search tickets"
+          />
+          {q && (
+            <button type="button" onClick={() => setQ('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-subtle hover:text-fg" aria-label="Clear search">
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+        <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[12px] font-semibold">
+          {(
+            [
+              ['ALL', 'All'],
+              ['TODAY', 'Today'],
+              ['YESTERDAY', 'Yesterday'],
+              ['OLDER', 'Older'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDay(id)}
+              className={cn('rounded-md px-2.5 py-1 transition', day === id ? 'bg-fg text-bg' : 'text-fg-muted hover:text-fg')}
+            >
+              {label} <span className="tabular opacity-70">{dayCount(id)}</span>
+            </button>
+          ))}
+        </div>
+        {onClear && stale.length > 0 && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="ml-auto"
+            loading={clearing}
+            icon={<Trash2 className="size-3.5" />}
+            onClick={() => onClear(stale.map((c) => c.ticket.id))}
+            title="Tickets from before today are almost always already served. Mark them served so the board shows only today's work. Bills are not touched."
+          >
+            Clear {stale.length} old ticket{stale.length === 1 ? '' : 's'}
+          </Button>
+        )}
+      </div>
+
+      {itemTotals.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">To make</span>
+          {itemTotals.slice(0, 16).map(([name, qty]) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => setItem(item === name ? null : name)}
+              className={cn(
+                'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition',
+                item === name ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-fg-muted hover:text-fg',
+              )}
+            >
+              <span className="font-mono font-bold tabular">{qty}×</span> {name}
+            </button>
+          ))}
+          {item && (
+            <button type="button" onClick={() => setItem(null)} className="text-[11.5px] font-semibold text-fg-subtle underline hover:text-fg">
+              Show all
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-3 md:grid-cols-3">
         {COLUMNS.map((col) => {
           const list = shown.filter((c) => c.ticket.status === col.status);
@@ -125,7 +252,7 @@ export function KitchenBoard({
               </header>
               {list.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-line px-3 py-8 text-center text-[12px] text-fg-subtle">
-                  {col.status === 'PENDING' ? 'No new tickets — kitchen is calm.' : 'Nothing here.'}
+                  {needle || item || day !== 'ALL' ? 'No tickets match.' : col.status === 'PENDING' ? 'No new tickets — kitchen is calm.' : 'Nothing here.'}
                 </p>
               ) : (
                 <div className="grid gap-2">
@@ -141,6 +268,12 @@ export function KitchenBoard({
                               {o.tableOrRoom || 'Counter'}
                               <span className="rounded-md bg-fg px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-bg">KOT {t.seq}</span>
                               {t.round > 1 && <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-bold text-accent">Round {t.round}</span>}
+                            </p>
+                            <p
+                              className={cn('text-[11px] font-semibold', dayOf({ order: o, ticket: t }) === 'TODAY' ? 'text-fg-muted' : 'text-warning')}
+                              title="When this ticket was ordered (Kampala time)"
+                            >
+                              {stamp(t.createdAt)}
                             </p>
                             <p className="truncate text-[11px] text-fg-subtle">
                               {o.orderNumber} · {t.outletName} · {o.servedByName || 'Staff'}
@@ -252,6 +385,10 @@ export function BillCard({
           <p className="truncate text-[15px] font-extrabold leading-tight">{o.tableOrRoom || 'Counter'}</p>
           <p className="truncate text-[11.5px] text-fg-muted">
             {o.customerName || 'Walk-in'} · {o.servedByName || 'Staff'}
+          </p>
+          <p className="truncate text-[11px] text-fg-subtle" title="Opened · paid (Kampala time)">
+            {stamp(o.createdAt)}
+            {o.settledAt && ` · paid ${kampalaDay(o.settledAt) === kampalaDay(o.createdAt) ? clock(o.settledAt) : stamp(o.settledAt)}`}
           </p>
         </div>
         {open ? (

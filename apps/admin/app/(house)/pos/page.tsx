@@ -31,13 +31,19 @@ import {
   Wine,
   X,
   Split as SplitIcon,
+  List as ListIcon,
+  PackageX,
+  Archive,
+  RotateCcw,
   type LucideIcon,
 } from 'lucide-react';
+import { useRouter as useNavRouter } from 'next/navigation';
 import type {
   CurrencyCode,
   PosInHouseGuestDTO,
   PosItemDTO,
   PosOrderDTO,
+  PosRemovedItemDTO,
   PosOrderStatus,
   PosOutletDTO,
   PosOutletType,
@@ -53,6 +59,7 @@ import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Empty, Kbd, Pill, Skeleton } from '@/components/ui/bits';
 import { useConfirm } from '@/components/ui/confirm';
+import { Dialog } from '@/components/ui/dialog';
 import { DeleteConfirmDialog } from '@/components/ui/delete-dialog';
 import { SelectInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
@@ -114,6 +121,8 @@ export default function PosPage() {
   const qc = useQueryClient();
   const me = useMe();
   const can = useCan();
+  const navRouter = useNavRouter();
+  const canStock = can('inventory:manage');
   const confirm = useConfirm();
   const canDeleteRecords = can('records:delete');
   const canManageTables = can('pos:manage');
@@ -152,6 +161,17 @@ export default function PosPage() {
   const [billFilter, setBillFilter] = useState<BillFilter>('OPEN');
   const [myFilter, setMyFilter] = useState<BillFilter>('PAID');
   const [billLayout, setBillLayout] = useState<'CARDS' | 'TABLE'>('CARDS');
+  // The menu as tiles or as a compact list — each till remembers its own choice.
+  const [menuLayout, setMenuLayoutState] = useState<'CARDS' | 'LIST'>('CARDS');
+  useEffect(() => {
+    if (localStorage.getItem('rb.pos.menuLayout') === 'LIST') setMenuLayoutState('LIST');
+  }, []);
+  const setMenuLayout = (v: 'CARDS' | 'LIST') => {
+    setMenuLayoutState(v);
+    localStorage.setItem('rb.pos.menuLayout', v);
+  };
+  const [billDay, setBillDay] = useState('');
+  const [removedOpen, setRemovedOpen] = useState(false);
   const [orderSearch, setOrderSearch] = useState('');
 
   // Dialogs
@@ -181,11 +201,33 @@ export default function PosPage() {
   const { data: outlets, isLoading } = useQuery({
     queryKey: ['pos', 'outlets'],
     queryFn: () => get<PosOutletDTO[]>('/pos/outlets'),
+    // Stock counts change as other tills sell: keep them fresh.
+    refetchInterval: 30_000,
   });
   const { data: orders, isLoading: ordersLoading } = useQuery({
     queryKey: ['pos', 'orders'],
     queryFn: () => get<PosOrderDTO[]>('/pos/orders'),
     refetchInterval: 10_000,
+  });
+  // Bills of one chosen day (any day, however old) for the Bills tab.
+  const { data: dayOrders, isLoading: dayLoading } = useQuery({
+    queryKey: ['pos', 'orders', 'day', billDay],
+    queryFn: () => get<PosOrderDTO[]>(`/pos/orders?day=${billDay}`),
+    enabled: !!billDay,
+  });
+  const { data: removedItems } = useQuery({
+    queryKey: ['pos', 'removed-items'],
+    queryFn: () => get<PosRemovedItemDTO[]>('/pos/items/removed'),
+    enabled: removedOpen,
+  });
+  const restoreItem = useMutation({
+    mutationFn: (id: string) => post(`/pos/items/${id}/restore`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pos', 'outlets'] });
+      qc.invalidateQueries({ queryKey: ['pos', 'removed-items'] });
+      toast.success('Back on the menu');
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not put it back'),
   });
   const { data: inHouseGuests } = useQuery({
     queryKey: ['pos', 'in-house-guests'],
@@ -446,6 +488,33 @@ export default function PosPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [view, checkout, cart.length, editingOpenOrder, targetOpenOrder]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── Stock (ADR-091) ──
+  // A menu item tied to a stock item sells only what the store holds. Editing a bill, its own lines
+  // were already taken from the store, so they count as available again.
+  const stockLimit = (item: PosItemDTO): number | null => {
+    const live = menuById.get(item.id)?.stockOnHand ?? item.stockOnHand;
+    if (live == null) return null;
+    const already = editingOpenOrder ? editingOpenOrder.items.filter((l) => l.itemId === item.id).reduce((a, l) => a + l.quantity, 0) : 0;
+    return live + already;
+  };
+  const adjustStock = (item: PosItemDTO) => {
+    const st = stockItems?.find((x) => x.id === item.inventoryItemId);
+    navRouter.push(`/inventory?q=${encodeURIComponent(st?.name ?? item.name)}`);
+  };
+  const stockAllows = (item: PosItemDTO, wanted: number): boolean => {
+    const limit = stockLimit(item);
+    if (limit == null || wanted <= limit) return true;
+    toast.error(limit <= 0 ? `${item.name} is out of stock` : `Only ${limit} ${item.name} left in stock`, {
+      id: `stock-${item.id}`,
+      description: canStock
+        ? 'If more has arrived, adjust the stock first (count it or record the delivery), then sell.'
+        : 'If more has arrived, ask a manager to adjust the stock in Inventory before selling it.',
+      duration: 8000,
+      ...(canStock ? { action: { label: 'Adjust stock', onClick: () => adjustStock(item) } } : {}),
+    });
+    return false;
+  };
+
   // ── Cart handlers ──
   const addToCart = (item: PosItemDTO, qty = 1): boolean => {
     if (!item.isAvailable) {
@@ -456,6 +525,8 @@ export default function PosPage() {
       toast.error(`${item.name} has no ${currency} price`);
       return false;
     }
+    const inCart = cart.find((c) => c.item.id === item.id)?.quantity ?? 0;
+    if (!stockAllows(item, inCart + qty)) return false;
     setCart((prev) => {
       const idx = prev.findIndex((x) => x.item.id === item.id);
       if (idx < 0) return [...prev, { item, quantity: qty, notes: '' }];
@@ -531,12 +602,17 @@ export default function PosPage() {
     enabled: !kitchenScreen && view !== 'KITCHEN' && !itemDialog && !settleOrder && !shiftOpen && !catOpen,
   });
 
-  const updateQty = (itemId: string, delta: number) =>
+  const updateQty = (itemId: string, delta: number) => {
+    if (delta > 0) {
+      const line = cart.find((c) => c.item.id === itemId);
+      if (line && !stockAllows(line.item, line.quantity + delta)) return;
+    }
     setCart((prev) =>
       prev
         .map((l) => (l.item.id === itemId ? { ...l, quantity: l.quantity + delta } : l))
         .filter((l) => l.quantity > 0),
     );
+  };
 
   const setLineNote = (itemId: string, notes: string) =>
     setCart((prev) => prev.map((l) => (l.item.id === itemId ? { ...l, notes } : l)));
@@ -782,6 +858,26 @@ export default function PosPage() {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update the ticket'),
   });
 
+  const clearTickets = useMutation({
+    mutationFn: (ids: string[]) => post<{ cleared: number }>('/pos/tickets/clear', { ids }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['pos', 'orders'] });
+      qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
+      toast.success(`${r?.cleared ?? 'Old'} ticket${r?.cleared === 1 ? '' : 's'} marked served`, {
+        description: 'Their bills are unchanged; unpaid ones are still in Bills.',
+      });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not clear the tickets'),
+  });
+  const askClearTickets = async (ids: string[]) => {
+    const ok = await confirm({
+      title: `Clear ${ids.length} old ticket${ids.length === 1 ? '' : 's'}?`,
+      body: 'Tickets from before today are marked served and leave the kitchen board. Bills, payments and stock are not changed, and the clear is recorded in the audit log.',
+      confirm: 'Mark served',
+    });
+    if (ok) clearTickets.mutate(ids);
+  };
+
   const toggleAvailability = useMutation({
     mutationFn: ({ id, isAvailable }: { id: string; isAvailable: boolean }) => patch(`/pos/items/${id}`, { isAvailable }),
     onSuccess: (_r, v) => {
@@ -792,12 +888,17 @@ export default function PosPage() {
   });
 
   const deleteMenuItem = useMutation({
-    mutationFn: (id: string) => del(`/pos/items/${id}`),
-    onSuccess: () => {
+    mutationFn: (id: string) => del<{ deleted: boolean; archived?: boolean; bills?: number }>(`/pos/items/${id}`),
+    onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['pos', 'outlets'] });
+      qc.invalidateQueries({ queryKey: ['pos', 'removed-items'] });
       setItemDialog(null);
       setDeletingMenuItem(null);
-      toast.success('Menu item removed');
+      if (r?.archived)
+        toast.success('Removed from the menu', {
+          description: `It is on ${r.bills ?? 'some'} past bill line${r.bills === 1 ? '' : 's'}, so it is kept for those records — but it no longer shows anywhere on the POS. Find it under Removed items.`,
+        });
+      else toast.success('Menu item deleted');
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not remove the item'),
   });
@@ -828,8 +929,9 @@ export default function PosPage() {
   };
 
   const bills = useMemo(() => {
-    let list =
-      billFilter === 'OPEN' ? openTabs : billFilter === 'PAID' ? paidToday : (orders ?? []);
+    let list = billDay
+      ? (dayOrders ?? [])
+      : billFilter === 'OPEN' ? openTabs : billFilter === 'PAID' ? paidToday : (orders ?? []);
     const q = orderSearch.trim().toLowerCase();
     if (q) {
       list = list.filter(
@@ -842,7 +944,7 @@ export default function PosPage() {
       );
     }
     return list;
-  }, [orders, openTabs, paidToday, billFilter, orderSearch]);
+  }, [orders, openTabs, paidToday, billFilter, orderSearch, billDay, dayOrders]);
 
   const modes: { id: View; label: string; icon: LucideIcon; count?: number; hot?: boolean }[] = [
     { id: 'SELL', label: 'Sell', icon: ShoppingBag, count: cart.length ? itemCount : undefined },
@@ -1011,6 +1113,8 @@ export default function PosPage() {
             busyId={ticketStatus.isPending ? (ticketStatus.variables?.id ?? null) : null}
             onAdvance={(id, status) => ticketStatus.mutate({ id, status })}
             onAddItems={startRound}
+            onClear={canManageTables ? askClearTickets : undefined}
+            clearing={clearTickets.isPending}
           />
           </div>
         )
@@ -1140,16 +1244,42 @@ export default function PosPage() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setBillFilter(id)}
+                  onClick={() => {
+                    setBillFilter(id);
+                    setBillDay('');
+                  }}
                   className={cn(
                     'rounded-md px-3 py-1.5 transition',
-                    billFilter === id ? 'bg-fg text-bg' : 'text-fg-muted hover:text-fg',
+                    billFilter === id && !billDay ? 'bg-fg text-bg' : 'text-fg-muted hover:text-fg',
                   )}
                 >
                   {label}
                 </button>
               ))}
             </div>
+            <label
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg border bg-surface px-2 text-[12px] font-semibold',
+                billDay ? 'border-fg' : 'border-line text-fg-muted',
+              )}
+              title="Every bill opened or paid on one day — any day, however long ago"
+            >
+              <Clock className="size-3.5" />
+              <span className="hidden sm:inline">{billDay ? 'Day' : 'Pick a day'}</span>
+              <input
+                type="date"
+                value={billDay}
+                max={today}
+                onChange={(e) => setBillDay(e.target.value)}
+                className="bg-transparent text-[12px] outline-none"
+                aria-label="Bills of one day"
+              />
+              {billDay && (
+                <button type="button" onClick={() => setBillDay('')} className="rounded p-0.5 hover:bg-surface-2" aria-label="Clear the day">
+                  <X className="size-3" />
+                </button>
+              )}
+            </label>
             <div className="flex items-center gap-2">
               <label className="relative w-60 max-w-[60vw]">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
@@ -1167,13 +1297,13 @@ export default function PosPage() {
             </div>
           </div>
 
-          {ordersLoading ? (
+          {ordersLoading || (billDay && dayLoading) ? (
             <Skeleton className="h-64" />
           ) : !bills.length ? (
             <div className="card">
               <Empty
                 icon={<Receipt className="size-5" />}
-                title={billFilter === 'OPEN' ? 'No bills waiting — every table is settled' : 'No bills match'}
+                title={billDay ? 'No bills on that day' : billFilter === 'OPEN' ? 'No bills waiting — every table is settled' : 'No bills match'}
                 body={billFilter === 'OPEN' ? 'Held bills appear here until the guest pays.' : undefined}
                 action={
                   <Button variant="primary" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setView('SELL')}>
@@ -1330,6 +1460,9 @@ export default function PosPage() {
                   <strong className="text-fg">Editing {currentOutlet?.name}.</strong> Tap an item to change it, or mark it sold out.
                 </span>
                 <div className="flex gap-1.5">
+                  <Button size="sm" variant="ghost" icon={<Archive className="size-3.5" />} onClick={() => setRemovedOpen(true)} title="Items deleted from the menu but kept for past bills">
+                    Removed items
+                  </Button>
                   <Button size="sm" variant="secondary" icon={<FolderPlus className="size-3.5" />} onClick={() => setCatOpen(true)}>
                     Category
                   </Button>
@@ -1400,6 +1533,12 @@ export default function PosPage() {
                   </CatChip>
                 ))}
               </div>
+              {!manage && (
+                <div className="hidden shrink-0 rounded-lg border border-line bg-surface-2 p-0.5 sm:inline-flex" title="Show the menu as tiles or as a list">
+                  <IconToggle active={menuLayout === 'CARDS'} onClick={() => setMenuLayout('CARDS')} icon={LayoutGrid} label="Cards" />
+                  <IconToggle active={menuLayout === 'LIST'} onClick={() => setMenuLayout('LIST')} icon={ListIcon} label="List" />
+                </div>
+              )}
             </div>
 
             {popular.length > 0 && !search && selectedCat === 'ALL' && !manage && (
@@ -1440,32 +1579,105 @@ export default function PosPage() {
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+              <div
+                className={cn(
+                  menuLayout === 'LIST' && !manage
+                    ? 'card divide-y divide-line overflow-hidden'
+                    : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5',
+                )}
+              >
                 {visibleItems.map((it) => {
                   const qty = cart.find((c) => c.item.id === it.id)?.quantity ?? 0;
                   const price = unitPrice(it, currency);
+                  const limit = stockLimit(it);
+                  // Stock-tracked and none left (beyond what is already on this ticket): it can't be sold
+                  // until someone adjusts the stock. Not "sold out" — the store count says zero.
+                  const out = limit != null && limit - qty <= 0;
                   const blocked = !it.isAvailable || price === null;
-                  const lowStock = it.stockOnHand != null && it.stockOnHand <= 5;
+                  const lowStock = limit != null && limit <= 5;
+                  const outHint = `No ${it.name} left in the store count. ${canStock ? 'If more has arrived, adjust the stock in Inventory first.' : 'If more has arrived, ask a manager to adjust the stock.'}`;
+                  const stockBadge = it.stockOnHand != null && (
+                    <span
+                      className={cn(
+                        'rounded px-1 font-mono font-semibold',
+                        out ? 'bg-rose-500/15 text-danger' : lowStock && 'bg-amber-500/15 text-warning',
+                      )}
+                    >
+                      {Math.max(0, (limit ?? 0) - qty)} left
+                    </span>
+                  );
+                  if (menuLayout === 'LIST' && !manage)
+                    return (
+                      <button
+                        key={it.id}
+                        type="button"
+                        disabled={blocked}
+                        onClick={() => addToCart(it)}
+                        title={out ? outHint : undefined}
+                        className={cn(
+                          'group relative flex w-full items-center gap-3 px-3 text-left transition hover:bg-surface-2/60 disabled:cursor-not-allowed',
+                          till ? 'min-h-14 py-2.5' : 'min-h-11 py-1.5',
+                          qty > 0 && 'bg-accent/5',
+                          (blocked || out) && 'opacity-60',
+                        )}
+                      >
+                        <span className={cn('h-7 w-1 shrink-0 rounded-full', it.dot)} />
+                        <span className="min-w-0 flex-1">
+                          <span className={cn('block truncate font-semibold', till ? 'text-[15px]' : 'text-[13px]')}>{it.name}</span>
+                          {it.description && <span className="block truncate text-[11px] text-fg-muted">{it.description}</span>}
+                        </span>
+                        {!it.isAvailable ? (
+                          <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-white">Sold out</span>
+                        ) : out ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-bold uppercase text-danger">
+                            <PackageX className="size-3" /> Out of stock
+                          </span>
+                        ) : null}
+                        <span className="hidden items-center gap-2 whitespace-nowrap text-[11px] text-fg-subtle sm:flex">
+                          {it.prepMinutes ? (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Clock className="size-3" />
+                              {it.prepMinutes}m
+                            </span>
+                          ) : null}
+                          {stockBadge}
+                        </span>
+                        <span className={cn('w-24 shrink-0 text-right font-mono font-bold tabular', till ? 'text-[15px]' : 'text-[13px]')}>
+                          {price === null ? <span className="text-[10.5px] font-semibold text-fg-subtle">No {currency}</span> : money(price, currency)}
+                        </span>
+                        <span
+                          className={cn(
+                            'grid size-7 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold',
+                            qty > 0 ? 'bg-accent text-white' : 'border border-line text-fg-subtle group-hover:border-accent group-hover:text-accent',
+                          )}
+                        >
+                          {qty > 0 ? qty : <Plus className="size-3.5" />}
+                        </span>
+                      </button>
+                    );
                   return (
                     <div key={it.id} className="relative">
                       <button
                         type="button"
                         disabled={blocked && !manage}
                         onClick={() => (manage ? setItemDialog({ item: it }) : addToCart(it))}
+                        title={out && !manage ? outHint : undefined}
                         className={cn(
                           'group relative flex h-full min-h-[82px] w-full flex-col justify-between overflow-hidden rounded-xl border bg-surface p-2.5 pl-3.5 text-left shadow-2xs transition active:scale-[0.97]',
                           till && 'min-h-[108px] p-3.5 pl-4',
                           'hover:border-line-strong hover:shadow-md disabled:cursor-not-allowed',
                           qty > 0 ? 'border-accent ring-1 ring-accent' : 'border-line',
-                          blocked && 'opacity-55',
+                          (blocked || (out && !manage)) && 'opacity-55',
                           manage && 'border-dashed',
                         )}
                       >
                         <span className={cn('absolute inset-y-0 left-0 w-1', it.dot)} />
                         <span>
                           <span className={cn('line-clamp-2 font-semibold leading-snug', till ? 'text-[15px]' : 'text-[12.5px]')}>{it.name}</span>
-                          {it.description && (
-                            <span className="mt-0.5 line-clamp-1 text-[10.5px] text-fg-muted">{it.description}</span>
+                          {out && !manage ? (
+                            <span className="mt-0.5 line-clamp-1 text-[10.5px] font-semibold text-danger">Adjust stock to sell</span>
+                          ) : (
+                            it.description && <span className="mt-0.5 line-clamp-1 text-[10.5px] text-fg-muted">{it.description}</span>
                           )}
                         </span>
                         <span className="mt-1.5 flex flex-wrap items-end justify-between gap-x-2 gap-y-0.5">
@@ -1479,17 +1691,20 @@ export default function PosPage() {
                                 {it.prepMinutes}m
                               </span>
                             ) : null}
-                            {it.stockOnHand != null && (
-                              <span className={cn('rounded px-1 font-mono font-semibold', lowStock && 'bg-amber-500/15 text-warning')}>
-                                {it.stockOnHand} left
-                              </span>
-                            )}
+                            {stockBadge}
                           </span>
                         </span>
-                        {!it.isAvailable && (
+                        {!it.isAvailable ? (
                           <span className="absolute right-2 top-2 rounded bg-rose-600 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-white">
                             Sold out
                           </span>
+                        ) : (
+                          out &&
+                          !manage && (
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-danger">
+                              <PackageX className="size-3" /> Out of stock
+                            </span>
+                          )
                         )}
                         {manage && (
                           <span className="absolute right-2 top-2 hidden rounded bg-fg p-1 text-bg group-hover:block">
@@ -1509,6 +1724,7 @@ export default function PosPage() {
                         <button
                           type="button"
                           onClick={() => toggleAvailability.mutate({ id: it.id, isAvailable: !it.isAvailable })}
+                          title={it.isAvailable ? 'Hide it for now (e.g. the kitchen ran out). To take it off the menu for good, open it and Delete.' : 'Back on sale'}
                           className={cn(
                             'absolute bottom-2 right-2 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition',
                             it.isAvailable
@@ -1984,6 +2200,42 @@ export default function PosPage() {
         manager={canManageTables}
       />
 
+      {removedOpen && (
+        <Dialog
+          open
+          onClose={() => setRemovedOpen(false)}
+          title="Removed from the menu"
+          description="Items deleted while past bills name them. They never show on the POS; the bills keep their names. Put one back if it was removed by mistake."
+          footer={
+            <Button variant="secondary" onClick={() => setRemovedOpen(false)}>
+              Close
+            </Button>
+          }
+        >
+          {!removedItems ? (
+            <Skeleton className="h-40" />
+          ) : removedItems.length === 0 ? (
+            <Empty icon={<Archive className="size-5" />} title="Nothing removed" body="Deleted menu items that were on bills appear here." />
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {removedItems.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold">{r.name}</p>
+                    <p className="truncate text-[11px] text-fg-subtle">
+                      {r.outletName} · {r.categoryName} · on {r.bills} bill line{r.bills === 1 ? '' : 's'} · removed {dateTime(r.archivedAt)}
+                    </p>
+                  </div>
+                  <span className="font-mono text-[12px] text-fg-muted">{money(r.priceMinorUGX, 'UGX')}</span>
+                  <Button size="sm" variant="secondary" icon={<RotateCcw className="size-3.5" />} loading={restoreItem.isPending && restoreItem.variables === r.id} onClick={() => restoreItem.mutate(r.id)}>
+                    Put back
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Dialog>
+      )}
       {deletingMenuItem && (
         <DeleteConfirmDialog
           open
@@ -1992,7 +2244,7 @@ export default function PosPage() {
           title={`Delete ${deletingMenuItem.name}?`}
           itemName={`${deletingMenuItem.name} (${deletingMenuItem.sku})`}
           itemType="POS menu item"
-          warning="It disappears from every POS screen. If it was ever sold it is disabled instead, so past sales reports stay intact."
+          warning="It disappears from every POS screen. If it is on past bills it is kept for them (under Removed items, where it can be put back), never shown as sold out."
           requireMatch="DELETE"
           loading={deleteMenuItem.isPending}
         />

@@ -110,6 +110,11 @@ export default function InventoryPage() {
   const [deptFilter, setDeptFilter] = useState<string>('ALL');
   const [stockStatusFilter, setStockStatusFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
+  // Opened from the POS ("Adjust stock"): start with that item found.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setSearch(q);
+  }, []);
 
   const [selectedItem, setSelectedItem] = useState<InventoryItemDTO | null>(null);
   const [editingItem, setEditingItem] = useState<InventoryItemDTO | null>(null);

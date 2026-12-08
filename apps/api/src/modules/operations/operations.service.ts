@@ -19,6 +19,7 @@ import type {
   StoreLocationDTO,
   PosInHouseGuestDTO,
   PosOrderDTO,
+  PosRemovedItemDTO,
   PosOutletDTO,
   PosStaffDTO,
   PosTableDTO,
@@ -134,8 +135,9 @@ export class OperationsService {
         orderBy: { createdAt: 'asc' },
         include: {
           categories: {
+            where: { archivedAt: null },
             orderBy: { sortOrder: 'asc' },
-            include: { items: { orderBy: { name: 'asc' }, include: { barcodes: { orderBy: { createdAt: 'asc' } } } } },
+            include: { items: { where: { archivedAt: null }, orderBy: { name: 'asc' }, include: { barcodes: { orderBy: { createdAt: 'asc' } } } } },
           },
         },
       }),
@@ -180,8 +182,23 @@ export class OperationsService {
   }
 
   /** Every open bill, plus anything opened or paid in the last 7 days. */
-  async orders(q: { outletId?: string; status?: string } = {}): Promise<PosOrderDTO[]> {
+  async orders(q: { outletId?: string; status?: string; day?: string } = {}): Promise<PosOrderDTO[]> {
     const since = new Date(Date.now() - 7 * 86_400_000);
+    // One business day (Kampala): every bill opened or paid that day, however long ago.
+    if (q.day && /^\d{4}-\d{2}-\d{2}$/.test(q.day)) {
+      const from = new Date(`${q.day}T00:00:00+03:00`);
+      const to = new Date(from.getTime() + 86_400_000);
+      const rows = await this.prisma.posOrder.findMany({
+        where: {
+          ...(q.outletId ? { outletId: q.outletId } : {}),
+          OR: [{ createdAt: { gte: from, lt: to } }, { settledAt: { gte: from, lt: to } }],
+        },
+        include: ORDER_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        take: 1000,
+      });
+      return rows.map((r) => this.mapOrder(r));
+    }
     const rows = await this.prisma.posOrder.findMany({
       where: {
         ...(q.outletId ? { outletId: q.outletId } : {}),
@@ -502,6 +519,34 @@ export class OperationsService {
     return items.map((i) => ({ ...i, barcodes: i.barcodes.map(barcodeDto) }));
   }
 
+  /**
+   * A menu item tied to a stock item can't be sold past what the store holds: either the count is
+   * wrong (someone must adjust it) or the sale is. Nothing is rung up when this refuses.
+   */
+  private async assertInStock(lines: { inventoryItemId: string | null; quantity: number; itemName: string }[]) {
+    const need = new Map<string, { qty: number; names: Set<string> }>();
+    for (const l of lines) {
+      if (!l.inventoryItemId || l.quantity <= 0) continue;
+      const n = need.get(l.inventoryItemId) ?? { qty: 0, names: new Set<string>() };
+      n.qty += l.quantity;
+      n.names.add(l.itemName);
+      need.set(l.inventoryItemId, n);
+    }
+    if (!need.size) return;
+    const stock = await this.prisma.inventoryItem.findMany({ where: { id: { in: [...need.keys()] } }, select: { id: true, name: true, onHand: true } });
+    const short = stock.filter((st) => need.get(st.id)!.qty > st.onHand);
+    if (!short.length) return;
+    const what = short
+      .map((st) => {
+        const n = need.get(st.id)!;
+        return `${[...n.names].join(' / ')}: ${st.onHand <= 0 ? 'none' : `only ${st.onHand}`} left, ${n.qty} asked`;
+      })
+      .join('; ');
+    throw badRequest(
+      `Not enough in stock: ${what}. If more has arrived, a manager must adjust the stock first (Inventory → the item → Count stock or Record movement), then sell.`,
+    );
+  }
+
   async createOrder(input: z.infer<typeof zCreatePosOrderInput>, actor: AuthUser): Promise<PosOrderDTO> {
     // Paid now but in parts: ring it up as an open bill, then settle it with the split (one path for
     // receipts and room charges), keeping the status a paid order gets (the kitchen still cooks it).
@@ -548,6 +593,7 @@ export class OperationsService {
         inventoryItemId: dbIt.inventoryItemId,
       };
     });
+    await this.assertInStock(orderLines);
 
     const discount = BigInt(input.discountMinor || '0');
     const total = subtotal > discount ? subtotal - discount : 0n;
@@ -766,6 +812,7 @@ export class OperationsService {
         stockDepartment: dbIt.category.outlet.type,
       };
     });
+    await this.assertInStock(newLines);
 
     const nextSubtotal = existing.subtotalMinor + addedSubtotal;
     const nextTotal = nextSubtotal > existing.discountMinor ? nextSubtotal - existing.discountMinor : 0n;
@@ -1068,6 +1115,14 @@ export class OperationsService {
         }
       }
       const allInvIds = new Set([...oldQtyByInv.keys(), ...newQtyByInv.keys()]);
+      // Only what the edit adds has to come from the store (the rest was taken when it was rung up).
+      await this.assertInStock(
+        [...newQtyByInv].map(([invId, q]) => ({
+          inventoryItemId: invId,
+          quantity: q - (oldQtyByInv.get(invId) ?? 0),
+          itemName: replacementLines!.find((l) => l.inventoryItemId === invId)?.itemName ?? 'Item',
+        })),
+      );
       for (const invId of allInvIds) {
         const prevQty = oldQtyByInv.get(invId) ?? 0;
         const nextQty = newQtyByInv.get(invId) ?? 0;
@@ -1387,7 +1442,9 @@ export class OperationsService {
 
   async createItem(input: z.infer<typeof zCreatePosItemInput>, actor: AuthUser) {
     const existingSku = await this.prisma.posItem.findUnique({ where: { sku: input.sku.toUpperCase() } });
-    if (existingSku) throw badRequest(`Menu SKU "${input.sku}" already exists`);
+    if (existingSku && !existingSku.archivedAt) throw badRequest(`Menu SKU "${input.sku}" already exists`);
+    // A removed item keeps its row for old bills; it gives up its SKU to the new one.
+    if (existingSku) await this.prisma.posItem.update({ where: { id: existingSku.id }, data: { sku: `${existingSku.sku}~${existingSku.id.slice(-6)}` } });
     const item = await this.prisma.$transaction(async (tx) => {
       const created = await tx.posItem.create({
         data: {
@@ -1470,9 +1527,20 @@ export class OperationsService {
     });
     if (!item) throw notFound('POS Menu Item');
     if (item._count.orderItems > 0) {
-      // Soft-disable if historical orders reference it
-      await this.prisma.posItem.update({ where: { id }, data: { isAvailable: false } });
-      return { deleted: false, archived: true };
+      // Past bills name it, so the row stays for them — but it leaves the menu. It is never shown as
+      // "sold out", which would suggest the hotel still stocks it. Its barcodes are freed.
+      await this.prisma.$transaction([
+        this.prisma.posItem.update({ where: { id }, data: { archivedAt: new Date(), isAvailable: false } }),
+        this.prisma.productBarcode.deleteMany({ where: { posItemId: id } }),
+      ]);
+      await this.audit.record({
+        actor,
+        action: 'pos.item.remove',
+        entityType: 'PosItem',
+        entityId: id,
+        summary: `Removed ${item.name} (${item.sku}) from the menu (kept for ${item._count.orderItems} past bill line${item._count.orderItems === 1 ? '' : 's'})`,
+      });
+      return { deleted: false, archived: true, bills: item._count.orderItems };
     }
     await this.prisma.posItem.delete({ where: { id } });
     await this.audit.record({
@@ -1485,15 +1553,81 @@ export class OperationsService {
     return { deleted: true };
   }
 
+  /** Menu items removed from the menu (kept for the bills that name them), newest first. */
+  async removedItems(): Promise<PosRemovedItemDTO[]> {
+    const rows = await this.prisma.posItem.findMany({
+      where: { archivedAt: { not: null } },
+      orderBy: { archivedAt: 'desc' },
+      take: 300,
+      include: { category: { include: { outlet: { select: { name: true } } } }, _count: { select: { orderItems: true } } },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      sku: r.sku.replace(/~[0-9a-f]{6}$/, ''),
+      outletName: r.category.outlet.name,
+      categoryName: r.category.name,
+      priceMinorUGX: r.priceMinorUGX.toString(),
+      archivedAt: r.archivedAt!.toISOString(),
+      bills: r._count.orderItems,
+    }));
+  }
+
+  /** Put a removed item back on the menu (its category too, if that was removed with it). */
+  async restoreItem(id: string, actor: AuthUser) {
+    const item = await this.prisma.posItem.findUnique({ where: { id }, include: { category: true } });
+    if (!item) throw notFound('POS Menu Item');
+    if (!item.archivedAt) return { ok: true };
+    const sku = item.sku.replace(/~[0-9a-f]{6}$/, '');
+    const taken = sku !== item.sku && (await this.prisma.posItem.findUnique({ where: { sku } }));
+    await this.prisma.$transaction([
+      this.prisma.posItem.update({ where: { id }, data: { archivedAt: null, isAvailable: true, ...(taken ? {} : { sku }) } }),
+      ...(item.category.archivedAt ? [this.prisma.posCategory.update({ where: { id: item.categoryId }, data: { archivedAt: null } })] : []),
+    ]);
+    await this.audit.record({ actor, action: 'pos.item.restore', entityType: 'PosItem', entityId: id, summary: `Put ${item.name} back on the menu` });
+    return { ok: true };
+  }
+
+  /** Clear old kitchen tickets off the board: marked served by whoever clears them. Bills are untouched. */
+  async clearTickets(ids: string[], actor: AuthUser) {
+    const tickets = await this.prisma.posTicket.findMany({
+      where: { id: { in: ids }, status: { in: ['PENDING', 'PREPARING', 'READY'] } },
+      select: { id: true, orderId: true },
+    });
+    if (!tickets.length) return { cleared: 0 };
+    const now = new Date();
+    await this.prisma.posTicket.updateMany({
+      where: { id: { in: tickets.map((t) => t.id) } },
+      data: { status: 'COMPLETED', servedAt: now, servedByName: actor.name },
+    });
+    const orders = [...new Set(tickets.map((t) => t.orderId))];
+    for (const o of orders) await this.syncOrderStatus(o);
+    await this.audit.record({
+      actor,
+      action: 'pos.ticket.clear',
+      entityType: 'PosTicket',
+      entityId: tickets[0]!.id,
+      summary: `Cleared ${tickets.length} kitchen ticket${tickets.length === 1 ? '' : 's'} from the board (${orders.length} bill${orders.length === 1 ? '' : 's'}), marked served`,
+    });
+    return { cleared: tickets.length };
+  }
+
   async deletePosCategory(id: string, actor: AuthUser) {
     if (!has(actor, 'records:delete')) throw forbidden('You are not allowed to delete menu categories');
     const cat = await this.prisma.posCategory.findUnique({
       where: { id },
-      include: { _count: { select: { items: true } } },
+      include: { items: { select: { archivedAt: true } } },
     });
     if (!cat) throw notFound('POS Category');
-    if (cat._count.items > 0) {
-      throw badRequest(`Cannot delete category "${cat.name}" because it contains ${cat._count.items} menu items. Please remove or reassign the items first.`);
+    const live = cat.items.filter((i) => !i.archivedAt).length;
+    if (live > 0) {
+      throw badRequest(`Cannot delete category "${cat.name}" because it contains ${live} menu item${live === 1 ? '' : 's'}. Please remove or move the items first.`);
+    }
+    if (cat.items.length > 0) {
+      // Only removed items are left, kept for past bills: the category leaves the menu with them.
+      await this.prisma.posCategory.update({ where: { id }, data: { archivedAt: new Date() } });
+      await this.audit.record({ actor, action: 'pos.category.remove', entityType: 'PosCategory', entityId: id, summary: `Removed POS category ${cat.name} from the menu` });
+      return { deleted: false, archived: true };
     }
     await this.prisma.posCategory.delete({ where: { id } });
     await this.audit.record({
@@ -1513,7 +1647,7 @@ export class OperationsService {
     // A kitchen ticket prints only its own lines, on its own station's printer. Items just added
     // (`last`) that all went on one ticket print as that ticket.
     let order = found;
-    let ticket: { seq: number; round: number } | undefined;
+    let ticket: { seq: number; round: number; createdAt: Date } | undefined;
     if (kind === 'KOT') {
       let tid = ticketId;
       if (!tid && last) {
@@ -1526,7 +1660,7 @@ export class OperationsService {
       if (t) {
         const outlet = await this.prisma.posOutlet.findUniqueOrThrow({ where: { id: t.outletId } });
         order = { ...found, outlet, items: found.items.filter((i) => i.ticketId === t.id) };
-        ticket = { seq: t.seq, round: t.round };
+        ticket = { seq: t.seq, round: t.round, createdAt: t.createdAt };
         last = undefined;
       }
     }
@@ -1580,13 +1714,8 @@ export class OperationsService {
         .replace(/"/g, '&quot;');
     const fmtMoney = (minor: bigint, curr: string) =>
       `${curr} ${Number(minor).toLocaleString('en-UG')}`;
-    const timeStr = new Intl.DateTimeFormat('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Africa/Kampala',
-    }).format(order.createdAt);
+    const stampOf = (d: Date) =>
+      new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(d);
 
     const isKot = kind === 'KOT';
     const isPaid = Boolean(order.documentId || order.folioLineId);
@@ -1625,7 +1754,11 @@ export class OperationsService {
       .join('');
     const meta = [
       ['Bill', order.orderNumber],
-      ['Time', timeStr],
+      // A KOT carries its own round's time; a bill when it was opened and paid. Both say when printed.
+      ...(isKot
+        ? [['Ordered', stampOf(tk?.createdAt ?? order.createdAt)]]
+        : [['Opened', stampOf(order.createdAt)], ...(order.settledAt ? [['Paid', stampOf(order.settledAt)]] : [])]),
+      ['Printed', stampOf(new Date())],
       ['Guest', order.customerName || 'Walk-in Guest'],
       ['Server', order.servedByName || 'Staff'],
     ];
@@ -1694,7 +1827,7 @@ export class OperationsService {
   async healthClubDashboard(): Promise<HealthClubDashboardDTO> {
     const [packageRows, memberships, accessLogs, visitCounts] = await Promise.all([
       this.prisma.posItem.findMany({
-        where: { clubDays: { not: null }, category: { outlet: { type: 'HEALTH_CLUB' } } },
+        where: { clubDays: { not: null }, archivedAt: null, category: { outlet: { type: 'HEALTH_CLUB' } } },
         include: { category: { select: { name: true } } },
         orderBy: [{ clubDays: 'asc' }, { name: 'asc' }],
       }),
