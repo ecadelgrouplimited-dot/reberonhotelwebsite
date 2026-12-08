@@ -16,22 +16,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Loader2, Maximize, Minimize, Pause, PictureInPicture2, Play, RotateCcw, Settings2, Volume1, Volume2, VolumeX } from 'lucide-react';
 import type { MediaRef } from '@reberon/contracts';
 import { cn } from '@/lib/cn';
+import { formatDuration } from '@/lib/video-media';
+
+// Server components import these from '@/lib/video-media' directly (a client file can't lend them functions).
+export { formatDuration, isPlayable } from '@/lib/video-media';
 
 type Source = NonNullable<MediaRef['video']>['sources'][number];
 
-export const formatDuration = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-};
 const clock = (sec: number) => formatDuration((Number.isFinite(sec) ? sec : 0) * 1000);
 const label = (s: Source) => `${Math.min(s.width, s.height)}p`;
 
-/** A converted video that can play (a video still converting has no sources yet). */
-export const isPlayable = (m: MediaRef | null | undefined): m is MediaRef & { video: NonNullable<MediaRef['video']> } =>
-  !!m && m.kind === 'VIDEO' && !!m.video && m.video.sources.length > 0;
 
 function slowNetwork() {
   const c = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;

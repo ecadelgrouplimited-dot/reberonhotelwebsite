@@ -1,7 +1,8 @@
 import type { LText } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { SectionHeading } from '@/components/ui/section-heading';
-import { ReberonVideo, isPlayable } from '@/components/ui/video-player';
+import { ReberonVideo } from '@/components/ui/video-player';
+import { isPlayable } from '@/lib/video-media';
 import { cn } from '@/lib/cn';
 import { parseVideo } from '@/lib/video';
 import { VideoPlayer } from './video-player';

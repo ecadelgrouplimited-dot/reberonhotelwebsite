@@ -5,7 +5,8 @@ import { Words } from '@/components/ui/words';
 import { CtaButton } from '@/components/site/cta-button';
 import { resolveCta } from '@/lib/cta';
 import { cn } from '@/lib/cn';
-import { ReberonVideo, isPlayable } from '@/components/ui/video-player';
+import { ReberonVideo } from '@/components/ui/video-player';
+import { isPlayable } from '@/lib/video-media';
 import { HeroSlides } from './hero-slides';
 import type { BlockProps } from './types';
 
