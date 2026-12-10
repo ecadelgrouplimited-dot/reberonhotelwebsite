@@ -32,7 +32,8 @@ class Client {
       else this.cookies.set(k!, v);
     }
     const text = await res.text();
-    return { status: res.status, body: text ? JSON.parse(text) : undefined };
+    // Printed documents come back as HTML: the body is then the text.
+    return { status: res.status, body: text ? ((res.headers.get('content-type') ?? '').includes('html') ? text : JSON.parse(text)) : undefined };
   }
   get = (p: string) => this.req('GET', p);
   post = (p: string, b?: unknown, h?: Record<string, string>) => this.req('POST', p, b ?? {}, h);
@@ -832,6 +833,143 @@ describe('POS stock limits, removed items and old tickets (ADR-091)', () => {
       for (const id of bills) await owner.patch(`/admin/pos/orders/${id}/status`, { status: 'CANCELLED' });
       await owner.del(`/admin/pos/items/${posId}`);
     }
+  });
+});
+
+describe('room charges and health club members (ADR-093)', () => {
+  test('room charges count in the balance; open bills hold up check-out; currencies only cross at the set rate; desk can stop charges', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const guests = (await owner.get('/admin/pos/in-house-guests')).body as { reservationId: string; status: string; currency: string; roomChargesAllowed: boolean; rooms: string }[];
+    const g = guests.find((x) => x.status === 'IN_HOUSE' && x.roomChargesAllowed && x.currency === 'UGX');
+    assert.ok(g, 'an in-house UGX stay in the seed');
+    const rid = g.reservationId;
+    const bal = async () => BigInt(((await owner.get(`/admin/reservations/${rid}`)).body as { balanceMinor: string }).balanceMinor);
+    const outlets = (await owner.get('/admin/pos/outlets')).body as { id: string; code: string; categories: { id: string }[] }[];
+    const bar = outlets.find((o) => o.code === 'BAR') ?? outlets[0]!;
+    const item = await owner.post('/admin/pos/items', { categoryId: bar.categories[0]!.id, sku: `TEST-RC-${Date.now().toString(36).toUpperCase()}`, name: 'TEST Room Soda', priceMinorUGX: '5000', priceMinorUSD: '300' });
+    assert.equal(item.status, 201, JSON.stringify(item.body));
+    let added = 0n;
+    try {
+      const before = await bal();
+      // Straight to the room: on the folio AND in the balance.
+      const direct = await owner.post('/admin/pos/orders', { outletId: bar.id, settleNow: true, paymentMethod: 'ROOM_FOLIO', reservationId: rid, currency: 'UGX', items: [{ itemId: item.body.id, quantity: 2 }] });
+      assert.equal(direct.status, 201, JSON.stringify(direct.body));
+      assert.ok(direct.body.folioLineId, JSON.stringify(direct.body).slice(0, 900));
+      added += 10000n;
+      assert.equal(await bal(), before + 10000n, 'the room bill owes the POS charge');
+      const slip = await owner.get(`/admin/pos/orders/${direct.body.id}/slip?kind=BILL`);
+      assert.match(JSON.stringify(slip.body), /CHARGED TO ROOM/);
+      assert.match(JSON.stringify(slip.body), /Guest signature/);
+
+      // A held bill for the guest: listed on the stay, check-out waits, one tap puts it on the room.
+      const held = await owner.post('/admin/pos/orders', { outletId: bar.id, settleNow: false, paymentMethod: 'CASH', reservationId: rid, currency: 'UGX', items: [{ itemId: item.body.id, quantity: 1 }] });
+      assert.equal(held.status, 201, JSON.stringify(held.body));
+      const open = (await owner.get(`/admin/pos/stays/${rid}/open-bills`)).body as { id: string; linked: boolean }[];
+      assert.ok(open.some((b) => b.id === held.body.id && b.linked));
+      const co = await owner.post(`/admin/desk/reservations/${rid}/check-out`, {});
+      assert.equal(co.status, 400);
+      assert.match(co.body.detail, /still open/);
+      const charged = await owner.post(`/admin/pos/stays/${rid}/charge-open-bills`, { orderIds: [held.body.id] });
+      assert.equal(charged.status, 200, JSON.stringify(charged.body));
+      added += 5000n;
+      assert.equal(await bal(), before + 15000n);
+      assert.ok(!((await owner.get(`/admin/pos/stays/${rid}/open-bills`)).body as { id: string }[]).some((b) => b.id === held.body.id), 'no longer open');
+
+      // A USD bill to a UGX room: refused without a rate, converted (and written on the line) with one.
+      const usd = () => owner.post('/admin/pos/orders', { outletId: bar.id, settleNow: true, paymentMethod: 'ROOM_FOLIO', reservationId: rid, currency: 'USD', items: [{ itemId: item.body.id, quantity: 1 }] });
+      const noRate = await usd();
+      assert.equal(noRate.status, 400);
+      assert.match(noRate.body.detail, /dollar rate/);
+      assert.equal((await owner.patch('/admin/settings', { 'finance.usdRate': '3,700' })).status, 200);
+      try {
+        const crossed = await usd();
+        assert.equal(crossed.status, 201, JSON.stringify(crossed.body));
+        added += 11100n; // USD 3.00 × 3,700
+        assert.equal(await bal(), before + 26100n);
+        const folio = ((await owner.get(`/admin/reservations/${rid}`)).body as { folio: { description: string; amountMinor: string }[] }).folio;
+        assert.ok(folio.some((l) => /3,700 UGX\/USD/.test(l.description) && l.amountMinor === '11100'));
+      } finally {
+        await owner.patch('/admin/settings', { 'finance.usdRate': '' });
+      }
+
+      // The desk stops room charges: the till is refused, with the reason.
+      assert.equal((await owner.post(`/admin/desk/reservations/${rid}/room-charges`, { allowed: false, reason: 'TEST no deposit' })).status, 200);
+      const stopped = await owner.post('/admin/pos/orders', { outletId: bar.id, settleNow: true, paymentMethod: 'ROOM_FOLIO', reservationId: rid, currency: 'UGX', items: [{ itemId: item.body.id, quantity: 1 }] });
+      assert.equal(stopped.status, 400);
+      assert.match(stopped.body.detail, /stopped room charges/);
+      assert.equal((await owner.post(`/admin/desk/reservations/${rid}/room-charges`, { allowed: true })).status, 200);
+    } finally {
+      if (added > 0n) await owner.post(`/admin/desk/reservations/${rid}/charges`, { kind: 'ADJUSTMENT', description: 'TEST reversal of room charges', amount: added.toString(), credit: true });
+      await owner.del(`/admin/pos/items/${item.body.id}`);
+    }
+  });
+
+  test('a member keeps one number for life: card, door check, renewal, one entry at a time; room guests charge passes to the room', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    type Pkg = { id: string; days: number; isAvailable: boolean; priceMinorUGX: string };
+    const made_: string[] = [];
+    const find = async (long: boolean) => {
+      const have = ((await owner.get('/admin/healthclub')).body.packages as Pkg[]).find((p) => (long ? p.days > 1 : p.days === 1) && p.isAvailable);
+      if (have) return have;
+      const r = await owner.post('/admin/healthclub/packages', { name: long ? 'TEST Monthly' : 'TEST Day Pass', service: 'FULL_COMBO', days: long ? 30 : 1, priceMinorUGX: long ? '200000' : '30000', isAvailable: true });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      made_.push(r.body.id);
+      return r.body as Pkg;
+    };
+    const pkg = await find(true);
+    const pass = await find(false);
+    const phone = `+25677${String(Date.now()).slice(-7)}`;
+    const made = await owner.post('/admin/healthclub/memberships', { memberName: 'TEST Member Card', memberPhone: phone, packageId: pkg.id, currency: 'UGX', paymentMethod: 'CASH' });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const m = made.body as { id: string; membershipNo: string; endDate: string; termsCount: number };
+    try {
+      assert.equal(m.termsCount, 1);
+      const card = await owner.get(`/admin/healthclub/memberships/${m.id}/card?paper=80MM`);
+      assert.equal(card.status, 200);
+      assert.match(String(card.body), new RegExp(m.membershipNo));
+      assert.match(String(card.body), /<svg/);
+
+      // The door: by number (any spacing/case) or phone.
+      const byNo = await owner.get(`/admin/healthclub/check?q=${encodeURIComponent(` ${m.membershipNo.toLowerCase()} `)}`);
+      assert.equal(byNo.status, 200, JSON.stringify(byNo.body));
+      assert.ok(['VALID', 'ENDS_SOON'].includes(byNo.body.status));
+      assert.equal((await owner.get(`/admin/healthclub/check?q=${encodeURIComponent(phone)}`)).body.member.id, m.id);
+      assert.equal((await owner.get('/admin/healthclub/check?q=HC-1999-99999')).status, 404);
+
+      // Renewal: same number, the new period added after the current one, two terms.
+      const ren = await owner.post(`/admin/healthclub/memberships/${m.id}/renew`, { packageId: pkg.id, currency: 'UGX', paymentMethod: 'MOBILE_MONEY' });
+      assert.equal(ren.status, 201, JSON.stringify(ren.body));
+      assert.equal(ren.body.membershipNo, m.membershipNo);
+      assert.equal(ren.body.termsCount, 2);
+      assert.equal(Math.round((Date.parse(ren.body.endDate) - Date.parse(m.endDate)) / 86_400_000), pkg.days);
+      const terms = (await owner.get(`/admin/healthclub/memberships/${m.id}/check`)).body.terms as { kind: string; documentId: string | null }[];
+      assert.deepEqual(terms.map((t) => t.kind).sort(), ['JOIN', 'RENEW']);
+      assert.ok(terms.every((t) => t.documentId), 'each paid period has its receipt');
+
+      // One card, one person inside.
+      const enter = () => owner.post('/admin/healthclub/checkin', { membershipId: m.id, guestName: 'TEST Member Card', service: 'FULL_COMBO', tier: 'MONTHLY', paymentMethod: 'MEMBER_PASS', gymTowelsIssued: 0 });
+      const first = await enter();
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const second = await enter();
+      assert.equal(second.status, 400);
+      assert.match(second.body.detail, /already inside/);
+      assert.equal((await owner.patch(`/admin/healthclub/access/${first.body.id}/checkout`, { gymTowelsReturned: 0 })).status, 200);
+    } finally {
+      await owner.del(`/admin/healthclub/memberships/${m.id}`);
+    }
+
+    // A room guest's day pass on the room bill.
+    const g = ((await owner.get('/admin/pos/in-house-guests')).body as { reservationId: string; status: string; currency: string; roomChargesAllowed: boolean; guestName: string }[]).find((x) => x.status === 'IN_HOUSE' && x.roomChargesAllowed && x.currency === 'UGX');
+    assert.ok(g);
+    const bal = async () => BigInt((await owner.get(`/admin/reservations/${g.reservationId}`)).body.balanceMinor);
+    const before = await bal();
+    const visit = await owner.post('/admin/healthclub/checkin', { reservationId: g.reservationId, packageId: pass.id, guestName: g.guestName, service: 'FULL_COMBO', tier: 'RESIDENT_GUEST', currency: 'UGX', paymentMethod: 'ROOM_FOLIO', gymTowelsIssued: 0 });
+    assert.equal(visit.status, 201, JSON.stringify(visit.body));
+    assert.equal(await bal(), before + BigInt(pass.priceMinorUGX));
+    await owner.post(`/admin/desk/reservations/${g.reservationId}/charges`, { kind: 'ADJUSTMENT', description: 'TEST reversal of the day pass', amount: pass.priceMinorUGX, credit: true });
+    await owner.patch(`/admin/healthclub/access/${visit.body.id}/checkout`, { gymTowelsReturned: 0 });
+    await owner.del(`/admin/healthclub/access/${visit.body.id}`);
+    for (const id of made_) await owner.del(`/admin/healthclub/packages/${id}`);
   });
 });
 

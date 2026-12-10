@@ -41,6 +41,8 @@ export interface PosOrderForSlip {
   settledAt: Date | null;
   documentId: string | null;
   folioLineId: string | null;
+  /** Charged to a room: which one, for the line the guest signs */
+  roomCharge?: { rooms: string; code: string; guest: string } | null;
   outlet: { id: string; name: string; deviceStation: string | null };
   items: { id: string; itemName: string; quantity: number; totalMinor: bigint; notes: string | null }[];
 }
@@ -109,6 +111,18 @@ export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, 
     lines.push({ t: 'text', text: 'Paid in parts:' });
     for (const p of o.payments!) lines.push({ t: 'row', left: `  ${label(p.method)}`, right: money(p.amountMinor, o.currency) });
   } else if (paid) lines.push({ t: 'row', left: 'Method', right: label(o.paymentMethod) });
+  if (o.roomCharge) {
+    lines.push(
+      { t: 'rule' },
+      { t: 'text', text: `CHARGED TO ROOM ${o.roomCharge.rooms || ''}`.trim(), align: 'center', bold: true },
+      { t: 'text', text: `${o.roomCharge.guest} · ${o.roomCharge.code}`, align: 'center' },
+      { t: 'blank' },
+      { t: 'text', text: 'Guest signature: ______________________' },
+      { t: 'blank' },
+      { t: 'text', text: 'Room no.: ________   Name: ______________' },
+      { t: 'text', text: 'Settled with your room bill at check-out.', align: 'center' },
+    );
+  }
   if (o.notes) lines.push({ t: 'text', text: `Note: ${o.notes}` });
   lines.push({ t: 'blank' });
   if (!paid) lines.push({ t: 'text', text: 'This is a bill, not a receipt. Ask for your official receipt after paying.', align: 'center' });

@@ -128,7 +128,7 @@ export class FinanceService {
       this.prisma.folioLine.findMany({ where: { kind: 'REFUND', date: { gte: day(from), lte: day(to) } }, include: { folio: { select: { currency: true } } } }),
       this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true, payments: { select: { method: true, amountMinor: true } } } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, amountPaidMinor: { gt: 0 } }, select: { amountPaidMinor: true, currency: true, paymentMethod: true, checkedInAt: true } }),
-      this.prisma.healthClubMembership.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null }, select: { amountMinor: true, currency: true, createdAt: true } }),
+      this.prisma.healthClubTerm.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null }, select: { amountMinor: true, currency: true, createdAt: true } }),
       // Only money that actually left: paid expenses, dated by when they were paid (unpaid supplier bills are payables, not cash).
       this.prisma.expense.findMany({
         where: {
@@ -422,7 +422,7 @@ export class FinanceService {
       this.prisma.reservation.findMany({ where: { status: { in: ['CONFIRMED', 'IN_HOUSE'] }, departure: { gt: day(today) }, arrival: { lte: day(otbLast) } }, include: { rooms: true } }),
       this.prisma.reservation.findMany({ where: { createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) }, status: { in: ['CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'] } }, include: { rooms: true } }),
       this.prisma.folioLine.findMany({ where: { kind: { in: ['EXTRA', 'PACKAGE'] }, date: { gte: day(from), lte: day(to) }, folio: { reservation: { status: { in: [...SOLD] } } } }, include: { folio: { select: { currency: true } } } }),
-      this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd } }, select: { amountPaidMinor: true, currency: true, checkedInAt: true } }),
+      this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, OR: [{ paymentMethod: null }, { paymentMethod: { not: 'ROOM_FOLIO' } }] }, select: { amountPaidMinor: true, currency: true, checkedInAt: true } }),
     ]);
     const names = await this.booking.roomTypeNames();
     const planName = new Map(plans.map((p) => [p.id, t(lt(p.name))]));
@@ -518,7 +518,8 @@ export class FinanceService {
 
     /* daily series */
     const dailyOther = new Map<string, bigint>();
-    for (const l of extrasLines) if (l.folio.currency === 'UGX') dailyOther.set(iso(l.date), (dailyOther.get(iso(l.date)) ?? 0n) + l.amountMinor);
+    // POS bills charged to rooms before ADR-093 went on as EXTRA lines; they are counted with the POS.
+    for (const l of extrasLines) if (l.folio.currency === 'UGX' && !posFolio.has(l.id)) dailyOther.set(iso(l.date), (dailyOther.get(iso(l.date)) ?? 0n) + l.amountMinor);
     for (const g of gym) if (g.currency === 'UGX') { const d = kDate(g.checkedInAt); dailyOther.set(d, (dailyOther.get(d) ?? 0n) + g.amountPaidMinor); }
     const daily = house.days.map((d) => ({
       date: d.date,

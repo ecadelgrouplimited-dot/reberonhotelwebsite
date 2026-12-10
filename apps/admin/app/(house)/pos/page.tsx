@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  BedDouble,
   Armchair,
   ArrowLeft,
   BarChart3,
@@ -61,7 +62,6 @@ import { Empty, Kbd, Pill, Skeleton } from '@/components/ui/bits';
 import { useConfirm } from '@/components/ui/confirm';
 import { Dialog } from '@/components/ui/dialog';
 import { DeleteConfirmDialog } from '@/components/ui/delete-dialog';
-import { SelectInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
 import {
   AgeBadge,
@@ -80,6 +80,7 @@ import {
 } from '@/components/pos/pos-kit';
 import { BillCard, KitchenBoard } from '@/components/pos/boards';
 import { SettleDialog } from '@/components/pos/settle-dialog';
+import { RoomGuestPicker } from '@/components/pos/room-guest';
 import { SplitEditor, payLabel, paymentParts, splitState, startSplit, type SplitRow } from '@/components/pos/split-pay';
 import { CategoryDialog, MenuItemDialog, type BarcodeOwner, type PosStockItem } from '@/components/pos/menu-dialogs';
 import { normalizeBarcode } from '@reberon/contracts';
@@ -153,6 +154,7 @@ export default function PosPage() {
   const [checkout, setCheckout] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>('CASH');
   const [reservationId, setReservationId] = useState('');
+  const [roomPicking, setRoomPicking] = useState(false);
   const [cashTendered, setCashTendered] = useState('');
   /** Pay now in parts (null: one method) */
   const [splitRows, setSplitRows] = useState<SplitRow[] | null>(null);
@@ -638,6 +640,15 @@ export default function PosPage() {
     setCashTendered('');
   };
 
+  /** A room guest on the bill: their name, and the room as the spot unless a table was chosen. */
+  const pickRoomGuest = (g: PosInHouseGuestDTO | null) => {
+    setReservationId(g?.reservationId ?? '');
+    if (!g) return;
+    setCustomerName(g.guestName);
+    if (g.guestPhone && !customerPhone.trim()) setCustomerPhone(g.guestPhone);
+    if (!tableId && g.rooms && (!tableOrRoom.trim() || /^room\b/i.test(tableOrRoom.trim()))) setTableOrRoom(`Room ${g.rooms}`);
+  };
+
   const resetTicket = () => {
     if (kitchenScreen) setView('KITCHEN'); // a round sent (or dropped) from the kitchen screen returns to its orders
     setCart([]);
@@ -653,6 +664,7 @@ export default function PosPage() {
     setCashTendered('');
     setSplitRows(null);
     setReservationId('');
+    setRoomPicking(false);
     setPaymentMethod('CASH');
     setCheckout(false);
     setNoteLineId(null);
@@ -675,6 +687,7 @@ export default function PosPage() {
     setTableOrRoom(o.tableOrRoom ?? '');
     setTableId(o.tableId);
     setCustomerName(o.customerName ?? '');
+    setReservationId(o.reservationId ?? '');
     if (!till) focusOutletOf(o);
     else {
       setSelectedCat('ALL');
@@ -714,6 +727,7 @@ export default function PosPage() {
     setTableId(o.tableId);
     setCustomerName(o.customerName ?? '');
     setCustomerPhone(o.customerPhone ?? '');
+    setReservationId(o.reservationId ?? '');
     setOrderNotes(o.notes ?? '');
     setCustomDiscount(o.discountMinor !== '0' ? toMajorStr(o.discountMinor, o.currency) : '');
     focusOutletOf(o);
@@ -736,6 +750,7 @@ export default function PosPage() {
           tableId,
           customerName: customerName.trim() || null,
           customerPhone: customerPhone.trim() || null,
+          reservationId: reservationId || null,
           discountMinor: discountMinor.toString(),
           notes: orderNotes.trim() || null,
           items: cart.map((l) => ({ itemId: l.item.id, quantity: l.quantity, notes: l.notes.trim() || null })),
@@ -751,7 +766,8 @@ export default function PosPage() {
       if (!currentOutlet) throw new Error('Choose an outlet');
       return post<PosOrderDTO>('/pos/orders', {
         outletId: currentOutlet.id,
-        reservationId: settleNow && (splitPay ? splitPay.hasRoom : paymentMethod === 'ROOM_FOLIO') && reservationId ? reservationId : undefined,
+        // A bill tagged with a room guest stays linked to the stay (so it shows at their check-out), paid or not.
+        reservationId: reservationId || undefined,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         tableOrRoom: tableOrRoom.trim() || undefined,
@@ -1858,10 +1874,23 @@ export default function PosPage() {
                       />
                       <input className="input !min-h-8 !py-1 text-xs" aria-label="Guest name" placeholder={membershipInCart ? 'Member name (required)' : 'Guest name'} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
                     </div>
+                    {reservationId || roomPicking ? (
+                      <RoomGuestPicker
+                        guests={inHouseGuests ?? []}
+                        value={reservationId}
+                        billCurrency={currency}
+                        autoFocus={roomPicking}
+                        onChange={(g) => { pickRoomGuest(g); setRoomPicking(false); }}
+                      />
+                    ) : (
+                      <button type="button" onClick={() => setRoomPicking(true)} className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-accent hover:underline">
+                        <BedDouble className="size-3.5" /> Room guest — put this bill on a room
+                      </button>
+                    )}
                     {membershipInCart && (
                       <div className="grid gap-1.5 rounded-lg border border-accent/30 bg-accent/5 p-2">
                         <input className="input !min-h-8 !py-1 text-xs" aria-label="Member phone" placeholder="Member phone, e.g. +256 77…" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
-                        <p className="text-[11px] text-fg-muted">A membership is on this bill: when it is paid, the guest is enrolled in the Health Club (starting today) and the receipt is theirs.</p>
+                        <p className="text-[11px] text-fg-muted">A membership is on this bill: when it is paid, the guest is enrolled in the Health Club (starting today) — or, if the phone matches an existing member, renewed with the same member number. Print their member card from Health Club › Members.</p>
                       </div>
                     )}
                     {/* Who serves is who is signed in — not a choice (ADR-062). To sell as someone
@@ -2089,7 +2118,7 @@ export default function PosPage() {
                       <Button variant="secondary" size="lg" icon={<Flame className="size-4" />} loading={placeOrder.isPending && placeOrder.variables === false} onClick={() => placeOrder.mutate(false)}>
                         Hold · pay later
                       </Button>
-                      <Button variant="primary" size="lg" icon={<CreditCard className="size-4" />} onClick={() => setCheckout(true)}>
+                      <Button variant="primary" size="lg" icon={<CreditCard className="size-4" />} onClick={() => { if (reservationId) setPaymentMethod('ROOM_FOLIO'); setCheckout(true); }}>
                         Charge
                       </Button>
                     </div>
@@ -2111,26 +2140,12 @@ export default function PosPage() {
                         <CashPad totalMinor={total} currency={currency} tendered={cashTendered} onTendered={setCashTendered} />
                       )}
                       {payToRoom && (
-                        <SelectInput
-                          aria-label="Charge to room"
-                          value={reservationId}
-                          onChange={(e) => {
-                            setReservationId(e.target.value);
-                            const g = (inHouseGuests ?? []).find((r) => r.reservationId === e.target.value);
-                            if (g) {
-                              setCustomerName(g.guestName);
-                              if (g.roomNumber) setTableOrRoom(`Room ${g.roomNumber}`);
-                            }
-                          }}
-                        >
-                          <option value="">— Choose an in-house guest —</option>
-                          {(inHouseGuests ?? []).map((r) => (
-                            <option key={r.reservationId} value={r.reservationId}>
-                              {r.roomNumber ? `Room ${r.roomNumber} · ` : ''}
-                              {r.guestName} ({r.code})
-                            </option>
-                          ))}
-                        </SelectInput>
+                        <RoomGuestPicker guests={inHouseGuests ?? []} value={reservationId} billCurrency={currency} autoFocus={!reservationId} onChange={pickRoomGuest} />
+                      )}
+                      {!payToRoom && !splitRows && reservationId && (
+                        <button type="button" onClick={() => setPaymentMethod('ROOM_FOLIO')} className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-accent hover:underline">
+                          <BedDouble className="size-3.5" /> Charge it to {(inHouseGuests ?? []).find((g) => g.reservationId === reservationId)?.rooms ? `room ${(inHouseGuests ?? []).find((g) => g.reservationId === reservationId)!.rooms}` : 'the room'} instead
+                        </button>
                       )}
                       <div className="grid grid-cols-[auto_1fr] gap-2">
                         <Button variant="ghost" size="lg" icon={<ArrowLeft className="size-4" />} onClick={() => setCheckout(false)} aria-label="Back" />

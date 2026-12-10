@@ -45,6 +45,8 @@ export const zCheckOutInput = z.object({
   feedback: z.object({ score: z.enum(FEEDBACK_SCORES), comment: optText(2000) }).optional(),
 });
 
+export const zRoomChargesInput = z.object({ allowed: z.boolean(), reason: optText(200) });
+
 export const zNoShowInput = z.object({ note: optText(300) });
 
 /**

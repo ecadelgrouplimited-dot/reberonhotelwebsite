@@ -92,11 +92,13 @@ export class ReportsService {
         where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } },
         include: { outlet: true, payments: true },
       }),
-      this.prisma.healthClubMembership.findMany({
+      // Joining and every renewal (ADR-093)
+      this.prisma.healthClubTerm.findMany({
         where: { createdAt: { gte: tsStart, lt: tsEnd } },
       }),
+      // Visits charged to a room are counted on the room bill
       this.prisma.healthClubAccessLog.findMany({
-        where: { checkedInAt: { gte: tsStart, lt: tsEnd } },
+        where: { checkedInAt: { gte: tsStart, lt: tsEnd }, OR: [{ paymentMethod: null }, { paymentMethod: { not: 'ROOM_FOLIO' } }] },
       }),
       this.prisma.quotation.findMany({
         where: { status: { in: ['ACCEPTED', 'CONVERTED'] }, updatedAt: { gte: tsStart, lt: tsEnd } },

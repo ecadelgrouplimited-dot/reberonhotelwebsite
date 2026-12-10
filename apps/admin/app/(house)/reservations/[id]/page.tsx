@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Ban, BedDouble, CalendarClock, CalendarDays, CheckCircle2, Copy, HandCoins, Mail, MessageSquareText, PencilLine, Phone, RotateCcw, Send, Trash2, Undo2, Users } from 'lucide-react';
 import { whatsappLink } from '@reberon/utils';
-import { REQUEST_TAGS, REQUEST_TAG_LABEL, type RequestTag } from '@reberon/contracts';
+import { REQUEST_TAGS, REQUEST_TAG_LABEL, type RequestTag, type StayOpenBillDTO } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan, useMe } from '@/lib/providers';
 import { dateRange, dateShort, dateTime } from '@/lib/format';
@@ -34,6 +34,7 @@ type Detail = {
   folio: { id: string; kind: string; description: string; date: string; amountMinor: string }[];
   payments: { id: string; reference: string; purpose: string; amountMinor: string; status: string; provider: string; method: string; redirectUrl: string | null; confirmationCode: string | null; paidAt: string | null; createdAt: string }[];
   history: { id: string; summary: string; actor: string; createdAt: string }[];
+  roomChargesAllowed?: boolean;
 } & Omit<StayDetail, 'guest' | 'contact' | 'keep'>;
 
 const METHODS = [['MOBILE_MONEY', 'Mobile money (MTN / Airtel)'], ['CASH', 'Cash'], ['CARD', 'Card at the desk'], ['BANK', 'Bank transfer']] as const;
@@ -163,6 +164,8 @@ export default function ReservationPage({ params }: { params: Promise<{ id: stri
             {r.guestNotes && <blockquote className="mt-4 rounded-xl border-l-2 border-accent bg-surface-2/60 px-4 py-3 text-[13px] italic">“{r.guestNotes}”</blockquote>}
             {r.cancelReason && <p className="mt-4 text-[13px] text-fg-muted">Cancelled {r.cancelledAt && dateShort(r.cancelledAt)}: {r.cancelReason}</p>}
           </Section>
+
+          {['IN_HOUSE', 'CONFIRMED'].includes(r.status) && <RoomChargesPanel stay={r} onChanged={refresh} />}
 
           <Section title="Folio" description="Every charge and payment, in order. Lines are never edited — corrections are new lines.">
             <table className="w-full text-[13px]">
@@ -354,5 +357,58 @@ function DeleteReservationDialog({ open, onClose, r, onDeleted }: { open: boolea
         <TextInput label="Reason for deletion (recorded in Owner Audit Log)" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Test booking or duplicate entry" />
       </div>
     </Dialog>
+  );
+}
+
+/** Room charges for a stay (ADR-093): on/off for the tills and the health club, and the bills still open on it. */
+function RoomChargesPanel({ stay, onChanged }: { stay: Detail; onChanged: (d?: Detail) => void }) {
+  const can = useCan();
+  const qc = useQueryClient();
+  const allowed = stay.roomChargesAllowed !== false;
+  const [reason, setReason] = useState('');
+  const bills = useQuery({ queryKey: ['stay-open-bills', stay.id], queryFn: () => get<StayOpenBillDTO[]>(`/pos/stays/${stay.id}/open-bills`), enabled: can('desk:operate') || can('pos:operate') });
+  const toggle = useMutation({
+    mutationFn: () => post<Detail>(`/desk/reservations/${stay.id}/room-charges`, { allowed: !allowed, reason: reason.trim() || undefined }),
+    onSuccess: (d) => { onChanged(d); setReason(''); toast.success(allowed ? 'Room charges stopped — the tills will ask for payment' : 'Room charges allowed again'); },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not change room charges'),
+  });
+  const charge = useMutation({
+    mutationFn: (ids: string[]) => post<{ charged: number }>(`/pos/stays/${stay.id}/charge-open-bills`, { orderIds: ids }),
+    onSuccess: (x) => { toast.success(`${x.charged} bill${x.charged === 1 ? '' : 's'} added to the room bill`); onChanged(); qc.invalidateQueries({ queryKey: ['stay-open-bills', stay.id] }); },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not add the bills'),
+  });
+  const open = bills.data ?? [];
+  return (
+    <Section title="Room charges" description="Restaurant, bar and health club bills put on this room are added to the folio below and paid at check-out.">
+      <div className="grid gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[13px]">
+            {allowed ? <><b className="text-success">Allowed.</b> Any till can charge this room.</> : <><b className="text-danger">Stopped.</b> The tills ask this guest to pay on the spot.</>}
+          </p>
+          {can('desk:operate') && (
+            <div className="flex items-center gap-2">
+              {allowed && <input className="input !min-h-8 w-56 !py-1 text-[12.5px]" placeholder="Why (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />}
+              <Button size="sm" variant={allowed ? 'danger' : 'primary'} loading={toggle.isPending} onClick={() => toggle.mutate()}>{allowed ? 'Stop room charges' : 'Allow room charges'}</Button>
+            </div>
+          )}
+        </div>
+        {open.length > 0 && (
+          <div className="rounded-xl border border-warning/50 bg-warning/5 p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-[13px] font-semibold">{open.length} bill{open.length === 1 ? '' : 's'} still open for this stay</p>
+              {open.filter((b) => b.linked).length > 1 && <Button size="sm" variant="primary" loading={charge.isPending} onClick={() => charge.mutate(open.filter((b) => b.linked).map((b) => b.id))}>Add all to the room bill</Button>}
+            </div>
+            <ul className="divide-y divide-line text-[12.5px]">
+              {open.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <span><b>{b.outletName}</b> · <span className="font-mono">{b.orderNumber}</span> · {b.tableOrRoom || 'Counter'} · {dateTime(b.createdAt)}{b.linked ? '' : ' · named after this room'}</span>
+                  <span className="flex items-center gap-2"><b className="tabular">{money(b.totalMinor, b.currency)}</b><Button size="sm" variant="secondary" loading={charge.isPending && charge.variables?.[0] === b.id} onClick={() => charge.mutate([b.id])}>Add to room bill</Button></span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }

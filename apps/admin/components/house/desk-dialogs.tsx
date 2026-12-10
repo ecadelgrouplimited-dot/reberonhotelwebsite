@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Smile, Star, TabletSmartphone } from 'lucide-react';
-import type { HkStatus } from '@reberon/contracts';
+import { BedDouble, CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Receipt, Smile, Star, TabletSmartphone } from 'lucide-react';
+import type { HkStatus, StayOpenBillDTO } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { money, toMinorStr } from '@/lib/money';
-import { dateRange, dateShort } from '@/lib/format';
+import { dateRange, dateShort, dateTime } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/bits';
@@ -290,6 +290,21 @@ const FACES = [
 export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef | null; open: boolean; onClose: () => void; onDone: () => void }) {
   const can = useCan();
   const d = useQuery({ queryKey: ['reservation', stay?.id], queryFn: () => get<FolioDetail>(`/reservations/${stay!.id}`), enabled: open && !!stay });
+  // Bills still open at the restaurant, bar or anywhere for this stay (ADR-093): settled before the guest leaves.
+  const bills = useQuery({ queryKey: ['stay-open-bills', stay?.id], queryFn: () => get<StayOpenBillDTO[]>(`/pos/stays/${stay!.id}/open-bills`), enabled: open && !!stay && (can('desk:operate') || can('pos:operate')) });
+  const qc = useQueryClient();
+  const chargeBills = useMutation({
+    mutationFn: (ids: string[]) => post<{ charged: number }>(`/pos/stays/${stay!.id}/charge-open-bills`, { orderIds: ids }),
+    onSuccess: (r) => {
+      toast.success(`${r.charged} bill${r.charged === 1 ? '' : 's'} added to the room bill`);
+      qc.invalidateQueries({ queryKey: ['reservation', stay?.id] });
+      qc.invalidateQueries({ queryKey: ['stay-open-bills', stay?.id] });
+      qc.invalidateQueries({ queryKey: ['pos'] });
+    },
+    onError: (e) => { toast.error(errMsg(e)); qc.invalidateQueries({ queryKey: ['stay-open-bills', stay?.id] }); },
+  });
+  const linkedOpen = (bills.data ?? []).filter((b) => b.linked);
+  const maybeOpen = (bills.data ?? []).filter((b) => !b.linked);
   const balance = d.data ? BigInt(d.data.balanceMinor) : stay ? BigInt(stay.balanceMinor) : 0n;
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('MOBILE_MONEY');
@@ -333,7 +348,7 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
     onError: (e) => toast.error(errMsg(e)),
   });
 
-  const ready = balance <= 0n || (writeOff ? reason.trim().length >= 3 : !!amount);
+  const ready = linkedOpen.length === 0 && (balance <= 0n || (writeOff ? reason.trim().length >= 3 : !!amount));
   const shown = d.data?.folio.filter((l) => !['PAYMENT', 'REFUND'].includes(l.kind)) ?? [];
 
   useEffect(() => {
@@ -420,6 +435,36 @@ export function CheckOutDialog({ stay, open, onClose, onDone }: { stay: StayRef 
           )}
           {early && <p className="text-[12.5px] text-fg-muted">The remaining nights go back on sale. They stay on the bill unless a manager credits them.</p>}
         </section>
+
+        {(linkedOpen.length > 0 || maybeOpen.length > 0) && (
+          <section className="grid gap-2 rounded-2xl border border-warning/50 bg-warning/5 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-2 font-semibold"><Receipt className="size-4 text-warning" />{linkedOpen.length > 0 ? `${linkedOpen.length} open bill${linkedOpen.length === 1 ? '' : 's'} on this stay` : 'Open bills that may be this guest’s'}</p>
+              {linkedOpen.length > 1 && (
+                <Button size="sm" variant="primary" icon={<BedDouble className="size-3.5" />} loading={chargeBills.isPending} onClick={() => chargeBills.mutate(linkedOpen.map((b) => b.id))}>Add all to the room bill</Button>
+              )}
+            </div>
+            <ul className="divide-y divide-line rounded-xl border border-line bg-surface text-[13px]">
+              {[...linkedOpen, ...maybeOpen].map((b) => (
+                <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="min-w-0">
+                    <b>{b.outletName}</b> · <span className="font-mono text-[12px]">{b.orderNumber}</span>
+                    <span className="block text-[11.5px] text-fg-muted">{b.tableOrRoom || 'Counter'} · {b.items} item{b.items === 1 ? '' : 's'} · {b.servedByName || 'Staff'} · {dateTime(b.createdAt)}{b.linked ? '' : ' · named after this room, not linked'}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-semibold tabular">{money(b.totalMinor, b.currency)}</span>
+                    <Button size="sm" variant={b.linked ? 'secondary' : 'ghost'} loading={chargeBills.isPending && chargeBills.variables?.length === 1 && chargeBills.variables[0] === b.id} onClick={() => chargeBills.mutate([b.id])}>Add to room bill</Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[12px] text-fg-muted">
+              {linkedOpen.length > 0
+                ? 'Check-out waits until these are on the room bill or paid at the till. Adding them puts them on the bill above, so the guest pays everything here.'
+                : 'These are not linked to the stay; add one only if it is this guest’s.'}
+            </p>
+          </section>
+        )}
 
         {stay && (
           <section className="grid gap-3">

@@ -356,6 +356,16 @@ export async function seedOperations(users: {
     update: {},
   });
 
+  // Each member's first paid period (ADR-093: renewals add more, the number stays).
+  for (const m of await prisma.healthClubMembership.findMany({ where: { isSeed: true, terms: { none: {} } } })) {
+    await prisma.healthClubTerm.create({
+      data: {
+        membershipId: m.id, kind: 'JOIN', packageId: m.packageId, packageName: m.packageName, service: m.service, tier: m.tier,
+        startDate: m.startDate, endDate: m.endDate, currency: m.currency, amountMinor: m.amountMinor, paymentMethod: 'CASH', isSeed: true, createdAt: m.createdAt,
+      },
+    });
+  }
+
   await prisma.healthClubAccessLog.createMany({
     data: [
       {

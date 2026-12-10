@@ -52,6 +52,7 @@ const RECEIPT_SEO_SECTIONS: { title: string; description: string; fields: AdminF
       { kind: 'boolean', name: 'receipts.vatRegistered', label: 'VAT registered (show 18% VAT breakdown on invoices)' },
       { kind: 'text', name: 'receipts.footer', label: 'Receipt footer note' },
       { kind: 'select', name: 'receipts.paper', label: 'Default print format', options: [{ value: 'A4', label: 'A4 Full Tax Receipt' }, { value: '80MM', label: '80mm Thermal POS Slip' }] },
+      { kind: 'text', name: 'finance.usdRate', label: 'Dollar rate for room charges (UGX per 1 USD)', placeholder: '3,700', help: 'Used only when a bill in one currency is charged to a room bill in the other — e.g. a UGX bar bill for a guest paying in USD. The rate is printed on the room bill. Leave empty to refuse such charges.' },
     ],
   },
   {

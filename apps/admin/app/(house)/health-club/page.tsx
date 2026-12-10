@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Dumbbell, LogIn, LogOut, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, UserPlus, Users } from 'lucide-react';
+import { CheckCircle2, Dumbbell, IdCard, LogIn, LogOut, Pencil, Plus, Printer, RefreshCw, Search, Tag, Trash2, UserPlus, Users } from 'lucide-react';
 import type { HealthClubAccessLogDTO, HealthClubDashboardDTO, HealthClubMembershipDTO, HealthClubPackageDTO } from '@reberon/contracts';
 import { ApiError, del, get, patch } from '@/lib/api';
 import { money } from '@/lib/money';
@@ -16,8 +16,9 @@ import { Dialog } from '@/components/ui/dialog';
 import { TextInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
 import {
-  CheckInDialog, EditMemberDialog, EnrollDialog, PackageDialog, SERVICE_LABEL, dayOf, lengthLabel, shortDay, todayYmd,
+  CheckInDialog, EditMemberDialog, EnrollDialog, PackageDialog, SERVICE_LABEL, dayOf, lengthLabel, printMemberCard, shortDay, todayYmd,
 } from '@/components/health-club/club-dialogs';
+import { MemberDoorCheck, MemberDrawer } from '@/components/health-club/member-check';
 
 type Tab = 'LOGS' | 'MEMBERS' | 'PACKAGES';
 const errText = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
@@ -31,7 +32,8 @@ export default function HealthClubPage() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'INSIDE' | 'TOWELS_OUT'>('ALL');
   const [memberFilter, setMemberFilter] = useState<'ALL' | 'ACTIVE' | 'ENDING' | 'EXPIRED'>('ALL');
   const [search, setSearch] = useState('');
-  const [checkInOpen, setCheckInOpen] = useState(false);
+  const [checkInOpen, setCheckInOpen] = useState<{ memberId?: string } | false>(false);
+  const [drawerId, setDrawerId] = useState<string | null>(null);
   const [enroll, setEnroll] = useState<{ renewing: HealthClubMembershipDTO | null } | null>(null);
   const [editMember, setEditMember] = useState<HealthClubMembershipDTO | null>(null);
   const [pkgEditing, setPkgEditing] = useState<HealthClubPackageDTO | 'new' | null>(null);
@@ -89,9 +91,15 @@ export default function HealthClubPage() {
           <div className="flex items-center gap-1.5">
             {canManagePackages && <Button variant="secondary" icon={<Plus className="size-3.5" />} onClick={() => { setTab('PACKAGES'); setPkgEditing('new'); }}>New package</Button>}
             <Button variant="secondary" icon={<UserPlus className="size-3.5" />} onClick={() => setEnroll({ renewing: null })}>Enrol member</Button>
-            <Button variant="primary" icon={<LogIn className="size-3.5" />} onClick={() => setCheckInOpen(true)}>Check in guest</Button>
+            <Button variant="primary" icon={<LogIn className="size-3.5" />} onClick={() => setCheckInOpen({})}>Check in guest</Button>
           </div>
         }
+      />
+
+      <MemberDoorCheck
+        onLetIn={(m) => setCheckInOpen({ memberId: m.id })}
+        onRenew={(m) => setEnroll({ renewing: m })}
+        onOpen={(m) => setDrawerId(m.id)}
       />
 
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
@@ -176,7 +184,7 @@ export default function HealthClubPage() {
                     const left = Math.round((Date.parse(`${ends}T00:00:00Z`) - Date.parse(`${todayYmd()}T00:00:00Z`)) / 86_400_000);
                     return (
                       <tr key={m.id} className="align-middle hover:bg-surface-2/30">
-                        <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent">{m.membershipNo}</td>
+                        <td className="px-3.5 py-2.5 font-mono text-[12px] font-bold text-accent"><button type="button" className="hover:underline" onClick={() => setDrawerId(m.id)}>{m.membershipNo}</button>{m.termsCount > 1 && <span className="block font-sans text-[10.5px] font-medium text-fg-subtle">{m.termsCount - 1} renewal{m.termsCount === 2 ? '' : 's'}</span>}</td>
                         <td className="px-3.5 py-2.5"><p className="font-semibold">{m.memberName}</p><p className="text-[11px] text-fg-subtle">{m.memberPhone || <button type="button" className="font-medium text-warning hover:underline" onClick={() => setEditMember(m)}>Add phone number</button>}{m.memberEmail ? ` · ${m.memberEmail}` : ''}</p></td>
                         <td className="px-3.5 py-2.5"><p>{m.packageName ?? 'Membership'}{m.fromPos && <Pill tone="blue" className="ml-1.5">Sold at POS</Pill>}</p><p className="text-[11px] text-fg-subtle">{SERVICE_LABEL[m.service]}</p></td>
                         <td className="px-3.5 py-2.5 text-[11.5px] text-fg-muted whitespace-nowrap">{shortDay(dayOf(m.startDate))} → {shortDay(ends)}{m.isActive && <span className={cn('block', left <= 7 ? 'font-semibold text-warning' : 'text-fg-subtle')}>{left <= 0 ? 'ends today' : `${left} day${left === 1 ? '' : 's'} left`}</span>}</td>
@@ -185,7 +193,8 @@ export default function HealthClubPage() {
                         <td className="px-3.5 py-2.5"><Pill tone={m.isActive ? 'green' : m.paused ? 'amber' : 'neutral'} dot>{m.isActive ? 'Active' : m.paused ? 'Paused' : 'Expired'}</Pill></td>
                         <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
-                            {m.documentId && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => printDocument(m.documentId!, 'A4')}>Receipt</Button>}
+                            <Button size="sm" variant="ghost" icon={<IdCard className="size-3" />} onClick={() => printMemberCard(m.id, '80MM')}>Card</Button>
+                            {m.documentId && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => printDocument(m.documentId!, '80MM')}>Receipt</Button>}
                             <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} onClick={() => setEnroll({ renewing: m })}>Renew</Button>
                             <Button size="sm" variant="ghost" icon={<Pencil className="size-3" />} onClick={() => setEditMember(m)}>Edit</Button>
                             {m.paused && <Button size="sm" variant="ghost" loading={toggleMember.isPending} onClick={() => toggleMember.mutate(m)}>Resume</Button>}
@@ -230,8 +239,26 @@ export default function HealthClubPage() {
         )}
       </div>
 
-      {checkInOpen && <CheckInDialog packages={packages} memberships={data?.memberships ?? []} onClose={() => setCheckInOpen(false)} />}
-      {enroll && <EnrollDialog packages={packages} renewing={enroll.renewing} onClose={() => setEnroll(null)} />}
+      {checkInOpen && <CheckInDialog packages={packages} memberships={data?.memberships ?? []} presetMemberId={checkInOpen.memberId} onClose={() => setCheckInOpen(false)} />}
+      {enroll && (
+        <EnrollDialog
+          key={enroll.renewing?.id ?? 'new'}
+          packages={packages}
+          renewing={enroll.renewing}
+          memberships={data?.memberships ?? []}
+          onRenewInstead={(m) => setEnroll({ renewing: m })}
+          onClose={() => { setEnroll(null); qc.invalidateQueries({ queryKey: ['healthclub'] }); }}
+        />
+      )}
+      {drawerId && (
+        <MemberDrawer
+          id={drawerId}
+          onClose={() => setDrawerId(null)}
+          onLetIn={(m) => { setDrawerId(null); setCheckInOpen({ memberId: m.id }); }}
+          onRenew={(m) => { setDrawerId(null); setEnroll({ renewing: m }); }}
+          onEdit={(m) => { setDrawerId(null); setEditMember(m); }}
+        />
+      )}
       {editMember && <EditMemberDialog member={editMember} canDelete={canDelete} onClose={() => setEditMember(null)} onRenew={() => { setEnroll({ renewing: editMember }); setEditMember(null); }} />}
       {pkgEditing && <PackageDialog pkg={pkgEditing === 'new' ? null : pkgEditing} onClose={() => setPkgEditing(null)} />}
       {reconcileLog && (

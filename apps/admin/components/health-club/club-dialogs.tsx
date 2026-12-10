@@ -1,21 +1,25 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { IdCard, Printer } from 'lucide-react';
 import type {
   CurrencyCode,
   HealthClubAccessLogDTO,
   HealthClubMembershipDTO,
   HealthClubPackageDTO,
   HealthClubService,
+  PosInHouseGuestDTO,
 } from '@reberon/contracts';
-import { ApiError, del, patch, post } from '@/lib/api';
+import { ApiError, del, get, patch, post } from '@/lib/api';
+import { RoomGuestPicker } from '@/components/pos/room-guest';
 import { money, toMinorStr } from '@/lib/money';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextArea, TextInput } from '@/components/ui/field';
 import { printDocument } from '@/components/documents/documents-panel';
+import { printDoc } from '@/lib/documents';
 import { toMajorStr } from '@/components/pos/pos-kit';
 
 export const SERVICE_LABEL: Record<HealthClubService, string> = {
@@ -176,7 +180,27 @@ export function PackageDialog({ pkg, onClose }: { pkg: HealthClubPackageDTO | nu
 
 /* ───────────────────────── Enrol / renew ───────────────────────── */
 
-export function EnrollDialog({ packages, renewing, onClose }: { packages: HealthClubPackageDTO[]; renewing: HealthClubMembershipDTO | null; onClose: () => void }) {
+/** Print a member's card: the receipt printer (80 mm) or an A4 sheet. */
+export function printMemberCard(id: string, paper: '80MM' | 'A4' = '80MM') {
+  void printDoc(`/v1/admin/healthclub/memberships/${id}/card?paper=${paper}`);
+}
+
+const phoneKey = (p: string | null | undefined) => (p ?? '').replace(/\D/g, '').slice(-9);
+
+export function EnrollDialog({
+  packages,
+  renewing,
+  memberships = [],
+  onClose,
+  onRenewInstead,
+}: {
+  packages: HealthClubPackageDTO[];
+  renewing: HealthClubMembershipDTO | null;
+  /** To spot a phone that already belongs to a member (renew them instead of a second number) */
+  memberships?: HealthClubMembershipDTO[];
+  onClose: () => void;
+  onRenewInstead?: (m: HealthClubMembershipDTO) => void;
+}) {
   const qc = useQueryClient();
   const options = useMemo(() => packages.filter((p) => p.days > 1 && p.isAvailable), [packages]);
   const [f, setF] = useState({
@@ -185,40 +209,90 @@ export function EnrollDialog({ packages, renewing, onClose }: { packages: Health
     discount: '', method: 'CASH' as 'CASH' | 'MOBILE_MONEY' | 'CARD' | 'BANK_TRANSFER', notes: '',
   });
   const [currency, setCurrency] = useState<CurrencyCode>('UGX');
-  // A renewal carries on from the end of what the member already has.
-  const oldEnd = renewing && renewing.isActive ? addDays(dayOf(renewing.endDate), 1) : null;
+  const [done, setDone] = useState<HealthClubMembershipDTO | null>(null);
+  // A renewal carries on from the end of what the member already has (or today, when that has passed).
+  const oldEnd = renewing ? addDays(dayOf(renewing.endDate), 1) : null;
   const [start, setStart] = useState(oldEnd && oldEnd > todayYmd() ? oldEnd : todayYmd());
   const pkg = options.find((p) => p.id === f.packageId);
   useEffect(() => { if (pkg && currency === 'USD' && !pkg.priceMinorUSD) setCurrency('UGX'); }, [pkg, currency]);
   const price = priceOf(pkg, currency, f.discount);
   const end = pkg ? addDays(start, pkg.days - 1) : start;
   const ok = f.name.trim().length >= 2 && f.phone.trim().length >= 7 && !!pkg && price?.total != null;
+  const already = !renewing && phoneKey(f.phone).length === 9 ? memberships.find((m) => phoneKey(m.memberPhone) === phoneKey(f.phone)) : undefined;
 
   const save = useMutation({
-    mutationFn: () => post<HealthClubMembershipDTO>('/healthclub/memberships', {
-      memberName: f.name.trim(), memberPhone: f.phone.trim(), memberEmail: f.email.trim() || undefined, packageId: f.packageId, currency,
-      discountMinor: price?.discount.toString() ?? '0', startDate: start, paymentMethod: f.method,
-      notes: f.notes.trim() || (renewing ? `Renewal of ${renewing.membershipNo}` : undefined),
-    }),
+    mutationFn: () =>
+      renewing
+        ? post<HealthClubMembershipDTO>(`/healthclub/memberships/${renewing.id}/renew`, {
+            packageId: f.packageId, currency, discountMinor: price?.discount.toString() ?? '0', startDate: start, paymentMethod: f.method, notes: f.notes.trim() || undefined,
+          })
+        : post<HealthClubMembershipDTO>('/healthclub/memberships', {
+            memberName: f.name.trim(), memberPhone: f.phone.trim(), memberEmail: f.email.trim() || undefined, packageId: f.packageId, currency,
+            discountMinor: price?.discount.toString() ?? '0', startDate: start, paymentMethod: f.method, notes: f.notes.trim() || undefined,
+          }),
     onSuccess: (mem) => {
-      toast.success(`${renewing ? 'Renewed' : 'Enrolled'} ${mem.memberName} · ${mem.membershipNo}`, mem.documentId ? { action: { label: 'Print receipt', onClick: () => printDocument(mem.documentId!, 'A4') } } : undefined);
+      toast.success(`${renewing ? 'Renewed' : 'Enrolled'} ${mem.memberName} · ${mem.membershipNo}`);
       refresh(qc);
-      onClose();
+      setDone(mem);
     },
-    onError: (e) => toast.error(errText(e, 'Could not enrol the member')),
+    onError: (e) => toast.error(errText(e, renewing ? 'Could not renew the member' : 'Could not enrol the member')),
   });
 
+  if (done) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        size="sm"
+        title={renewing ? 'Renewed — same member number' : 'Member enrolled'}
+        footer={<Button variant="primary" onClick={onClose}>Done</Button>}
+      >
+        <div className="grid gap-3">
+          <div className="rounded-2xl border border-line bg-surface-2/50 p-4 text-center">
+            <p className="text-[15px] font-bold">{done.memberName}</p>
+            <p className="mt-1 font-mono text-2xl font-extrabold tracking-wider text-accent">{done.membershipNo}</p>
+            <p className="mt-1 text-[12.5px] text-fg-muted">{done.packageName} · valid {shortDay(dayOf(done.startDate))} → <b className="text-fg">{shortDay(dayOf(done.endDate))}</b></p>
+          </div>
+          <p className="text-[12.5px] text-fg-muted">Give the member their card. They show it at the Health Club desk on every visit; it is scanned or the number typed before they go in.</p>
+          <Button variant="primary" size="lg" icon={<IdCard className="size-4" />} onClick={() => printMemberCard(done.id, '80MM')}>Print member card (receipt printer)</Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="secondary" icon={<Printer className="size-3.5" />} onClick={() => printMemberCard(done.id, 'A4')}>Card on A4</Button>
+            <Button variant="secondary" icon={<Printer className="size-3.5" />} disabled={!done.documentId} onClick={() => done.documentId && printDocument(done.documentId, '80MM')}>Receipt</Button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
+
   return (
-    <Dialog open onClose={onClose} size="lg" title={renewing ? `Renew · ${renewing.memberName}` : 'Enrol a member'} description="Choose the package — the price, dates and receipt follow from it.">
+    <Dialog
+      open
+      onClose={onClose}
+      size="lg"
+      title={renewing ? `Renew · ${renewing.memberName} (${renewing.membershipNo})` : 'Enrol a member'}
+      description={renewing ? 'They keep their member number and card; the new period is added after the current one.' : 'Choose the package — the price, dates, receipt and member card follow from it.'}
+    >
       {options.length === 0 ? (
         <p className="rounded-lg border border-line bg-surface-2/50 p-3 text-[13px] text-fg-muted">There are no membership packages on sale yet. Add one under <b>Packages &amp; prices</b>.</p>
       ) : (
         <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (ok) save.mutate(); }}>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <TextInput label="Full name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-            <TextInput label="Phone" required placeholder="+256 77…" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
-            <TextInput label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-          </div>
+          {renewing ? (
+            <p className="rounded-lg bg-surface-2 p-2.5 text-[12.5px]">
+              <b>{renewing.memberName}</b> · {renewing.memberPhone || 'no phone'} · {renewing.isActive ? `valid until ${shortDay(dayOf(renewing.endDate))}` : renewing.paused ? 'paused' : `ended ${shortDay(dayOf(renewing.endDate))}`}
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <TextInput label="Full name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+              <TextInput label="Phone" required placeholder="+256 77…" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+              <TextInput label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+            </div>
+          )}
+          {already && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/50 bg-warning/10 px-3 py-2 text-[12.5px]">
+              <span>This phone belongs to <b>{already.memberName}</b> ({already.membershipNo}). A returning member keeps their number.</span>
+              {onRenewInstead && <Button size="sm" variant="secondary" onClick={() => onRenewInstead(already)}>Renew {already.membershipNo} instead</Button>}
+            </div>
+          )}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-[12px] font-medium text-fg">Package</span>
@@ -301,14 +375,19 @@ export function EditMemberDialog({ member, canDelete, onClose, onRenew }: { memb
 
 /* ───────────────────────── Check in ───────────────────────── */
 
-export function CheckInDialog({ packages, memberships, onClose }: { packages: HealthClubPackageDTO[]; memberships: HealthClubMembershipDTO[]; onClose: () => void }) {
+export function CheckInDialog({ packages, memberships, presetMemberId, onClose }: { packages: HealthClubPackageDTO[]; memberships: HealthClubMembershipDTO[]; presetMemberId?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const passes = useMemo(() => packages.filter((p) => p.days === 1 && p.isAvailable), [packages]);
   const active = useMemo(() => memberships.filter((x) => x.isActive), [memberships]);
-  const [mode, setMode] = useState<'WALK_IN' | 'MEMBER' | 'RESIDENT'>('WALK_IN');
-  const [membershipId, setMembershipId] = useState('');
-  const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
+  const preset = presetMemberId ? active.find((x) => x.id === presetMemberId) : undefined;
+  const [mode, setMode] = useState<'WALK_IN' | 'MEMBER' | 'RESIDENT'>(preset ? 'MEMBER' : 'WALK_IN');
+  const [membershipId, setMembershipId] = useState(preset?.id ?? '');
+  const [guestName, setGuestName] = useState(preset?.memberName ?? '');
+  const [guestPhone, setGuestPhone] = useState(preset?.memberPhone ?? '');
+  // A room guest: included in the stay, or charged to the room bill (ADR-093)
+  const [reservationId, setReservationId] = useState('');
+  const [roomPays, setRoomPays] = useState<'INCLUDED' | 'ROOM'>('INCLUDED');
+  const guests = useQuery({ queryKey: ['pos', 'in-house-guests'], queryFn: () => get<PosInHouseGuestDTO[]>('/pos/in-house-guests'), enabled: mode === 'RESIDENT' });
   const [packageId, setPackageId] = useState(passes[0]?.id ?? '');
   const [currency, setCurrency] = useState<CurrencyCode>('UGX');
   const [discount, setDiscount] = useState('');
@@ -324,7 +403,8 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
   useEffect(() => { if (pass && currency === 'USD' && !pass.priceMinorUSD) setCurrency('UGX'); }, [pass, currency]);
   const price = priceOf(pass, currency, discount);
   const pays = mode === 'WALK_IN';
-  const ok = (mode === 'WALK_IN' || guestName.trim().length >= 2) && (mode === 'MEMBER' ? !!member : !!pass) && (!pays || price?.total != null);
+  const toRoom = mode === 'RESIDENT' && roomPays === 'ROOM';
+  const ok = (mode === 'WALK_IN' || guestName.trim().length >= 2) && (mode === 'MEMBER' ? !!member : !!pass) && (!pays || price?.total != null) && (mode !== 'RESIDENT' || !!reservationId);
 
   const save = useMutation({
     mutationFn: () => post<HealthClubAccessLogDTO>('/healthclub/checkin', {
@@ -333,8 +413,9 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
       guestName: mode === 'WALK_IN' ? undefined : guestName.trim(), guestPhone: mode === 'WALK_IN' ? undefined : guestPhone.trim() || undefined,
       service: (mode === 'MEMBER' ? member?.service : pass?.service) ?? 'FULL_COMBO',
       tier: mode === 'MEMBER' ? member?.tier : mode === 'RESIDENT' ? 'RESIDENT_GUEST' : 'DAILY_PASS',
+      reservationId: mode === 'RESIDENT' ? reservationId : undefined,
       currency, discountMinor: pays ? (price?.discount.toString() ?? '0') : '0',
-      paymentMethod: pays ? method : 'MEMBER_PASS',
+      paymentMethod: pays ? method : toRoom ? 'ROOM_FOLIO' : 'MEMBER_PASS',
       gymTowelsIssued: Number(towels) || 0, sandalsIssued: sandals, showerCapIssued: cap, ropeIssued: rope, lockerNumber: locker.trim() || undefined,
     }),
     onSuccess: (log) => {
@@ -365,6 +446,26 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
             <option value="">— Choose a member —</option>
             {active.map((x) => <option key={x.id} value={x.id}>{x.membershipNo} · {x.memberName} ({x.packageName ?? SERVICE_LABEL[x.service]}, until {shortDay(dayOf(x.endDate))})</option>)}
           </SelectInput>
+        )}
+
+        {mode === 'RESIDENT' && (
+          <div className="grid gap-2">
+            <span className="text-[12px] font-medium text-fg">Room guest</span>
+            <RoomGuestPicker
+              guests={guests.data ?? []}
+              value={reservationId}
+              billCurrency={toRoom ? currency : undefined}
+              autoFocus
+              onChange={(g) => { setReservationId(g?.reservationId ?? ''); if (g) { setGuestName(g.guestName); setGuestPhone(g.guestPhone ?? ''); } }}
+            />
+            <div role="radiogroup" aria-label="Who pays" className="grid grid-cols-2 gap-1.5">
+              {(['INCLUDED', 'ROOM'] as const).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={roomPays === k} onClick={() => setRoomPays(k)} className={cn('rounded-lg border px-2.5 py-1.5 text-[12px] font-semibold', roomPays === k ? 'border-fg bg-fg text-bg' : 'border-line bg-surface-2 text-fg-muted')}>
+                  {k === 'INCLUDED' ? 'Included in the stay' : 'Charge to the room bill'}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {mode === 'WALK_IN' ? (
@@ -400,7 +501,11 @@ export function CheckInDialog({ packages, memberships, onClose }: { packages: He
           </div>
         )}
         {mode === 'MEMBER' && member && <p className="rounded-lg bg-surface-2 p-2.5 text-[12.5px] text-fg-muted">Covered by {member.packageName ?? 'the membership'} until <b className="text-fg">{shortDay(dayOf(member.endDate))}</b> — nothing to pay.</p>}
-        {mode === 'RESIDENT' && <p className="rounded-lg bg-surface-2 p-2.5 text-[12.5px] text-fg-muted">Included in the room stay — nothing to pay.</p>}
+        {mode === 'RESIDENT' && (
+          <p className="rounded-lg bg-surface-2 p-2.5 text-[12.5px] text-fg-muted">
+            {toRoom ? <>The pass price{price?.total != null ? <> (<b className="text-fg">{money(price.total, currency)}</b>)</> : ''} goes on the room bill and is paid at check-out.</> : 'Included in the room stay — nothing to pay.'}
+          </p>
+        )}
 
         <div className="grid grid-cols-2 items-center gap-3 rounded-lg border border-line p-3">
           <TextInput label="Gym towels issued" type="number" min={0} max={5} value={towels} onChange={(e) => setTowels(e.target.value)} />

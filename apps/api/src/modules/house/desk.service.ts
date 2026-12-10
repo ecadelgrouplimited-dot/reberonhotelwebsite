@@ -535,6 +535,15 @@ export class DeskService {
     if (!pre) throw notFound('Reservation');
     if (pre.status !== 'IN_HOUSE') throw badRequest('Only a guest who is in the house can check out');
     if (body.writeOffReason && !has(actor, 'payments:refund')) throw forbidden('Only the owner or a manager can close a bill with money owed');
+    // Bills still open at the restaurant, bar or anywhere else for this stay must be settled first (ADR-093).
+    const open = await this.prisma.posOrder.findMany({
+      where: { reservationId: id, status: { not: 'CANCELLED' }, settledAt: null, documentId: null, folioLineId: null },
+      select: { orderNumber: true, totalMinor: true, currency: true, outlet: { select: { name: true } } },
+    });
+    if (open.length) {
+      const list = open.map((o) => `${o.outlet.name} ${o.orderNumber} (${this.booking.money(o.totalMinor, o.currency)})`).join(', ');
+      throw badRequest(`${open.length === 1 ? 'A bill is' : `${open.length} bills are`} still open for this guest: ${list}. Add ${open.length === 1 ? 'it' : 'them'} to the room bill or take payment at the till first.`, [{ path: 'openBills', message: String(open.length) }]);
+    }
     if (body.payment) {
       if (!has(actor, 'payments:record')) throw forbidden('You cannot take payments');
       await this.booking.recordPayment(id, body.payment, actor);
@@ -792,6 +801,21 @@ export class DeskService {
       return s;
     });
     await this.audit.record({ actor, action: 'desk.move', entityType: 'Reservation', entityId: id, summary });
+    return this.booking.detail(id);
+  }
+
+  /* ───────── room charges on/off ───────── */
+
+  async setRoomCharges(id: string, allowed: boolean, reason: string | undefined, actor: AuthUser) {
+    const r = await this.prisma.reservation.findUnique({ where: { id }, select: { code: true, roomChargesAllowed: true } });
+    if (!r) throw notFound('Reservation');
+    if (r.roomChargesAllowed !== allowed) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.reservation.update({ where: { id }, data: { roomChargesAllowed: allowed, version: { increment: 1 } } });
+        await this.booking.change(tx, id, 'room_charges', `${allowed ? 'Room charges allowed again' : 'Room charges stopped — the tills take payment instead'}${reason ? `: ${reason}` : ''}`, actor.id);
+      });
+      await this.audit.record({ actor, action: 'desk.room_charges', entityType: 'Reservation', entityId: id, summary: `${allowed ? 'Allowed' : 'Stopped'} room charges on ${r.code}${reason ? ` (${reason})` : ''}` });
+    }
     return this.booking.detail(id);
   }
 

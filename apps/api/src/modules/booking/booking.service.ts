@@ -865,6 +865,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
       history: r.changes.map((c) => ({ id: c.id, kind: c.kind, summary: c.summary, actor: c.actorId ? (staff.get(c.actorId) ?? 'Staff') : c.kind === 'created' && r.source === 'DIRECT' ? 'Guest (website)' : 'System', createdAt: c.createdAt.toISOString() })),
       checkedInAt: r.checkedInAt?.toISOString() ?? null,
       checkedOutAt: r.checkedOutAt?.toISOString() ?? null,
+      roomChargesAllowed: r.roomChargesAllowed,
       reservationRooms: r.rooms.map((x) => ({ id: x.id, roomTypeId: x.roomTypeId, name: names.get(x.roomTypeId) ?? 'Room', quantity: x.quantity })),
       assignments: r.assignments.map((a) => ({ id: a.id, reservationRoomId: a.reservationRoomId, roomId: a.roomId, number: a.room.number, fromDate: iso(a.fromDate), toDate: iso(a.toDate), active: !a.releasedAt })),
       feedback: r.feedback ? { score: r.feedback.score, comment: r.feedback.comment, allowPublic: r.feedback.allowPublic, createdAt: r.feedback.createdAt.toISOString() } : null,
@@ -1008,7 +1009,7 @@ export class BookingService implements OnModuleInit, OnModuleDestroy {
         where: { status: { not: 'CANCELLED' }, settledAt: { gte: monthStart, lt: end } },
       }),
       this.prisma.healthClubAccessLog.findMany({
-        where: { checkedInAt: { gte: start, lt: end } },
+        where: { checkedInAt: { gte: start, lt: end }, OR: [{ paymentMethod: null }, { paymentMethod: { not: 'ROOM_FOLIO' } }] },
       }),
       this.prisma.reservation.findMany({
         where: {

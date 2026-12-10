@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import {
-  zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
+  zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zRoomChargesInput, zFeedbackInput, zFolioChargeInput, zGuestMergeInput, zGuestPatch,
   zHkStatusInput,
   zFreeRoomInput, zHkTaskCreateInput, zHkTaskPatch, zMoveRoomInput, zNoShowInput, zRecordStayInput, zReportQuery, zFinanceQuery, zMyPerformanceQuery, zBriefQuery, zRoomBlockInput,
   zRoomCreateInput, zRoomUpdateInput, zDayCloseInput,
@@ -77,6 +77,14 @@ export class DeskController {
   @Requires('desk:operate')
   checkIn(@Param('id') id: string, @Body(new ZodPipe(zCheckInInput)) body: z.infer<typeof zCheckInInput>, @CurrentUser() user: AuthUser) {
     return this.desk.checkIn(id, body, user);
+  }
+
+  /** Stop (or allow again) charges to this stay's room from the tills and the health club. */
+  @Post('reservations/:id/room-charges')
+  @HttpCode(200)
+  @Requires('desk:operate')
+  roomCharges(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zRoomChargesInput)) body: z.infer<typeof zRoomChargesInput>, @CurrentUser() user: AuthUser) {
+    return this.desk.setRoomCharges(id, body.allowed, body.reason, user);
   }
 
   @Post('reservations/:id/check-out')

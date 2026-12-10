@@ -19,6 +19,8 @@ import {
   zCreateExpenseInput,
   zCreateInventoryItemInput,
   zCreateMembershipInput,
+  zRenewMembershipInput,
+  zChargeOpenBillsInput,
   zHealthClubPackageInput,
   zUpdateHealthClubPackageInput,
   zUpdateMembershipInput,
@@ -47,7 +49,7 @@ import {
   zPosTableInput,
   zPosTablePatch,
 } from '@reberon/contracts';
-import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
+import { CurrentUser, Requires, has, type AuthUser } from '../../common/auth.js';
 import { forbidden } from '../../common/errors.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { env } from '../../config.js';
@@ -75,10 +77,30 @@ export class OperationsController {
     return this.ops.outlets();
   }
 
+  /** Room guests who can be billed — for the tills, the health club and the desk. */
   @Get('pos/in-house-guests')
-  @Requires('pos:operate')
-  inHouseGuests() {
+  inHouseGuests(@CurrentUser() user: AuthUser) {
+    if (!has(user, 'pos:operate') && !has(user, 'healthclub:operate') && !has(user, 'desk:operate')) throw forbidden();
     return this.ops.inHouseGuests();
+  }
+
+  /** Bills still open on a stay (linked, or named after its rooms) — for the desk at check-out and the till. */
+  @Get('pos/stays/:reservationId/open-bills')
+  stayOpenBills(@Param('reservationId', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    if (!has(user, 'desk:operate') && !has(user, 'pos:operate')) throw forbidden();
+    return this.ops.stayOpenBills(id);
+  }
+
+  /** Put a stay's open bills on its room bill (each settled to the room, ADR-093). */
+  @Post('pos/stays/:reservationId/charge-open-bills')
+  @HttpCode(200)
+  chargeOpenBills(
+    @Param('reservationId', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(zChargeOpenBillsInput)) body: z.infer<typeof zChargeOpenBillsInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    if (!has(user, 'desk:operate') && !has(user, 'pos:operate')) throw forbidden();
+    return this.ops.chargeOpenBills(id, body.orderIds, user);
   }
 
   @Get('pos/stock-items')
@@ -326,6 +348,43 @@ export class OperationsController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.ops.updateMembership(id, body, user);
+  }
+
+  /** Renew: same member number, a new paid period with its own receipt. */
+  @Post('healthclub/memberships/:id/renew')
+  @Requires('healthclub:operate')
+  renewMembership(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodPipe(zRenewMembershipInput)) body: z.infer<typeof zRenewMembershipInput>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.ops.renewMembership(id, body, user);
+  }
+
+  /** The door check: a scanned or typed member number (or phone) → may they come in? */
+  @Get('healthclub/check')
+  @Requires('healthclub:operate')
+  checkMember(@Query('q') q: string | undefined) {
+    return this.ops.checkMember(q ?? '');
+  }
+
+  @Get('healthclub/memberships/:id/check')
+  @Requires('healthclub:operate')
+  memberCheckById(@Param('id', ParseUUIDPipe) id: string) {
+    return this.ops.memberCheckById(id);
+  }
+
+  /** The member card to print (80 mm receipt printer or A4). */
+  @Get('healthclub/memberships/:id/card')
+  @Requires('healthclub:operate')
+  async memberCard(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('paper') paper: string | undefined,
+    @Query('autoprint') autoprint: string | undefined,
+    @Res() res: Response,
+  ) {
+    const out = await this.ops.renderMemberCardHtml(id, paper?.toUpperCase() === 'A4' ? 'A4' : '80MM', autoprint === '1');
+    sendDocument(res, out);
   }
 
   @Delete('healthclub/memberships/:id')

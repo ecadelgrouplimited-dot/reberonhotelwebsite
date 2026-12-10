@@ -2,13 +2,14 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CheckCircle2, Printer, Split } from 'lucide-react';
+import { BedDouble, CheckCircle2, Printer, Split } from 'lucide-react';
 import type { PosInHouseGuestDTO, PosOrderDTO, PosPaymentMethod } from '@reberon/contracts';
 import { ApiError, post } from '@/lib/api';
 import { money } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { SelectInput, TextInput } from '@/components/ui/field';
+import { TextInput } from '@/components/ui/field';
+import { RoomGuestPicker } from './room-guest';
 import { printDocument } from '@/components/documents/documents-panel';
 import { getAutoPrint } from '@/lib/slip-width';
 import {
@@ -43,7 +44,8 @@ export function SettleDialog({
 
   useEffect(() => {
     if (!order) return;
-    setMethod(order.paymentMethod || 'CASH');
+    // A bill tagged with a room guest offers the room first.
+    setMethod(order.reservationId ? 'ROOM_FOLIO' : order.paymentMethod || 'CASH');
     setResId(order.reservationId ?? '');
     setDiscount(order.discountMinor !== '0' ? toMajorStr(order.discountMinor, order.currency) : '');
     setTendered('');
@@ -135,15 +137,12 @@ export function SettleDialog({
           </button>
 
           {toRoom && (
-            <SelectInput label="Charge to room" value={resId} onChange={(e) => setResId(e.target.value)}>
-              <option value="">— Choose an in-house guest —</option>
-              {inHouseGuests.map((r) => (
-                <option key={r.reservationId} value={r.reservationId}>
-                  {r.roomNumber ? `Room ${r.roomNumber} · ` : ''}
-                  {r.guestName} ({r.code})
-                </option>
-              ))}
-            </SelectInput>
+            <RoomGuestPicker guests={inHouseGuests} value={resId} billCurrency={currency} autoFocus={!resId} onChange={(g) => setResId(g?.reservationId ?? '')} />
+          )}
+          {!toRoom && !split && resId && (
+            <button type="button" onClick={() => setMethod('ROOM_FOLIO')} className="-mt-1.5 inline-flex items-center gap-1.5 justify-self-start text-[12px] font-semibold text-accent hover:underline">
+              <BedDouble className="size-3.5" /> This bill is for {inHouseGuests.find((g) => g.reservationId === resId)?.rooms ? `room ${inHouseGuests.find((g) => g.reservationId === resId)!.rooms}` : 'a room guest'} — charge it to the room
+            </button>
           )}
 
           {!split && method === 'CASH' && (
@@ -203,7 +202,7 @@ export function SettleDialog({
               loading={settle.isPending}
               disabled={!discountValid || (sp ? !!sp.error : shortPaid) || (toRoom && !resId)}
             >
-              {sp ? `Confirm split · ${money(total, currency)}` : method === 'ROOM_FOLIO' ? 'Post to room' : `Confirm ${money(total, currency)}`}
+              {sp ? `Confirm split · ${money(total, currency)}` : method === 'ROOM_FOLIO' ? `Charge ${money(total, currency)} to the room` : `Confirm ${money(total, currency)}`}
             </Button>
           </div>
         </form>

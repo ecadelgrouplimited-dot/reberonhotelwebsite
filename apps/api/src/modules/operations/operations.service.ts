@@ -18,6 +18,9 @@ import type {
   InventoryUnitDTO,
   StoreLocationDTO,
   PosInHouseGuestDTO,
+  StayOpenBillDTO,
+  HealthClubTermDTO,
+  MemberCheckDTO,
   PosOrderDTO,
   PosRemovedItemDTO,
   PosOutletDTO,
@@ -51,6 +54,7 @@ import {
   zHealthClubPackageInput,
   zUpdateHealthClubPackageInput,
   zUpdateMembershipInput,
+  zRenewMembershipInput,
   zCreatePosCategoryInput,
   zCreatePosItemInput,
   zCreatePosOrderInput,
@@ -95,9 +99,19 @@ import { BRAND, docFooter, docShell, esc, letterhead, loadHotel, TEAR_FEED_HTML 
 import { NotificationsService } from '../notifications/notifications.service.js';
 /** Tier follows the package length: a day pass, a month-ish membership or a year. */
 const tierOfDays = (days: number): 'DAILY_PASS' | 'MONTHLY' | 'ANNUAL' => (days <= 1 ? 'DAILY_PASS' : days >= 365 ? 'ANNUAL' : 'MONTHLY');
+import { assertCanCharge, postRoomCharge, usdRate } from '../booking/room-charge.js';
 import { barcodeDto, describeCodes, posBarcodes, setInventoryBarcodes, setPosBarcodes } from './barcodes.js';
 
 /** Everything a bill's DTO needs: its outlet, lines, split parts and kitchen tickets. */
+/** "10 Dec 2026 – 8 Jan 2027" in Kampala time */
+const validity = (from: Date, to: Date) => {
+  const f = (d: Date) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Kampala' }).format(d);
+  return `${f(from)} – ${f(to)}`;
+};
+
+/** A bill nobody has paid yet (no receipt, not on a room, not voided). */
+const OPEN_BILL = { status: { not: 'CANCELLED' as const }, settledAt: null, documentId: null, folioLineId: null };
+
 const ORDER_INCLUDE = {
   outlet: true,
   items: true,
@@ -469,42 +483,103 @@ export class OperationsService {
     };
   }
 
+  /** Room guests the tills can bill: in the house, or confirmed and due today — with their room bill's state. */
   async inHouseGuests(): Promise<PosInHouseGuestDTO[]> {
+    const today = hotelToday();
     const [reservations, roomTypes] = await Promise.all([
       this.prisma.reservation.findMany({
-        where: { status: { in: ['IN_HOUSE', 'CONFIRMED'] } },
+        where: { OR: [{ status: 'IN_HOUSE' }, { status: 'CONFIRMED', arrival: { lte: new Date(`${today}T00:00:00Z`) }, departure: { gte: new Date(`${today}T00:00:00Z`) } }] },
         include: {
           contact: true,
           rooms: true,
-          assignments: {
-            where: { releasedAt: null },
-            include: { room: true },
-          },
+          assignments: { where: { releasedAt: null }, include: { room: true } },
         },
         orderBy: [{ status: 'desc' }, { arrival: 'asc' }],
-        take: 100,
+        take: 200,
       }),
       this.prisma.roomType.findMany({ select: { id: true, name: true } }),
     ]);
-    const rtMap = new Map(
-      roomTypes.map((rt) => {
-        const n = rt.name as Record<string, string> | null;
-        return [rt.id, n?.en ?? 'Room'];
-      }),
-    );
-    return reservations.map((r) => {
-      const assignedRoom = r.assignments[0]?.room?.number ?? null;
-      const rtId = r.rooms[0]?.roomTypeId;
-      return {
-        reservationId: r.id,
-        code: r.code,
-        status: r.status,
-        guestName: r.contact.name,
-        guestPhone: r.contact.phone,
-        roomNumber: assignedRoom,
-        roomTypeName: rtId ? (rtMap.get(rtId) ?? null) : null,
-      };
+    const rtMap = new Map(roomTypes.map((rt) => [rt.id, (rt.name as Record<string, string> | null)?.en ?? 'Room']));
+    const open = reservations.length
+      ? await this.prisma.posOrder.groupBy({
+          by: ['reservationId'],
+          where: { reservationId: { in: reservations.map((r) => r.id) }, ...OPEN_BILL },
+          _count: { _all: true },
+        })
+      : [];
+    const openBy = new Map(open.map((o) => [o.reservationId, o._count._all]));
+    return reservations
+      .map((r) => {
+        const numbers = r.assignments.map((a) => a.room.number).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        const rtId = r.rooms[0]?.roomTypeId;
+        return {
+          reservationId: r.id,
+          code: r.code,
+          status: r.status,
+          guestName: r.contact.name,
+          guestPhone: r.contact.phone,
+          roomNumber: numbers[0] ?? null,
+          rooms: numbers.join(', '),
+          roomTypeName: rtId ? (rtMap.get(rtId) ?? null) : null,
+          currency: r.currency as CurrencyCode,
+          balanceMinor: (r.totalMinor - r.paidMinor).toString(),
+          roomChargesAllowed: r.roomChargesAllowed,
+          openBills: openBy.get(r.id) ?? 0,
+        };
+      })
+      .sort((a, b) => (a.roomNumber ?? '~').localeCompare(b.roomNumber ?? '~', undefined, { numeric: true }));
+  }
+
+  /**
+   * Bills still open that belong to a stay: linked to it, or (not linked) named after one of its rooms
+   * ("Room 204", "Rm 204", "204"). The desk sees them before the guest leaves (ADR-093).
+   */
+  async stayOpenBills(reservationId: string): Promise<StayOpenBillDTO[]> {
+    const r = await this.prisma.reservation.findUnique({
+      where: { id: reservationId },
+      include: { assignments: { include: { room: { select: { number: true } } } } },
     });
+    if (!r) throw notFound('Reservation');
+    const numbers = [...new Set(r.assignments.map((a) => a.room.number))];
+    const rows = await this.prisma.posOrder.findMany({
+      where: {
+        ...OPEN_BILL,
+        OR: [
+          { reservationId },
+          ...(numbers.length ? [{ reservationId: null, tableOrRoom: { not: null }, createdAt: { gte: new Date(r.arrival.getTime() - 86_400_000) } }] : []),
+        ],
+      },
+      include: { outlet: { select: { name: true } }, items: { select: { quantity: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const named = (t: string | null) => {
+      const m = /^(?:room|rm)?\s*#?\s*([a-z]?\d{2,4}[a-z]?)\b/i.exec((t ?? '').trim());
+      return !!m && numbers.some((n) => n.toLowerCase() === m[1]!.toLowerCase());
+    };
+    return rows
+      .filter((o) => o.reservationId === reservationId || named(o.tableOrRoom))
+      .map((o) => ({
+        id: o.id,
+        orderNumber: o.orderNumber,
+        outletName: o.outlet.name,
+        tableOrRoom: o.tableOrRoom,
+        currency: o.currency as CurrencyCode,
+        totalMinor: o.totalMinor.toString(),
+        items: o.items.reduce((a, i) => a + i.quantity, 0),
+        servedByName: o.servedByName,
+        createdAt: o.createdAt.toISOString(),
+        linked: o.reservationId === reservationId,
+      }));
+  }
+
+  /** The desk puts a stay's open bills on its room bill in one go (each settled to the room, receipts as usual). */
+  async chargeOpenBills(reservationId: string, orderIds: string[], actor: AuthUser) {
+    const mine = new Set((await this.stayOpenBills(reservationId)).map((b) => b.id));
+    const stray = orderIds.filter((id) => !mine.has(id));
+    if (stray.length) throw badRequest('Some of those bills are not open on this stay any more — refresh');
+    const done: PosOrderDTO[] = [];
+    for (const id of orderIds) done.push(await this.settleOrder(id, { paymentMethod: 'ROOM_FOLIO', reservationId }, actor));
+    return { charged: done.length, bills: done.map((o) => ({ id: o.id, orderNumber: o.orderNumber, totalMinor: o.totalMinor, currency: o.currency })) };
   }
 
   async posStockItems() {
@@ -547,9 +622,28 @@ export class OperationsService {
     );
   }
 
+  /** Before ringing up a bill for a room: the stay can take charges, and a bill in the other currency has a rate to cross at. */
+  private async precheckRoomCharge(reservationId: string, currency: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const { r } = await assertCanCharge(tx, reservationId);
+      if (r.currency !== currency && !(await usdRate(tx))) {
+        throw badRequest(`${r.contact.name}'s room bill is in ${r.currency} and this bill is in ${currency}. A manager must set the dollar rate (Settings → Receipts, Tax & Invoicing) first — or bill in ${r.currency}.`);
+      }
+    });
+  }
+
   async createOrder(input: z.infer<typeof zCreatePosOrderInput>, actor: AuthUser): Promise<PosOrderDTO> {
     // Paid now but in parts: ring it up as an open bill, then settle it with the split (one path for
     // receipts and room charges), keeping the status a paid order gets (the kitchen still cooks it).
+    // Straight to a room: ring it up open, then settle it to the room — the one path that posts it
+    // to the folio and raises the stay's balance (ADR-093). Checked first, so nothing is half-made.
+    if (input.settleNow && !input.split?.length && input.paymentMethod === 'ROOM_FOLIO') {
+      if (!input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
+      await this.precheckRoomCharge(input.reservationId, input.currency);
+      const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId }, select: { type: true } });
+      const open = await this.createOrder({ ...input, settleNow: false, status: input.status ?? (outlet?.type === 'KITCHEN' ? 'PREPARING' : 'COMPLETED') }, actor);
+      return this.settleOrder(open.id, { paymentMethod: 'ROOM_FOLIO', reservationId: input.reservationId, customerName: input.customerName }, actor, { keepStatus: true });
+    }
     if (input.settleNow && input.split?.length) {
       const { split, ...rest } = input;
       const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId }, select: { type: true } });
@@ -562,7 +656,10 @@ export class OperationsService {
       }, 0n);
       const disc = BigInt(input.discountMinor ?? '0');
       this.splitParts({ paymentMethod: input.paymentMethod, split }, subtotal > disc ? subtotal - disc : 0n, input.currency);
-      if (split.some((p) => p.method === 'ROOM_FOLIO') && !input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
+      if (split.some((p) => p.method === 'ROOM_FOLIO')) {
+        if (!input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
+        await this.precheckRoomCharge(input.reservationId, input.currency);
+      }
       const open = await this.createOrder({ ...rest, settleNow: false, status: input.status ?? (outlet?.type === 'KITCHEN' ? 'PREPARING' : 'COMPLETED') }, actor);
       return this.settleOrder(open.id, { paymentMethod: input.paymentMethod, reservationId: input.reservationId ?? null, split }, actor, { keepStatus: true });
     }
@@ -601,7 +698,7 @@ export class OperationsService {
     const orderNumber = await this.nextSeq('ORD');
     const settleNow = input.settleNow !== false;
 
-    let folioLineId: string | null = null;
+    const folioLineId: string | null = null;
     let documentId: string | null = null;
     let guestName = input.customerName || 'Walk-in Guest';
     let guestPhone = input.customerPhone || null;
@@ -614,27 +711,9 @@ export class OperationsService {
       if (res) {
         if (!input.customerName) guestName = res.contact.name;
         if (!input.customerPhone) guestPhone = res.contact.phone;
-        if (settleNow && input.paymentMethod === 'ROOM_FOLIO') {
-          if (!res.folio) throw notFound('Reservation folio');
-          const summary = orderLines.map((l) => `${l.quantity}× ${l.itemName}`).join(', ');
-          const fl = await this.prisma.folioLine.create({
-            data: {
-              folioId: res.folio.id,
-              kind: 'EXTRA',
-              date: new Date(),
-              description: `${outlet.name} (${orderNumber}): ${summary}`,
-              amountMinor: total,
-              postedById: actor.id,
-            },
-          });
-          folioLineId = fl.id;
-        }
-      } else if (settleNow && input.paymentMethod === 'ROOM_FOLIO') {
-        throw notFound('Reservation folio');
       }
-    } else if (settleNow && input.paymentMethod === 'ROOM_FOLIO') {
-      throw badRequest('Select an active room reservation to charge to a room folio');
     }
+    // (A bill paid to a room never gets here settled: it goes through settleOrder above.)
 
     if (settleNow && input.paymentMethod !== 'ROOM_FOLIO' && total > 0n) {
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -925,26 +1004,30 @@ export class OperationsService {
     let roomNote: string | null = null;
     if (folioPart && folioPart.amountMinor > 0n) {
       if (!reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
-      const res = await this.prisma.reservation.findUnique({
-        where: { id: reservationId },
-        include: { contact: true, folio: true },
+      const summary = order.items.map((l) => `${l.quantity}× ${l.itemName}`).join(', ');
+      // Posted and marked on the bill in one go: two tills settling the same bill cannot both charge the room.
+      const charged = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "PosOrder" WHERE id = ${orderId}::uuid FOR UPDATE`;
+        const fresh = await tx.posOrder.findUniqueOrThrow({ where: { id: orderId }, select: { folioLineId: true, documentId: true } });
+        if (fresh.folioLineId || fresh.documentId) throw badRequest(`${order.orderNumber} was just paid on another till`);
+        const c = await postRoomCharge(tx, {
+          reservationId,
+          amountMinor: folioPart.amountMinor,
+          currency: order.currency,
+          kind: 'FNB',
+          description: `${order.outlet.name} (${order.orderNumber})${isSplit ? ` — part of the bill, ${formatMoney(folioPart.amountMinor, order.currency)}` : ''}: ${summary}`,
+          actor: { id: actor.id, name: actor.name },
+          source: `${order.outlet.name} bill ${order.orderNumber}`,
+        });
+        await tx.posOrder.update({ where: { id: orderId }, data: { folioLineId: c.lineId, reservationId, settledAt: new Date() } });
+        return c;
       });
-      if (!res || !res.folio) throw notFound('Reservation folio');
+      const res = await this.prisma.reservation.findUniqueOrThrow({ where: { id: reservationId }, include: { contact: true } });
       guestName = res.contact.name;
       guestPhone = res.contact.phone;
-      const summary = order.items.map((l) => `${l.quantity}× ${l.itemName}`).join(', ');
-      const fl = await this.prisma.folioLine.create({
-        data: {
-          folioId: res.folio.id,
-          kind: 'EXTRA',
-          date: new Date(),
-          description: `${order.outlet.name} (${order.orderNumber})${isSplit ? ` — part of the bill, ${formatMoney(folioPart.amountMinor, order.currency)}` : ''}: ${summary}`,
-          amountMinor: folioPart.amountMinor,
-          postedById: actor.id,
-        },
-      });
-      folioLineId = fl.id;
-      roomNote = `${formatMoney(folioPart.amountMinor, order.currency)} charged to the room (${res.code})`;
+      folioLineId = charged.lineId;
+      const crossed = charged.folioCurrency !== order.currency ? ` (${formatMoney(charged.postedMinor, charged.folioCurrency as CurrencyCode)} on the room bill)` : '';
+      roomNote = `${formatMoney(folioPart.amountMinor, order.currency)} charged to room ${charged.rooms || ''} (${res.code})${crossed}`.replace('room  (', 'the room (');
     }
     if (taken > 0n) {
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -1175,6 +1258,7 @@ export class OperationsService {
           ...(input.tableId !== undefined ? { tableId: (await this.resolveTable(input.tableId))?.id ?? null } : {}),
           ...(input.customerName !== undefined ? { customerName: input.customerName || 'Walk-in Guest' } : {}),
           ...(input.customerPhone !== undefined ? { customerPhone: input.customerPhone } : {}),
+          ...(input.reservationId !== undefined ? { reservationId: input.reservationId } : {}),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           subtotalMinor: nextSubtotal,
           discountMinor: nextDiscount,
@@ -1674,7 +1758,7 @@ export class OperationsService {
         verifyUrl = `${env.WEB_URL}/verify?number=${encodeURIComponent(doc.number)}&check=${encodeURIComponent(this.docs.checkCode(doc.number))}`;
       }
     }
-    return posSlip(order, kind, hotel, { last, verifyUrl, receiptNumber, ticket });
+    return posSlip({ ...order, roomCharge: await this.roomChargeOf(order) }, kind, hotel, { last, verifyUrl, receiptNumber, ticket });
   }
 
   /** A cash drawer opened at a desktop till. Recorded for every opening; a No sale says why. */
@@ -1692,6 +1776,19 @@ export class OperationsService {
       req,
     });
     return { ok: true };
+  }
+
+  /** A bill charged to a room: the room(s), stay code and guest, for the line the guest signs. */
+  private async roomChargeOf(order: { folioLineId: string | null; reservationId: string | null; payments?: { method: string }[] }) {
+    if (!order.reservationId || !(order.folioLineId || order.payments?.some((p) => p.method === 'ROOM_FOLIO'))) return null;
+    const r = await this.prisma.reservation.findUnique({
+      where: { id: order.reservationId },
+      select: { code: true, contact: { select: { name: true } }, assignments: { select: { releasedAt: true, room: { select: { number: true } } } } },
+    });
+    if (!r) return null;
+    const live = r.assignments.filter((a) => !a.releasedAt);
+    const rooms = [...new Set((live.length ? live : r.assignments).map((a) => a.room.number))].sort().join(', ');
+    return { rooms, code: r.code, guest: r.contact.name };
   }
 
   async renderPosOrderPrintHtml(id: string, kind: 'KOT' | 'BILL', autoprint: boolean, ticketId?: string) {
@@ -1743,6 +1840,10 @@ export class OperationsService {
       qrHtml = `<div class="qr">${renderQrSvg(qrTarget, 112)}<span>${esc(qrLabel)}</span></div>`;
     }
     const hotel = await loadHotel(this.prisma);
+    const room = isKot ? null : await this.roomChargeOf(order);
+    const roomHtml = room
+      ? `<section class="room"><b>CHARGED TO ROOM ${esc(room.rooms)}</b><span>${esc(room.guest)} · ${esc(room.code)}</span><div class="sig">Guest signature</div><div class="sig">Room no. &amp; name</div><small>Settled with the room bill at check-out</small></section>`
+      : '';
     // Amounts on the lines without the currency (it's on the total): shorter, so they always fit.
     const num = (minor: bigint) => Number(minor).toLocaleString('en-UG');
     const rowsHtml = order.items
@@ -1789,6 +1890,7 @@ export class OperationsService {
                 ${isPaid ? `<span class="ht-m">Paid · ${esc(order.payments.length > 1 ? order.payments.map((p) => `${p.method.replace(/_/g, ' ')} ${formatMoney(p.amountMinor, order.currency)}`).join(' + ') : order.paymentMethod.replace(/_/g, ' '))}</span>` : ''}
               </div>
             </section>
+            ${roomHtml}
             ${qrHtml}
             ${docFooter(hotel, [`Thank you · ${esc(order.outlet.name)}`], { thermal: true })}`
       }`;
@@ -1819,7 +1921,11 @@ export class OperationsService {
       .hero-tot { margin-top: 1mm; padding: 1.5mm .5mm; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .4mm; }
       .ht-l { font-size: 7.5px; font-weight: 800; letter-spacing: .08em; }
       .ht-v { font-size: 13.5px; font-weight: 800; white-space: nowrap; }
-      .ht-m { font-size: 8px; font-weight: 700; text-transform: uppercase; }`;
+      .ht-m { font-size: 8px; font-weight: 700; text-transform: uppercase; }
+      .room { margin-top: 1.5mm; padding: 1.2mm .5mm; border: 1.5px solid #000; text-align: center; display: flex; flex-direction: column; gap: .5mm; }
+      .room b { font-size: 10px; letter-spacing: .04em; }
+      .room span, .room small { font-size: 8px; font-weight: 700; }
+      .room .sig { margin-top: 5mm; border-top: 1px solid #000; padding-top: .4mm; font-size: 7.5px; font-weight: 700; text-align: left; }`;
     const html = docShell({ title: `${order.orderNumber} · ${isKot ? 'Kitchen ticket' : 'Bill'}`, nonce, narrow: true, thermal: true, body, css, autoprint });
     return { html, nonce };
   }
@@ -1844,6 +1950,8 @@ export class OperationsService {
         _count: { _all: true },
       }),
     ]);
+    const termRows = await this.prisma.healthClubTerm.groupBy({ by: ['membershipId'], _count: { _all: true } });
+    const termCount = new Map(termRows.map((t) => [t.membershipId, t._count._all]));
 
     const countMap = new Map(visitCounts.map((v) => [v.membershipId, v._count._all]));
     const todayStart = new Date();
@@ -1852,10 +1960,10 @@ export class OperationsService {
     const todayLogs = accessLogs.filter((l) => l.checkedInAt >= todayStart);
     const currentlyInside = accessLogs.filter((l) => !l.checkedOutAt).length;
     const towelsOutNow = accessLogs.reduce((acc, l) => acc + Math.max(0, l.gymTowelsIssued - l.gymTowelsReturned), 0);
-    const todayWalkInRev = todayLogs.reduce((acc, l) => acc + (l.currency === 'UGX' ? l.amountPaidMinor : 0n), 0n);
-    const todayMemRev = memberships
-      .filter((m) => m.createdAt >= todayStart && m.currency === 'UGX')
-      .reduce((acc, m) => acc + m.amountMinor, 0n);
+    const todayWalkInRev = todayLogs.reduce((acc, l) => acc + (l.currency === 'UGX' && l.paymentMethod !== 'ROOM_FOLIO' ? l.amountPaidMinor : 0n), 0n);
+    // Joining and renewing both count (ADR-093)
+    const todayTerms = await this.prisma.healthClubTerm.findMany({ where: { createdAt: { gte: todayStart }, currency: 'UGX' }, select: { amountMinor: true } });
+    const todayMemRev = todayTerms.reduce((acc, t) => acc + t.amountMinor, 0n);
 
     const now = new Date();
     const onPackage = new Map<string, { all: number; active: number }>();
@@ -1884,28 +1992,7 @@ export class OperationsService {
         members: onPackage.get(i.id)?.all ?? 0,
         activeMembers: onPackage.get(i.id)?.active ?? 0,
       })),
-      memberships: memberships.map((m) => ({
-        id: m.id,
-        membershipNo: m.membershipNo,
-        memberName: m.memberName,
-        memberPhone: m.memberPhone,
-        memberEmail: m.memberEmail,
-        tier: m.tier,
-        service: m.service,
-        packageId: m.packageId,
-        packageName: m.packageName,
-        fromPos: !!m.posOrderId,
-        currency: m.currency as CurrencyCode,
-        amountMinor: m.amountMinor.toString(),
-        startDate: m.startDate.toISOString(),
-        endDate: m.endDate.toISOString(),
-        isActive: m.isActive && m.endDate >= new Date(),
-        paused: !m.isActive,
-        documentId: m.documentId,
-        notes: m.notes,
-        visitsCount: countMap.get(m.id) ?? 0,
-        createdAt: m.createdAt.toISOString(),
-      })),
+      memberships: memberships.map((m) => this.mapMembership(m, countMap.get(m.id) ?? 0, termCount.get(m.id) ?? 1)),
       accessLogs: accessLogs.map((l) => ({
         id: l.id,
         membershipId: l.membershipId,
@@ -1978,6 +2065,16 @@ export class OperationsService {
       // The bill's discount is shared across its lines in proportion.
       const unit = order.subtotalMinor > 0n ? (l.unitPriceMinor * order.totalMinor) / order.subtotalMinor : 0n;
       for (let k = 0; k < l.quantity; k++) {
+        // A member buying again on the till is renewed, keeping their number (one match by phone, ADR-093).
+        const existing = k === 0 ? await this.memberByPhone(phone, order.customerName) : null;
+        if (existing) {
+          const r = await this.extendMembership(existing, {
+            pkg: { id: l.item!.id, name: l.item!.name, days, service: l.item!.clubService ?? 'FULL_COMBO' },
+            amount: unit, currency: order.currency, paymentMethod: order.paymentMethod, documentId: order.documentId, posOrderId: order.id,
+          }, actor);
+          made.push(r.membershipNo);
+          continue;
+        }
         const m = await this.prisma.healthClubMembership.create({
           data: {
             membershipNo: await this.nextSeq('HC'),
@@ -1996,6 +2093,13 @@ export class OperationsService {
             isActive: true,
             documentId: order.documentId,
             notes: `Sold at the POS on ${order.orderNumber}${phone ? '' : ' — add their phone number'}`,
+            terms: {
+              create: {
+                kind: 'JOIN', packageId: l.item!.id, packageName: l.item!.name, service: l.item!.clubService ?? 'FULL_COMBO', tier: tierOfDays(days),
+                startDate: start, endDate: new Date(start.getTime() + days * 86_400_000 - 1000), currency: order.currency, amountMinor: unit,
+                paymentMethod: order.paymentMethod, documentId: order.documentId, posOrderId: order.id, createdById: actor.id, createdByName: actor.name,
+              },
+            },
           },
         });
         made.push(m.membershipNo);
@@ -2129,7 +2233,7 @@ export class OperationsService {
     return { deleted: true, archived: false };
   }
 
-  private mapMembership(m: any, visitsCount = 0): HealthClubMembershipDTO {
+  private mapMembership(m: any, visitsCount = 0, termsCount = 1): HealthClubMembershipDTO {
     return {
       id: m.id,
       membershipNo: m.membershipNo,
@@ -2150,6 +2254,7 @@ export class OperationsService {
       documentId: m.documentId,
       notes: m.notes,
       visitsCount,
+      termsCount,
       createdAt: m.createdAt.toISOString(),
     };
   }
@@ -2177,15 +2282,16 @@ export class OperationsService {
         lines: [
           {
             date: now.toISOString().slice(0, 10),
-            description: `Health Club — ${pkg.name} (${membershipNo})`,
+            description: `Health Club — ${pkg.name} · member ${membershipNo} · valid ${validity(startDate, endDate)}`,
             amountMinor: amount.toString(),
           },
         ],
         payment: {
           method: input.paymentMethod.replace('_', ' '),
           reference: membershipNo,
-          purpose: `Health Club Membership (${pkg.name})`,
+          purpose: `Health Club Membership (${pkg.name}) · valid ${validity(startDate, endDate)}`,
         },
+        note: `Member number ${membershipNo} — present your member card at the Health Club on every visit.`,
         actor: { id: actor.id, name: actor.name },
       });
       documentId = doc.id;
@@ -2208,6 +2314,13 @@ export class OperationsService {
         isActive: true,
         documentId,
         notes: input.notes ?? null,
+        terms: {
+          create: {
+            kind: 'JOIN', packageId: pkg.id, packageName: pkg.name, service, tier, startDate, endDate,
+            currency: input.currency, amountMinor: amount, paymentMethod: input.paymentMethod, documentId,
+            createdById: actor.id, createdByName: actor.name,
+          },
+        },
       },
     });
 
@@ -2220,6 +2333,225 @@ export class OperationsService {
     });
 
     return this.mapMembership(m);
+  }
+
+  /** The one member with this phone (last 9 digits) and, when a name is given, the same first name. */
+  private async memberByPhone(phone: string | null | undefined, name?: string | null) {
+    const digits = (phone ?? '').replace(/\D/g, '').slice(-9);
+    if (digits.length < 9) return null;
+    const rows = await this.prisma.healthClubMembership.findMany({ where: { memberPhone: { endsWith: digits.slice(-7) } } });
+    const first = (x: string | null | undefined) => (x ?? '').trim().split(/\s+/)[0]!.toLowerCase();
+    const hits = rows.filter((m) => m.memberPhone.replace(/\D/g, '').endsWith(digits) && (!name || /^walk-?in/i.test(name) || first(m.memberName) === first(name)));
+    return hits.length === 1 ? hits[0]! : null;
+  }
+
+  /**
+   * A new paid period on an existing member: it starts the day after the current one ends (or today,
+   * or a chosen day, when that has passed), the dates and package move on, the number stays.
+   */
+  private async extendMembership(
+    m: { id: string; membershipNo: string; memberName: string; endDate: Date; isActive: boolean },
+    o: {
+      pkg: { id: string; name: string; days: number; service: any };
+      amount: bigint; currency: 'UGX' | 'USD' | string; paymentMethod: string; documentId: string | null; posOrderId?: string | null; startDate?: string;
+    },
+    actor: AuthUser,
+  ) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
+    const dayAfterEnd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date(m.endDate.getTime() + 1000));
+    const from = o.startDate ?? (dayAfterEnd > today ? dayAfterEnd : today);
+    const startDate = this.kampalaDay(from);
+    const endDate = new Date(startDate.getTime() + o.pkg.days * 86_400_000 - 1000);
+    const tier = tierOfDays(o.pkg.days);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.healthClubTerm.create({
+        data: {
+          membershipId: m.id, kind: 'RENEW', packageId: o.pkg.id, packageName: o.pkg.name, service: o.pkg.service, tier, startDate, endDate,
+          currency: o.currency as any, amountMinor: o.amount, paymentMethod: o.paymentMethod, documentId: o.documentId, posOrderId: o.posOrderId ?? null,
+          createdById: actor.id, createdByName: actor.name,
+        },
+      });
+      // The membership's own dates cover the run of periods: it keeps its start while the run is unbroken.
+      const unbroken = startDate.getTime() - m.endDate.getTime() <= 1000 * 2;
+      return tx.healthClubMembership.update({
+        where: { id: m.id },
+        data: {
+          ...(unbroken ? {} : { startDate }),
+          endDate, isActive: true, tier, service: o.pkg.service, packageId: o.pkg.id, packageName: o.pkg.name,
+          currency: o.currency as any, amountMinor: o.amount, ...(o.documentId ? { documentId: o.documentId } : {}),
+          ...(o.posOrderId ? { posOrderId: o.posOrderId } : {}),
+        },
+      });
+    });
+    await this.audit.record({
+      actor,
+      action: 'healthclub.membership.renew',
+      entityType: 'HealthClubMembership',
+      entityId: m.id,
+      summary: `Renewed ${m.memberName} (${m.membershipNo}) on ${o.pkg.name}: ${validity(startDate, endDate)} for ${o.currency} ${o.amount}${o.posOrderId ? ' at the POS' : ''}`,
+    });
+    return updated;
+  }
+
+  async renewMembership(id: string, input: z.infer<typeof zRenewMembershipInput>, actor: AuthUser): Promise<HealthClubMembershipDTO> {
+    const m = await this.prisma.healthClubMembership.findUnique({ where: { id } });
+    if (!m) throw notFound('Membership');
+    const pkg = await this.clubPackage(input.packageId);
+    if (!pkg.isAvailable) throw badRequest(`${pkg.name} is switched off — turn it on before selling it`);
+    if ((pkg.clubDays ?? 1) < 2) throw badRequest(`${pkg.name} is a day pass, not a membership`);
+    const { amount } = this.clubPrice(pkg, input.currency, input.discountMinor);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
+    const dayAfterEnd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date(m.endDate.getTime() + 1000));
+    const from = input.startDate ?? (dayAfterEnd > today ? dayAfterEnd : today);
+    const start = this.kampalaDay(from);
+    const end = new Date(start.getTime() + pkg.clubDays! * 86_400_000 - 1000);
+    let documentId: string | null = null;
+    if (amount > 0n) {
+      const doc = await this.docs.issueDirectDocument({
+        kind: 'RECEIPT',
+        currency: input.currency,
+        amountMinor: amount,
+        issuedTo: { name: m.memberName, phone: m.memberPhone || null, email: m.memberEmail },
+        lines: [{ date: new Date().toISOString().slice(0, 10), description: `Health Club renewal — ${pkg.name} · member ${m.membershipNo} · valid ${validity(start, end)}`, amountMinor: amount.toString() }],
+        payment: { method: input.paymentMethod.replace('_', ' '), reference: m.membershipNo, purpose: `Health Club renewal (${pkg.name}) · valid ${validity(start, end)}` },
+        note: `Member number ${m.membershipNo} — present your member card at the Health Club on every visit.`,
+        actor: { id: actor.id, name: actor.name },
+      });
+      documentId = doc.id;
+    }
+    await this.extendMembership(m, {
+      pkg: { id: pkg.id, name: pkg.name, days: pkg.clubDays!, service: pkg.clubService ?? 'FULL_COMBO' },
+      amount, currency: input.currency, paymentMethod: input.paymentMethod, documentId, startDate: from,
+    }, actor);
+    if (input.notes) await this.prisma.healthClubMembership.update({ where: { id }, data: { notes: input.notes } });
+    return this.memberDto(id);
+  }
+
+  private async memberDto(id: string) {
+    const [m, visits, terms] = await Promise.all([
+      this.prisma.healthClubMembership.findUniqueOrThrow({ where: { id } }),
+      this.prisma.healthClubAccessLog.count({ where: { membershipId: id } }),
+      this.prisma.healthClubTerm.count({ where: { membershipId: id } }),
+    ]);
+    return this.mapMembership(m, visits, terms || 1);
+  }
+
+  /** Scan or type a member card (number, or a phone) at the door: is this person allowed in today? */
+  async checkMember(q: string): Promise<MemberCheckDTO> {
+    const raw = q.trim();
+    if (raw.length < 3) throw badRequest('Scan the card or type the member number');
+    // Cards carry the number; a QR may carry a link ending in it. Tolerate spaces and missing dashes.
+    const code = (/(HC-?\d{4}-?\d+)/i.exec(raw)?.[1] ?? raw).toUpperCase().replace(/\s+/g, '');
+    const norm = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let m = await this.prisma.healthClubMembership.findFirst({ where: { membershipNo: { equals: code, mode: 'insensitive' } } });
+    if (!m) {
+      const all = await this.prisma.healthClubMembership.findMany({ where: { membershipNo: { contains: norm(code).replace(/^HC/, '').slice(-4) } } });
+      m = all.find((x) => norm(x.membershipNo) === norm(code)) ?? null;
+    }
+    if (!m && /\d{7,}/.test(raw.replace(/\D/g, ''))) m = await this.memberByPhone(raw);
+    if (!m) throw notFound(`Member ${raw}`);
+    const [terms, visits, inside] = await Promise.all([
+      this.prisma.healthClubTerm.findMany({ where: { membershipId: m.id }, orderBy: { startDate: 'desc' } }),
+      this.prisma.healthClubAccessLog.findMany({ where: { membershipId: m.id }, orderBy: { checkedInAt: 'desc' }, take: 8 }),
+      this.prisma.healthClubAccessLog.findFirst({ where: { membershipId: m.id, checkedOutAt: null }, orderBy: { checkedInAt: 'desc' } }),
+    ]);
+    const visitsCount = await this.prisma.healthClubAccessLog.count({ where: { membershipId: m.id } });
+    const now = new Date();
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(now);
+    const endDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(m.endDate);
+    const daysLeft = m.endDate < now ? 0 : Math.round((Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) + 1;
+    const status: MemberCheckDTO['status'] = !m.isActive
+      ? 'PAUSED'
+      : m.endDate < now
+        ? 'EXPIRED'
+        : m.startDate > now
+          ? 'NOT_STARTED'
+          : daysLeft <= 7
+            ? 'ENDS_SOON'
+            : 'VALID';
+    return {
+      status,
+      daysLeft,
+      member: this.mapMembership(m, visitsCount, terms.length || 1),
+      terms: terms.map((t) => this.mapTerm(t)),
+      recentVisits: visits.map((v) => ({ id: v.id, service: v.service, checkedInAt: v.checkedInAt.toISOString(), checkedOutAt: v.checkedOutAt?.toISOString() ?? null, lockerNumber: v.lockerNumber })),
+      insideSince: inside?.checkedInAt.toISOString() ?? null,
+    };
+  }
+
+  async memberCheckById(id: string) {
+    const m = await this.prisma.healthClubMembership.findUnique({ where: { id }, select: { membershipNo: true } });
+    if (!m) throw notFound('Membership');
+    return this.checkMember(m.membershipNo);
+  }
+
+  private mapTerm(t: any): HealthClubTermDTO {
+    return {
+      id: t.id, kind: t.kind === 'RENEW' ? 'RENEW' : 'JOIN', packageName: t.packageName, service: t.service,
+      startDate: t.startDate.toISOString(), endDate: t.endDate.toISOString(), currency: t.currency as CurrencyCode,
+      amountMinor: t.amountMinor.toString(), paymentMethod: t.paymentMethod, documentId: t.documentId, fromPos: !!t.posOrderId,
+      createdByName: t.createdByName, createdAt: t.createdAt.toISOString(),
+    };
+  }
+
+  /** The member card: printed on the receipt printer (80 mm) or an A4 sheet, with a QR of the number for the door scanner. */
+  async renderMemberCardHtml(id: string, paper: '80MM' | 'A4', autoprint: boolean) {
+    const m = await this.prisma.healthClubMembership.findUnique({ where: { id } });
+    if (!m) throw notFound('Membership');
+    const [hotel, lastTerm, receipt] = await Promise.all([
+      loadHotel(this.prisma),
+      this.prisma.healthClubTerm.findFirst({ where: { membershipId: id }, orderBy: { createdAt: 'desc' } }),
+      m.documentId ? this.prisma.issuedDocument.findUnique({ where: { id: m.documentId }, select: { number: true } }) : Promise.resolve(null),
+    ]);
+    const thermal = paper === '80MM';
+    const nonce = randomBytes(16).toString('base64');
+    const now = new Date();
+    const ended = m.endDate < now;
+    const state = !m.isActive ? 'PAUSED' : ended ? 'EXPIRED' : 'VALID';
+    const fmt = (d: Date) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Kampala' }).format(d);
+    const stamp = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(now);
+    const facilities: Record<string, string> = { GYM_ONLY: 'Gym', STEAM_ONLY: 'Steam bath', SAUNA_ONLY: 'Sauna', STEAM_SAUNA: 'Steam & sauna', FULL_COMBO: 'Gym, steam & sauna' };
+    const row = (k: string, v: string) => `<div class="mr"><span class="mk">${esc(k)}</span><span class="mv">${esc(v)}</span></div>`;
+    const body = `
+      ${letterhead(hotel, { title: 'Health Club Member Card', narrow: thermal, thermal, badge: state === 'VALID' ? 'Valid' : state === 'PAUSED' ? 'Paused' : 'Expired', badgeTone: state === 'VALID' ? 'ok' : 'bad' })}
+      <section class="card">
+        <div class="who">${esc(m.memberName)}</div>
+        <div class="no">${esc(m.membershipNo)}</div>
+        <div class="qr">${renderQrSvg(m.membershipNo, thermal ? 132 : 150)}</div>
+        <div class="valid"><span>VALID</span><b>${esc(fmt(m.startDate))}</b><span>UNTIL</span><b class="until">${esc(fmt(m.endDate))}</b></div>
+      </section>
+      <section class="meta">
+        ${row('Package', m.packageName ?? 'Membership')}
+        ${row('Facilities', facilities[m.service] ?? m.service)}
+        ${row('Phone', m.memberPhone || '—')}
+        ${lastTerm ? row(lastTerm.kind === 'RENEW' ? 'Last renewed' : 'Joined', fmt(lastTerm.createdAt)) : ''}
+        ${lastTerm && lastTerm.amountMinor > 0n ? row('Paid', formatMoney(lastTerm.amountMinor, lastTerm.currency as CurrencyCode)) : ''}
+        ${receipt ? row('Receipt', receipt.number) : ''}
+        ${row('Printed', stamp)}
+      </section>
+      <ol class="rules">
+        <li>Show this card at the Health Club desk on every visit — you are let in only after it is checked.</li>
+        <li>The card is personal and cannot be lent or transferred.</li>
+        <li>Renew before the date above to keep your member number.</li>
+      </ol>
+      ${docFooter(hotel, [`Member ${esc(m.membershipNo)} · ${esc(m.memberName)}`], { thermal })}
+      ${thermal ? TEAR_FEED_HTML : ''}`;
+    const css = `
+      .card { margin: ${thermal ? '2mm 0' : '8mm auto'}; padding: ${thermal ? '2.5mm 1mm' : '8mm'}; border: ${thermal ? '1.5px solid #000' : `1.5px solid ${BRAND.line}`}; border-radius: ${thermal ? '2mm' : '5mm'}; text-align: center; ${thermal ? '' : 'max-width: 120mm;'} }
+      .who { font-size: ${thermal ? '13px' : '20px'}; font-weight: 800; line-height: 1.2; }
+      .no { margin-top: 1mm; font-family: ui-monospace, Menlo, monospace; font-size: ${thermal ? '15px' : '24px'}; font-weight: 800; letter-spacing: .06em; ${thermal ? '' : `color: ${BRAND.navy};`} }
+      .qr { display: flex; justify-content: center; margin: 2mm 0; }
+      .qr svg { width: ${thermal ? '30mm' : '40mm'}; height: auto; }
+      .valid { display: grid; grid-template-columns: auto 1fr; gap: .6mm 2mm; text-align: left; margin: 0 auto; width: fit-content; font-size: ${thermal ? '9px' : '13px'}; }
+      .valid span { font-size: ${thermal ? '7.5px' : '10px'}; font-weight: 800; letter-spacing: .08em; align-self: center; }
+      .valid b.until { font-size: ${thermal ? '11px' : '16px'}; }
+      .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2mm 2mm; padding: 1.5mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; ${thermal ? '' : 'max-width: 120mm; margin: 0 auto;'} }
+      .mr { display: flex; flex-direction: column; min-width: 0; }
+      .mk { font-size: ${thermal ? '7px' : '9.5px'}; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+      .mv { font-size: ${thermal ? '8.5px' : '12px'}; font-weight: 700; overflow-wrap: break-word; }
+      .rules { margin: 2mm 0; padding-left: 4mm; font-size: ${thermal ? '8px' : '11px'}; line-height: 1.35; ${thermal ? '' : 'max-width: 120mm; margin: 4mm auto;'} }`;
+    const html = docShell({ title: `${m.membershipNo} · Member card`, nonce, narrow: thermal, thermal, body, css, autoprint });
+    return { html, nonce };
   }
 
   async updateMembership(id: string, input: z.infer<typeof zUpdateMembershipInput>, actor: AuthUser): Promise<HealthClubMembershipDTO> {
@@ -2312,12 +2644,22 @@ export class OperationsService {
       service = pkg.clubService ?? service;
       tier = 'DAILY_PASS';
       packageName = pkg.name;
-      amount = input.paymentMethod === 'ROOM_FOLIO' || input.paymentMethod === 'MEMBER_PASS' ? 0n : this.clubPrice(pkg, input.currency, input.discountMinor).amount;
+      amount = input.paymentMethod === 'MEMBER_PASS' ? 0n : this.clubPrice(pkg, input.currency, input.discountMinor).amount;
+    }
+    if (input.paymentMethod === 'ROOM_FOLIO') {
+      if (!input.reservationId) throw badRequest('Choose the room guest whose bill this goes on');
+      if (!input.packageId) throw badRequest('Choose the day pass to charge to the room');
+      await this.precheckRoomCharge(input.reservationId, input.currency);
     }
     if (input.membershipId) {
       const mem = await this.prisma.healthClubMembership.findUnique({ where: { id: input.membershipId } });
       if (!mem) throw notFound('Membership');
-      if (!mem.isActive || mem.endDate < now) throw badRequest(`${mem.memberName}'s membership (${mem.membershipNo}) is not active — renew it first`);
+      if (!mem.isActive) throw badRequest(`${mem.memberName}'s membership (${mem.membershipNo}) is paused — a manager can resume it`);
+      if (mem.endDate < now) throw badRequest(`${mem.memberName}'s membership (${mem.membershipNo}) ended on ${validity(mem.endDate, mem.endDate).split(' – ')[0]} — renew it first`);
+      if (mem.startDate > now) throw badRequest(`${mem.memberName}'s membership (${mem.membershipNo}) starts on ${validity(mem.startDate, mem.startDate).split(' – ')[0]}`);
+      // One card, one person inside: a second entry on the same card while the first is in is refused.
+      const inside = await this.prisma.healthClubAccessLog.findFirst({ where: { membershipId: mem.id, checkedOutAt: null, checkedInAt: { gte: new Date(now.getTime() - 16 * 3600_000) } } });
+      if (inside) throw badRequest(`${mem.memberName} (${mem.membershipNo}) is already inside — checked in at ${new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(inside.checkedInAt)}. Check them out first.`);
       service = mem.service;
       tier = mem.tier;
       packageName = mem.packageName;
@@ -2372,8 +2714,26 @@ export class OperationsService {
       }
     }
 
+    // A room guest's pass goes on their room bill (and counts in the balance at check-out).
+    let folioLineId: string | null = null;
+    if (input.paymentMethod === 'ROOM_FOLIO' && amount > 0n) {
+      const c = await this.prisma.$transaction((tx) =>
+        postRoomCharge(tx, {
+          reservationId: input.reservationId!,
+          amountMinor: amount,
+          currency: input.currency,
+          kind: 'EXTRA',
+          description: `Health Club — ${packageName ?? service.replace('_', ' ')} (${input.guestName})`,
+          actor: { id: actor.id, name: actor.name },
+          source: `Health Club ${packageName ?? 'pass'}`,
+        }),
+      );
+      folioLineId = c.lineId;
+    }
+
     const row = await this.prisma.healthClubAccessLog.create({
       data: {
+        folioLineId,
         membershipId: input.membershipId ?? null,
         reservationId: input.reservationId ?? null,
         guestName: input.guestName,

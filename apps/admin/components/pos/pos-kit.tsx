@@ -22,7 +22,7 @@ export const PAYMENT_LABELS: Record<PosPaymentMethod, string> = {
   CASH: 'Cash',
   MOBILE_MONEY: 'Mobile Money',
   CARD: 'Card',
-  ROOM_FOLIO: 'Room Folio',
+  ROOM_FOLIO: 'Charge to room',
   BANK_TRANSFER: 'Bank Transfer',
 };
 

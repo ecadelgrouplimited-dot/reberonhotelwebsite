@@ -953,6 +953,8 @@ model Reservation {
   tourSessionId        String?
   createdById          String?           @db.Uuid
   version              Int               @default(1)
+  /// The desk can stop room charges (POS, health club) for a stay, e.g. no deposit taken
+  roomChargesAllowed   Boolean           @default(true)
   isSeed               Boolean           @default(false)
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
@@ -1872,6 +1874,8 @@ model HealthClubMembership {
   updatedAt    DateTime          @updatedAt
 
   accessLogs HealthClubAccessLog[]
+  /// Every paid term: the first one (JOIN) and each renewal. The member keeps one number for life.
+  terms      HealthClubTerm[]
 
   @@index([memberPhone])
   @@index([isActive, endDate])
@@ -1899,6 +1903,8 @@ model HealthClubAccessLog {
   lockerNumber      String?
   attendantId       String?               @db.Uuid
   attendantName     String?
+  /// A visit charged to a room: the folio line it was posted as
+  folioLineId       String?               @db.Uuid
   checkedInAt       DateTime              @default(now())
   checkedOutAt      DateTime?
   isSeed            Boolean               @default(false)
@@ -1907,6 +1913,35 @@ model HealthClubAccessLog {
 
   @@index([checkedInAt])
   @@index([membershipId])
+}
+
+/// One paid period of a membership. Membership.startDate/endDate cover all of them together.
+model HealthClubTerm {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  membershipId  String            @db.Uuid
+  /// JOIN for the first period, RENEW after
+  kind          String            @default("JOIN")
+  packageId     String?           @db.Uuid
+  packageName   String?
+  service       HealthClubService
+  tier          MembershipTier
+  startDate     DateTime
+  endDate       DateTime
+  currency      Currency          @default(UGX)
+  amountMinor   BigInt
+  paymentMethod String?
+  documentId    String?           @db.Uuid
+  /// Paid on a POS bill (its revenue is counted with the POS)
+  posOrderId    String?           @db.Uuid
+  createdById   String?           @db.Uuid
+  createdByName String?
+  isSeed        Boolean           @default(false)
+  createdAt     DateTime          @default(now())
+
+  membership HealthClubMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([membershipId, startDate])
+  @@index([createdAt])
 }
 
 model Quotation {

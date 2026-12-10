@@ -262,8 +262,36 @@ export interface PosInHouseGuestDTO {
   guestName: string;
   guestPhone: string | null;
   roomNumber: string | null;
+  /** Every room the stay holds now, e.g. "204, 205" */
+  rooms: string;
   roomTypeName: string | null;
+  /** The room bill's currency and what is owed on it now */
+  currency: CurrencyCode;
+  balanceMinor: string;
+  /** False when the desk has stopped room charges for this stay */
+  roomChargesAllowed: boolean;
+  /** Bills still open on this stay at any outlet */
+  openBills: number;
 }
+
+/** Bills not yet paid that belong to a stay — checked before the guest leaves. */
+export interface StayOpenBillDTO {
+  id: string;
+  orderNumber: string;
+  outletName: string;
+  tableOrRoom: string | null;
+  currency: CurrencyCode;
+  totalMinor: string;
+  items: number;
+  servedByName: string | null;
+  createdAt: string;
+  /** Linked to the stay; false = only its table/room name matches one of the stay's rooms */
+  linked: boolean;
+}
+
+export const zChargeOpenBillsInput = z.object({
+  orderIds: z.array(z.string().uuid()).min(1).max(50),
+});
 
 export const zCreatePosOrderInput = z.object({
   outletId: z.string().uuid(),
@@ -311,6 +339,8 @@ export const zUpdatePosOrderInput = z.object({
   customerPhone: z.string().trim().max(40).optional().nullable(),
   discountMinor: z.string().regex(/^\d+$/).optional(),
   notes: z.string().trim().max(500).optional().nullable(),
+  /** The room guest this bill belongs to (null: none) — so it shows at their check-out */
+  reservationId: z.string().uuid().optional().nullable(),
   /** Ignored: editing a bill never changes who served it — that is a handover (ADR-062) */
   servedById: z.string().uuid().optional().nullable(),
   /** Ignored, as servedById */
@@ -422,7 +452,40 @@ export interface HealthClubMembershipDTO {
   documentId: string | null;
   notes: string | null;
   visitsCount: number;
+  /** Paid periods: 1 for a new member, +1 per renewal (the number never changes) */
+  termsCount: number;
   createdAt: string;
+}
+
+/** One paid period of a membership: joining or a renewal. */
+export interface HealthClubTermDTO {
+  id: string;
+  kind: 'JOIN' | 'RENEW';
+  packageName: string | null;
+  service: HealthClubService;
+  startDate: string;
+  endDate: string;
+  currency: CurrencyCode;
+  amountMinor: string;
+  paymentMethod: string | null;
+  documentId: string | null;
+  fromPos: boolean;
+  createdByName: string | null;
+  createdAt: string;
+}
+
+export type MemberCheckStatus = 'VALID' | 'ENDS_SOON' | 'NOT_STARTED' | 'EXPIRED' | 'PAUSED';
+
+/** What the health club desk sees when a member card is scanned or typed. */
+export interface MemberCheckDTO {
+  status: MemberCheckStatus;
+  /** Whole days left including today (0 when ended) */
+  daysLeft: number;
+  member: HealthClubMembershipDTO;
+  terms: HealthClubTermDTO[];
+  recentVisits: { id: string; service: HealthClubService; checkedInAt: string; checkedOutAt: string | null; lockerNumber: string | null }[];
+  /** The visit still open (they are inside now) */
+  insideSince: string | null;
 }
 
 export interface HealthClubAccessLogDTO {
@@ -510,6 +573,17 @@ export const zCreateMembershipInput = z.object({
   notes: z.string().trim().max(400).optional(),
 });
 
+/** Renew a member: same number, a new paid period added after the current one (or from today when it has ended). */
+export const zRenewMembershipInput = z.object({
+  packageId: z.string().uuid(),
+  currency: z.enum(['UGX', 'USD']).default('UGX'),
+  discountMinor: z.string().regex(/^\d+$/).default('0'),
+  /** YYYY-MM-DD; by default the day after the current period ends, or today when it has ended */
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  paymentMethod: zPayMethod.default('CASH'),
+  notes: z.string().trim().max(400).optional(),
+});
+
 export const zUpdateMembershipInput = z.object({
   memberName: z.string().trim().min(2).max(120).optional(),
   memberPhone: z.string().trim().min(7).max(40).optional(),
@@ -535,6 +609,7 @@ export const zCheckInHealthClubInput = z.object({
   currency: z.enum(['UGX', 'USD']).default('UGX'),
   amountPaidMinor: z.string().regex(/^\d+$/).default('0'),
   discountMinor: z.string().regex(/^\d+$/).default('0'),
+  /** ROOM_FOLIO: a room guest's day pass goes on their room bill (reservationId needed) */
   paymentMethod: z.enum(['CASH', 'MOBILE_MONEY', 'CARD', 'ROOM_FOLIO', 'MEMBER_PASS']).default('CASH'),
   gymTowelsIssued: z.number().int().min(0).max(10).default(1),
   sandalsIssued: z.boolean().default(false),
