@@ -63,7 +63,44 @@ export const zRecordStayInput = z.object({
   note: optText(300),
 });
 
-export const zMoveRoomInput = z.object({ fromRoomId: z.string().uuid(), toRoomId: z.string().uuid(), reason: z.string().trim().min(3).max(200), allowDirty: z.boolean().default(false) });
+export const zMoveRoomInput = z.object({
+  fromRoomId: z.string().uuid(),
+  toRoomId: z.string().uuid(),
+  reason: z.string().trim().min(3).max(200),
+  allowDirty: z.boolean().default(false),
+  /** Into another room type (ADR-094): KEEP the booked price, or NEW_RATE — the remaining nights at the new type's rate. */
+  pricing: z.enum(['KEEP', 'NEW_RATE']).default('KEEP'),
+});
+
+/** What moving a guest to a given room means for the booking and the bill (ADR-094). */
+export interface MoveQuoteDTO {
+  sameType: boolean;
+  fromType: string;
+  toType: string;
+  currency: string;
+  /** The nights that move (tonight to departure) */
+  nights: string[];
+  /** What those nights cost now (booked price) */
+  bookedMinor: string;
+  /** At the new type's rate on the same rate plan; null when a night has no price */
+  newRateMinor: string | null;
+  missingRateNights: string[];
+  /** newRate − booked (null when no new rate) */
+  deltaMinor: string | null;
+  totalNowMinor: string;
+  paidMinor: string;
+  /** Why the move cannot go ahead (capacity, several rooms of the type…) */
+  blocked: string | null;
+}
+
+/** Rooms a guest can be moved to, grouped by type (their own type first). */
+export interface MoveOptionDTO {
+  roomTypeId: string;
+  name: string;
+  sameType: boolean;
+  sleeps: number;
+  rooms: { id: string; number: string; floor: number | null; hkStatus: string; free: boolean; why: string | null }[];
+}
 
 export const zFolioChargeInput = z.object({
   kind: z.enum(FOLIO_CHARGE_KINDS),

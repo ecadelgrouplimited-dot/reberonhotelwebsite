@@ -1,9 +1,9 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { BedDouble, CheckCircle2, FileText, Frown, LogIn, LogOut, Meh, Printer, Receipt, Smile, Star, TabletSmartphone } from 'lucide-react';
-import type { HkStatus, StayOpenBillDTO } from '@reberon/contracts';
+import type { HkStatus, MoveOptionDTO, MoveQuoteDTO, StayOpenBillDTO } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { money, toMinorStr } from '@/lib/money';
@@ -586,15 +586,17 @@ export function MoveRoomDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const can = useCan();
   const opts = useQuery({
-    queryKey: ['desk-options', stay?.id, 'move'],
-    queryFn: () => get<RoomOption[]>(`/desk/reservations/${stay!.id}/rooms`),
+    queryKey: ['desk-options', stay?.id, 'move-all'],
+    queryFn: () => get<MoveOptionDTO[]>(`/desk/reservations/${stay!.id}/move-options`),
     enabled: open && !!stay,
   });
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [reason, setReason] = useState('');
   const [allowDirty, setAllowDirty] = useState(false);
+  const [pricing, setPricing] = useState<'KEEP' | 'NEW_RATE'>('NEW_RATE');
 
   useEffect(() => {
     if (open) {
@@ -602,41 +604,51 @@ export function MoveRoomDialog({
       setTo('');
       setReason('');
       setAllowDirty(false);
+      setPricing('NEW_RATE');
     }
   }, [open, stay?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const current = currentRooms.find((a) => a.roomId === from);
-  const options =
-    opts.data
-      ?.find((o) => o.reservationRoomId === current?.reservationRoomId)
-      ?.rooms.filter((x) => x.id !== from && !currentRooms.some((a) => a.roomId === x.id)) ?? [];
-  const target = options.find((x) => x.id === to);
+  const taken = new Set(currentRooms.map((a) => a.roomId));
+  const groups = (opts.data ?? []).map((g) => ({ ...g, rooms: g.rooms.filter((x) => !taken.has(x.id)) })).filter((g) => g.rooms.length);
+  const target = groups.flatMap((g) => g.rooms).find((x) => x.id === to);
+  const quote = useQuery({
+    queryKey: ['move-quote', stay?.id, from, to],
+    queryFn: () => get<MoveQuoteDTO>(`/desk/reservations/${stay!.id}/move-quote?from=${from}&to=${to}`),
+    enabled: open && !!stay && !!from && !!to,
+  });
+  const q = quote.data;
+  const crossType = q ? !q.sameType : false;
+  const canReprice = !!q && q.newRateMinor !== null;
+  const effective = crossType && canReprice ? pricing : 'KEEP';
+  const lowers = crossType && effective === 'NEW_RATE' && BigInt(q?.deltaMinor ?? '0') < 0n && !can('payments:refund');
 
   const m = useMutation({
-    mutationFn: () => post(`/desk/reservations/${stay!.id}/move`, { fromRoomId: from, toRoomId: to, reason, allowDirty }),
+    mutationFn: () => post(`/desk/reservations/${stay!.id}/move`, { fromRoomId: from, toRoomId: to, reason, allowDirty, pricing: effective }),
     onSuccess: () => {
-      toast.success('Guest moved to new room. Previous room queued for housekeeping.');
+      toast.success(crossType ? `Moved to ${q?.toType}. The booking now follows the new room; the old room is on the cleaning list.` : 'Guest moved. The old room is on the cleaning list.');
       onDone();
     },
     onError: (e) => toast.error(errMsg(e)),
   });
 
+  const cur = q?.currency ?? stay?.currency ?? 'UGX';
+  const n = q?.nights.length ?? 0;
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      title={stay ? `Move Room · ${stay.guest.name}` : 'Move Room'}
-      description="Transfer an in-house guest to another available room number. The old room will be marked Vacant Dirty."
+      title={stay ? `Move room · ${stay.guest.name}` : 'Move room'}
+      description="Any free room, of this type or another. Moving to another type changes the booking too; you choose the price."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             loading={m.isPending}
-            disabled={!to || reason.trim().length < 3 || (target?.hkStatus === 'VACANT_DIRTY' && !allowDirty)}
+            disabled={!to || !q || !!q.blocked || lowers || reason.trim().length < 3 || (target?.hkStatus === 'VACANT_DIRTY' && !allowDirty)}
             onClick={() => m.mutate()}
           >
-            Confirm Room Move
+            {crossType ? `Move to ${q?.toType}` : 'Move guest'}
           </Button>
         </>
       }
@@ -645,58 +657,82 @@ export function MoveRoomDialog({
         {currentRooms.length > 1 && (
           <div className="flex flex-wrap gap-2">
             {currentRooms.map((a) => (
-              <button
-                key={a.roomId}
-                type="button"
-                onClick={() => setFrom(a.roomId)}
-                className={cn(
-                  'h-10 rounded-full border px-4 text-[13px] font-semibold',
-                  from === a.roomId ? 'border-fg bg-fg text-bg' : 'border-line-strong',
-                )}
-              >
-                From Room {a.number}
+              <button key={a.roomId} type="button" onClick={() => { setFrom(a.roomId); setTo(''); }} className={cn('h-10 rounded-full border px-4 text-[13px] font-semibold', from === a.roomId ? 'border-fg bg-fg text-bg' : 'border-line-strong')}>
+                From room {a.number}
               </button>
             ))}
           </div>
         )}
         {opts.isLoading ? (
-          <Skeleton className="h-24" />
+          <Skeleton className="h-32" />
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2">
-            {options.map((x) => {
-              const out = !x.free || ['OCCUPIED', 'BLOCKED', 'OUT_OF_ORDER'].includes(x.hkStatus);
-              return (
-                <button
-                  key={x.id}
-                  type="button"
-                  disabled={out}
-                  onClick={() => setTo(x.id)}
-                  className={cn(
-                    'min-h-14 rounded-2xl border px-3 py-2 text-left text-[1.1rem] font-semibold tabular transition disabled:opacity-40',
-                    to === x.id ? 'border-fg bg-fg text-bg' : 'border-line-strong hover:border-fg/40',
-                  )}
-                >
-                  {x.number}
-                  <span className="block text-[11px] font-normal">
-                    {out ? (x.why ?? 'Not free') : x.hkStatus === 'VACANT_DIRTY' ? 'Needs cleaning' : 'Ready'}
-                  </span>
-                </button>
-              );
-            })}
-            {!options.length && <p className="text-[13px] text-fg-muted">No other rooms of this suite type are available.</p>}
+          <div className="grid max-h-[46vh] gap-3 overflow-y-auto pr-1">
+            {groups.map((g) => (
+              <section key={g.roomTypeId} className="grid gap-1.5">
+                <p className="text-[12px] font-semibold text-fg-muted">
+                  {g.name} <span className="font-normal">· sleeps {g.sleeps}{g.sameType ? ' · same type' : ''}</span>
+                </p>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2">
+                  {g.rooms.map((x) => {
+                    const out = !x.free || ['OCCUPIED', 'BLOCKED', 'OUT_OF_ORDER'].includes(x.hkStatus);
+                    return (
+                      <button key={x.id} type="button" disabled={out} onClick={() => setTo(x.id)} className={cn('min-h-14 rounded-2xl border px-3 text-left text-[1.1rem] font-semibold tabular transition disabled:opacity-40', to === x.id ? 'border-fg bg-fg text-bg' : 'border-line-strong')}>
+                        {x.number}
+                        <span className="block text-[11px] font-normal">{out ? (x.why ?? 'Not free') : x.hkStatus === 'VACANT_DIRTY' ? 'Needs cleaning' : 'Ready'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+            {!groups.length && <p className="text-[13px] text-fg-muted">No other room is set up.</p>}
           </div>
         )}
-        {target?.hkStatus === 'VACANT_DIRTY' && (
-          <Switch label="Move guest before room is cleaned" checked={allowDirty} onChange={setAllowDirty} />
+
+        {to && quote.isLoading && <Skeleton className="h-16" />}
+        {q?.blocked && <p className="rounded-xl bg-danger/10 px-3 py-2 text-[13px] text-danger">{q.blocked}</p>}
+        {q && crossType && !q.blocked && (
+          <div className="grid gap-2 rounded-2xl border border-line p-3">
+            <p className="text-[13px]">
+              <b>{q.fromType}</b> → <b>{q.toType}</b>{n ? ` · ${n} night${n === 1 ? '' : 's'} left (${q.nights[0]} → departure)` : ' · no nights left to price'}
+            </p>
+            <div role="radiogroup" aria-label="Price" className="grid gap-2 sm:grid-cols-2">
+              <PriceChoice
+                active={effective === 'NEW_RATE'}
+                disabled={!canReprice}
+                onClick={() => setPricing('NEW_RATE')}
+                title={`Charge the ${q.toType} rate`}
+                body={canReprice
+                  ? <>{money(q.newRateMinor!, cur)} for {n} night{n === 1 ? '' : 's'} · <b className={BigInt(q.deltaMinor!) >= 0n ? 'text-fg' : 'text-success'}>{BigInt(q.deltaMinor!) >= 0n ? '+' : '−'}{money(BigInt(q.deltaMinor!) < 0n ? -BigInt(q.deltaMinor!) : BigInt(q.deltaMinor!), cur)}</b> on the bill</>
+                  : <>No {cur} price set for {q.missingRateNights.slice(0, 2).join(', ')}{q.missingRateNights.length > 2 ? '…' : ''} — set it in Calendar &amp; Rates</>}
+              />
+              <PriceChoice
+                active={effective === 'KEEP'}
+                onClick={() => setPricing('KEEP')}
+                title="Keep the booked price"
+                body={<>{money(q.bookedMinor, cur)} for {n} night{n === 1 ? '' : 's'} · bill unchanged. For a mistake on our side or a free upgrade.</>}
+              />
+            </div>
+            {lowers && <p className="text-[12.5px] text-warning">The new room is cheaper: only the owner or a manager can lower the bill. Keep the booked price, or ask them.</p>}
+            {effective === 'NEW_RATE' && canReprice && (
+              <p className="text-[12px] text-fg-muted">The bill becomes {money(BigInt(q.totalNowMinor) + BigInt(q.deltaMinor!), cur)} (paid {money(q.paidMinor, cur)}). The folio shows the old nights reversed and the new ones added.</p>
+            )}
+          </div>
         )}
-        <TextInput
-          label="Reason for move"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          placeholder="Guest preference, AC/plumbing maintenance, quieter view…"
-        />
+
+        {target?.hkStatus === 'VACANT_DIRTY' && <Switch label="Move before it is cleaned" checked={allowDirty} onChange={setAllowDirty} />}
+        <TextInput label="Why" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Wrong room given, noise, a fault, guest asked…" />
       </div>
     </Dialog>
+  );
+}
+
+function PriceChoice({ active, disabled, onClick, title, body }: { active: boolean; disabled?: boolean; onClick: () => void; title: string; body: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={active} disabled={disabled} onClick={onClick} className={cn('rounded-xl border p-3 text-left transition disabled:opacity-50', active ? 'border-accent bg-accent/5 ring-1 ring-accent' : 'border-line-strong hover:border-fg/40')}>
+      <span className="block text-[13px] font-semibold">{title}</span>
+      <span className="mt-0.5 block text-[12px] text-fg-muted">{body}</span>
+    </button>
   );
 }
 

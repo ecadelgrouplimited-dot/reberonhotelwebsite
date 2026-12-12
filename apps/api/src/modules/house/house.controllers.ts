@@ -65,6 +65,20 @@ export class DeskController {
     return this.desk.options(id);
   }
 
+  /** Rooms of every type an in-house guest can move to (ADR-094). */
+  @Get('reservations/:id/move-options')
+  @Requires('desk:operate')
+  moveOptions(@Param('id', ParseUUIDPipe) id: string) {
+    return this.desk.moveOptions(id);
+  }
+
+  /** What a move means for the booking: same type, or another type at the booked price vs. its own rate. */
+  @Get('reservations/:id/move-quote')
+  @Requires('desk:operate')
+  moveQuote(@Param('id', ParseUUIDPipe) id: string, @Query('from', ParseUUIDPipe) from: string, @Query('to', ParseUUIDPipe) to: string) {
+    return this.desk.moveQuote(id, from, to);
+  }
+
   @Post('reservations/:id/assign')
   @HttpCode(200)
   @Requires('desk:operate')

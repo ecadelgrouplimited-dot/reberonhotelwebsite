@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { z } from 'zod';
 import { randomBytes } from 'node:crypto';
-import type { AutoAssignItemDTO, AutoAssignPlanDTO, DeskBoardDTO, DeskStayDTO, GuestRegisterRowDTO, HkStatus, zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zRecordStayInput, zMoveRoomInput } from '@reberon/contracts';
+import type { AutoAssignItemDTO, AutoAssignPlanDTO, DeskBoardDTO, DeskStayDTO, GuestRegisterRowDTO, HkStatus, zAssignRoomsInput, zAutoAssignInput, zCheckInInput, zCheckOutInput, zFolioChargeInput, zRecordStayInput, zMoveRoomInput, MoveOptionDTO, MoveQuoteDTO } from '@reberon/contracts';
 import { t } from '@reberon/contracts';
 import { formatMoney, hotelToday, type Currency } from '@reberon/utils';
 import type { Prisma } from '@reberon/db';
@@ -15,7 +15,7 @@ import { MessagingService } from '../notifications/messaging.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { DocumentsService } from '../documents/documents.service.js';
 import { BookingService } from '../booking/booking.service.js';
-import { InventoryService, day, iso, nightsOf, type Tx } from '../booking/inventory.service.js';
+import { InventoryService, InventoryUnavailable, day, iso, nightsOf, type Tx } from '../booking/inventory.service.js';
 import { RackService } from './rack.service.js';
 import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
 import { lt } from '../content/mappers.js';
@@ -773,18 +773,124 @@ export class DeskService {
 
   /* ───────── move room ───────── */
 
+  /** Every room the guest could be moved to, their own type first (ADR-094: other types allowed). */
+  async moveOptions(id: string): Promise<MoveOptionDTO[]> {
+    const r = await this.prisma.reservation.findUnique({ where: { id }, include: { rooms: true } });
+    if (!r) throw notFound('Reservation');
+    const today = hotelToday();
+    const from = iso(r.arrival) < today ? today : iso(r.arrival);
+    const to = iso(r.departure) > from ? iso(r.departure) : iso(new Date(day(from).getTime() + 86_400_000));
+    const [types, names] = await Promise.all([
+      this.prisma.roomType.findMany({ where: { deletedAt: null }, orderBy: { order: 'asc' } }),
+      this.booking.roomTypeNames(),
+    ]);
+    const mine = new Set(r.rooms.map((x) => x.roomTypeId));
+    const out = await Promise.all(
+      types.map(async (t) => ({
+        roomTypeId: t.id,
+        name: names.get(t.id) ?? 'Room',
+        sameType: mine.has(t.id),
+        sleeps: t.sleepsAdults + t.sleepsChildren,
+        rooms: await this.rack.candidates(t.id, from, to, r.id),
+      })),
+    );
+    return out.filter((t) => t.rooms.length).sort((a, b) => Number(b.sameType) - Number(a.sameType));
+  }
+
+  /** The nights that move and what they cost, booked vs. at the new room type's rate. Shared by the quote and the move. */
+  private async movePlan(db: Tx | PrismaService, id: string, fromRoomId: string, toRoomId: string) {
+    const r = await db.reservation.findUnique({ where: { id }, include: { rooms: true, folio: true, assignments: { where: { releasedAt: null }, include: { room: true } } } });
+    if (!r) throw notFound('Reservation');
+    if (r.status !== 'IN_HOUSE') throw badRequest('Move room is for guests in the house; before arrival, give a room or change the booking.');
+    const current = r.assignments.find((a) => a.roomId === fromRoomId);
+    if (!current) throw badRequest('The guest is not in that room');
+    const to = await db.room.findUnique({ where: { id: toRoomId } });
+    if (!to?.isActive) throw notFound('Room');
+    const rr = r.rooms.find((x) => x.id === current.reservationRoomId)!;
+    const sameType = to.roomTypeId === current.room.roomTypeId;
+    const names = await this.booking.roomTypeNames();
+    const today = hotelToday();
+    const start = iso(r.arrival) > today ? iso(r.arrival) : today;
+    const nights = start < iso(r.departure) ? nightsOf(start, iso(r.departure)) : [];
+    const booked = new Map((rr.nightly as { date: string; amountMinor: string }[]).map((n) => [n.date, BigInt(n.amountMinor)]));
+    const bookedMinor = nights.reduce((a, n) => a + (booked.get(n) ?? 0n), 0n);
+    let blocked: string | null = null;
+    const fresh = new Map<string, bigint>();
+    let missing: string[] = [];
+    if (!sameType) {
+      const type = await db.roomType.findUnique({ where: { id: to.roomTypeId } });
+      if (!type || type.deletedAt) blocked = `Room ${to.number} belongs to a room type that is no longer sold`;
+      else if (r.adults > type.sleepsAdults || r.adults + r.children > type.sleepsAdults + type.sleepsChildren) blocked = `${names.get(to.roomTypeId) ?? 'That room type'} sleeps up to ${type.sleepsAdults + type.sleepsChildren}; this booking is for ${r.adults + r.children}`;
+      else if (rr.quantity > 1) blocked = `This booking holds ${rr.quantity} ${names.get(rr.roomTypeId) ?? ''} rooms. To move one of them to another type, change the booking first.`;
+      if (nights.length) {
+        const rates = await db.rate.findMany({ where: { ratePlanId: r.ratePlanId, roomTypeId: to.roomTypeId, currency: r.currency, date: { in: nights.map(day) } } });
+        for (const x of rates) fresh.set(iso(x.date), x.amountMinor);
+        missing = nights.filter((n) => !fresh.has(n));
+      }
+    }
+    const newRateMinor = !sameType && !missing.length ? nights.reduce((a, n) => a + fresh.get(n)!, 0n) : null;
+    return { r, current, to, rr, sameType, nights, booked, fresh, bookedMinor, newRateMinor, missing, blocked, fromType: names.get(current.room.roomTypeId) ?? 'Room', toType: names.get(to.roomTypeId) ?? 'Room' };
+  }
+
+  async moveQuote(id: string, fromRoomId: string, toRoomId: string): Promise<MoveQuoteDTO> {
+    const p = await this.movePlan(this.prisma, id, fromRoomId, toRoomId);
+    return {
+      sameType: p.sameType,
+      fromType: p.fromType,
+      toType: p.toType,
+      currency: p.r.currency,
+      nights: p.nights,
+      bookedMinor: p.bookedMinor.toString(),
+      newRateMinor: p.newRateMinor?.toString() ?? null,
+      missingRateNights: p.missing,
+      deltaMinor: p.newRateMinor === null ? null : (p.newRateMinor - p.bookedMinor).toString(),
+      totalNowMinor: p.r.totalMinor.toString(),
+      paidMinor: p.r.paidMinor.toString(),
+      blocked: p.blocked,
+    };
+  }
+
   async move(id: string, body: z.infer<typeof zMoveRoomInput>, actor: AuthUser) {
     const today = hotelToday();
     const summary = await this.prisma.$transaction(async (tx) => {
-      const r = await this.lock(tx, id);
-      if (r.status !== 'IN_HOUSE') throw badRequest('Move room is for guests in the house; before arrival, just choose another room.');
-      const current = r.assignments.find((a) => a.roomId === body.fromRoomId);
-      if (!current) throw badRequest('The guest is not in that room');
-      const to = await tx.room.findUnique({ where: { id: body.toRoomId } });
-      if (!to?.isActive) throw notFound('Room');
-      if (to.roomTypeId !== current.room.roomTypeId) throw badRequest('Moves are within the same room type for now. For an upgrade, change the booking first.');
+      await this.lock(tx, id);
+      const p = await this.movePlan(tx, id, body.fromRoomId, body.toRoomId);
+      const { r, current, to, rr } = p;
       if (['OCCUPIED', 'BLOCKED', 'OUT_OF_ORDER'].includes(to.hkStatus)) throw conflict(`Room ${to.number} is not free`);
       if (to.hkStatus === 'VACANT_DIRTY' && !body.allowDirty) throw conflict(`Room ${to.number} has not been cleaned yet`);
+      const extra: string[] = [];
+      if (!p.sameType) {
+        // Another room type (ADR-094): the booking follows the guest — availability, and the price if asked.
+        if (p.blocked) throw badRequest(p.blocked);
+        const reprice = body.pricing === 'NEW_RATE';
+        if (reprice && p.newRateMinor === null) throw badRequest(`No ${r.currency} price for ${p.toType} on this rate for ${p.missing.slice(0, 3).join(', ')}${p.missing.length > 3 ? '…' : ''}. Set it in Calendar & Rates, or keep the booked price.`);
+        const delta = reprice ? p.newRateMinor! - p.bookedMinor : 0n;
+        if (delta < 0n && !has(actor, 'payments:refund')) throw forbidden('The new room is cheaper: only the owner or a manager can lower the bill. Keep the booked price, or ask them.');
+        if (p.nights.length) {
+          await this.inventory.release(tx, rr.roomTypeId, p.nights, 1, 'sold');
+          try {
+            await this.inventory.sell(tx, to.roomTypeId, p.nights, 1);
+          } catch (e) {
+            if (e instanceof InventoryUnavailable) throw conflict(`No ${p.toType} room is free on some of the remaining nights`);
+            throw e;
+          }
+        }
+        const nightly = (rr.nightly as { date: string; amountMinor: string }[]).map((n) => (reprice && p.fresh.has(n.date) ? { date: n.date, amountMinor: p.fresh.get(n.date)!.toString() } : n));
+        await tx.reservationRoom.update({ where: { id: rr.id }, data: { roomTypeId: to.roomTypeId, nightly } });
+        if (reprice && p.nights.length && delta !== 0n) {
+          const folioId = r.folio!.id;
+          await tx.folioLine.create({ data: { folioId, kind: 'ADJUSTMENT', description: `Moved to ${p.toType} — ${p.nights.length} night${p.nights.length === 1 ? '' : 's'} of ${p.fromType} reversed`, date: day(today), amountMinor: -p.bookedMinor, postedById: actor.id } });
+          await tx.folioLine.createMany({
+            data: p.nights.map((n) => ({ folioId, kind: 'ROOM' as const, description: `${p.toType} × 1 — room ${to.number}`, date: day(n), quantity: 1, amountMinor: p.fresh.get(n)!, postedById: actor.id })),
+          });
+          await tx.reservation.update({ where: { id }, data: { totalMinor: { increment: delta } } });
+        }
+        extra.push(
+          reprice
+            ? `${p.fromType} → ${p.toType}; ${p.nights.length} night(s) now ${this.booking.money(p.newRateMinor!, r.currency)} (${delta >= 0n ? '+' : '−'}${this.booking.money(delta < 0n ? -delta : delta, r.currency)})`
+            : `${p.fromType} → ${p.toType} at the booked price`,
+        );
+      }
       if (today > iso(current.fromDate)) await tx.roomAssignment.update({ where: { id: current.id }, data: { toDate: day(today), releasedAt: new Date() } });
       else await tx.roomAssignment.update({ where: { id: current.id }, data: { releasedAt: new Date() } });
       try {
@@ -796,11 +902,13 @@ export class DeskService {
       await tx.room.update({ where: { id: current.roomId }, data: { hkStatus: 'VACANT_DIRTY' } });
       await tx.room.update({ where: { id: to.id }, data: { hkStatus: 'OCCUPIED' } });
       await this.rack.ensureTask(current.roomId, today, 'DEPARTURE', tx, { priority: 1, notes: `Guest moved to ${to.number}` });
-      const s = `Moved from ${current.room.number} to ${to.number}: ${body.reason}`;
+      await tx.reservation.update({ where: { id }, data: { version: { increment: 1 } } });
+      const s = `Moved from ${current.room.number} to ${to.number}${extra.length ? ` (${extra.join('; ')})` : ''}: ${body.reason}`;
       await this.booking.change(tx, id, 'moved', s, actor.id);
       return s;
     });
     await this.audit.record({ actor, action: 'desk.move', entityType: 'Reservation', entityId: id, summary });
+    await this.rack.syncToday().catch(() => undefined);
     return this.booking.detail(id);
   }
 

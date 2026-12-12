@@ -973,6 +973,42 @@ describe('room charges and health club members (ADR-093)', () => {
   });
 });
 
+describe('moving a guest to another room type (ADR-094)', () => {
+  test('rooms of every type are offered; the booked price can be kept or the new rate charged; availability follows', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const guests = (await owner.get('/admin/pos/in-house-guests')).body as { reservationId: string; status: string }[];
+    let done = false;
+    for (const g of guests.filter((x) => x.status === 'IN_HOUSE')) {
+      const r = (await owner.get(`/admin/reservations/${g.reservationId}`)).body as { totalMinor: string; reservationRooms: { roomTypeId: string; quantity: number }[]; assignments: { roomId: string; active: boolean }[] };
+      const live = r.assignments.find((a) => a.active);
+      if (!live || r.reservationRooms.length !== 1 || r.reservationRooms[0]!.quantity !== 1) continue;
+      const opts = (await owner.get(`/admin/desk/reservations/${g.reservationId}/move-options`)).body as { roomTypeId: string; sameType: boolean; rooms: { id: string; free: boolean; hkStatus: string }[] }[];
+      assert.ok(opts.length >= 1);
+      assert.ok(opts[0]!.sameType, 'their own type first');
+      const other = opts.filter((o) => !o.sameType).flatMap((o) => o.rooms.filter((x) => x.free && !['OCCUPIED', 'BLOCKED', 'OUT_OF_ORDER'].includes(x.hkStatus)).map((x) => ({ ...x, type: o.roomTypeId })))[0];
+      if (!other) continue;
+      const q = await owner.get(`/admin/desk/reservations/${g.reservationId}/move-quote?from=${live.roomId}&to=${other.id}`);
+      assert.equal(q.status, 200, JSON.stringify(q.body));
+      assert.equal(q.body.sameType, false);
+      if (q.body.blocked) continue;
+      const pricing = q.body.newRateMinor !== null ? 'NEW_RATE' : 'KEEP';
+      const moved = await owner.post(`/admin/desk/reservations/${g.reservationId}/move`, { fromRoomId: live.roomId, toRoomId: other.id, reason: 'TEST wrong room given', allowDirty: true, pricing });
+      assert.equal(moved.status, 200, JSON.stringify(moved.body));
+      assert.equal(moved.body.reservationRooms[0].roomTypeId, other.type, 'the booking follows the room');
+      const expected = BigInt(r.totalMinor) + (pricing === 'NEW_RATE' ? BigInt(q.body.deltaMinor) : 0n);
+      assert.equal(BigInt(moved.body.totalMinor), expected);
+      assert.ok((moved.body.history as { summary: string }[]).some((h) => /TEST wrong room given/.test(h.summary)));
+      // Back to the first room at the booked price: the bill does not move.
+      const back = await owner.post(`/admin/desk/reservations/${g.reservationId}/move`, { fromRoomId: other.id, toRoomId: live.roomId, reason: 'TEST back again', allowDirty: true, pricing: 'KEEP' });
+      assert.equal(back.status, 200, JSON.stringify(back.body));
+      assert.equal(BigInt(back.body.totalMinor), expected);
+      done = true;
+      break;
+    }
+    assert.ok(done, 'an in-house stay with a free room of another type in the seed');
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');
