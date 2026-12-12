@@ -94,7 +94,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           echo "probe" > .sig-probe
-          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && npx tauri signer sign -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" .sig-probe >/dev/null 2>&1; then
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && pnpm exec tauri signer sign -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" .sig-probe >/dev/null 2>&1; then
             echo "VALID_SIGNING_KEY=1" >> "$GITHUB_ENV"
           else
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is missing or malformed — building installers without CI .sig (sign with reberon-house-updater.key at publish)"
@@ -110,12 +110,12 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build ${{ matrix.args }}
+        run: pnpm exec tauri build ${{ matrix.args }}
 
       - name: Build native installers (signed at publish)
         if: env.VALID_SIGNING_KEY != '1'
         working-directory: apps/desktop
-        run: npx tauri build ${{ matrix.args }} -c src-tauri/no-updater-sig.json
+        run: pnpm exec tauri build ${{ matrix.args }} -c src-tauri/no-updater-sig.json
 
       - name: Name the installers plainly
         shell: bash
