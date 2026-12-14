@@ -1,0 +1,176 @@
+Transcript of the voice note "WhatsApp Audio 2026-12-14 at 21.26.04.aac" (6 min 28 s).
+Machine transcription (Whisper small, English), not corrected. Two speakers, lines not attributed.
+Words that are likely misheard are noted in docs/planning/16-duty-rounds.md §0.
+
+Good evening.
+Good evening.
+Well done.
+Thank you.
+How are you doing?
+Fine.
+Thank you.
+Sorry, I was on a call.
+Oh.
+Yeah.
+So you were saying this is the QTAP?
+Yes.
+Yes.
+Yes.
+Yes.
+So instead of having another system, it's better to have a system.
+So it means everything is tracked with rain.
+Good.
+Okay.
+If it can be added, that's okay.
+Yes, it can.
+What I wanted, specifically, I wanted two kinds of things.
+Yes, yes.
+Because these people like to be supervised.
+Very true.
+So I want two people who are going to be tapping that thing.
+Okay.
+The guys themselves, the employees, like someone who is going to clean the room.
+Yes.
+What areas are they looking at?
+Yes.
+They are looking at the floors, they are looking at the toilet, they are looking at the grass.
+Okay.
+They are looking at the door, the balcony, changing the sheets, the towels, the toilet
+paper, refilling the shower gel.
+Yes.
+Yes.
+Yes.
+Yes.
+Checking what?
+Shower gel.
+Okay.
+Everything in the toilet.
+Literally.
+Whether the lights are working or not working.
+Yeah.
+Yeah.
+Are there any issues?
+Any issues.
+Eh?
+Must be reported.
+Then two.
+Hmm.
+I also want now the manager.
+Yes.
+Yes.
+Yes.
+To also be able to go and do so that he is able to effectively manage who they want to
+clean.
+He has to do the confirmations.
+Exactly.
+The confirmations.
+Hmm.
+And he checks and says confirm.
+Very true.
+Okay.
+Before anything is confirmed in the system.
+Because someone can just scan yet they didn't do anything.
+Yes.
+They didn't do anything.
+So the manager has to confirm it after the manager's confirmation.
+That's when the system will mark any activity as confirmed.
+Yeah.
+Now then you go to places like public, those public toilets.
+Yes.
+And I want the guys there every 30 minutes someone has to go there and do a check of
+those items.
+Eh?
+Yes.
+Yes.
+That we are talking about.
+So when the person does a check like how they clean the toilet, how they refills toilet
+paper, how they refills the hand washing soap, is the sink area clean, are the floors
+dried, are they wet.
+The same thing for the health club, someone should be able to tick and indicate whether
+they have put enough towels, enough workers, the floors are clean, the toilets are clean,
+there is shower gel, there are slippers, you know.
+Like everything, there is a key for the guys, there is what.
+The same thing with someone in London which will show whether they have done or they are
+hungry.
+So I want these things so that we are able, I'm able to check.
+You get that?
+Yeah, that is very true.
+And people are able to do it because they want major performance.
+They know there is accountability at the end of that day.
+Yes, accountability.
+Yes, you clean.
+So every time you do an action, I require it to be updated every 30 minutes or on an
+hourly basis.
+Yeah, yeah, yeah.
+Now, when I say on hourly basis, so that someone knows that they have to, they really have
+to do what?
+They must, they have to attend, they must ensure that they have done something, they have worked.
+Because it's very important, yeah.
+Even the manager, even though they are sitting in the office, I want you to see, they have
+to do the confirmation.
+Very true.
+So that they are able to go and actually check out these places.
+Is the kitchen, are they delivering?
+They clean, they work, all those kinds of things.
+That thing from, actually I want all the roles that these guys do on a daily basis.
+That is true.
+I want them to think that they have done it.
+That is the body style.
+I want them to show that, okay, the guy at the bar, that he has done stock.
+I think he has taken stock of what he has.
+Okay.
+Okay.
+The guys, the guys have done requisitions in time.
+Yes.
+Yes.
+Very true.
+That is true.
+Very true.
+Very true.
+Yeah.
+If you have not done anything.
+Yeah.
+That's why the manager has to be the final guy to approve it.
+Exactly.
+Because it will be questionable now.
+If someone says they are done, yet if they need to do anything, then how come it is approved?
+Yes.
+Yeah.
+You are very, very right.
+But you are also going to hope with accountability.
+But Russia is going to ensure that people are committed to do their duties instead of dodging.
+Because by this time, I must do this.
+By this time, I must do this.
+Because at the end of the day, our report is there.
+And then we shall have the performance reports on everything.
+That is very okay.
+I am going to implement that.
+Yeah.
+That is what I wanted.
+So that's what I want us to do it and I want it urgent.
+It's well, it's well, it's OK.
+You'll be able to go to be able to insist on having it on the same system that we have
+there.
+It's very OK.
+And then also, find the routine in the check on the system to see just how these guys are
+doing the right thing.
+I'm actually seeing, I do, I do monitor every, everything.
+I see actually, I see the performance.
+I'm even surprised we have several bills from the bar.
+He's actually active today.
+He's now doing the right thing.
+They're doing what?
+He's doing the right thing.
+The bar guy.
+Oh, yeah.
+Yeah.
+I'm really seeing he's active.
+Yeah.
+OK.
+Thank you so much.
+Let me, let me draft this, draft this down and then try implementing it.
+Oh, OK.
+OK.
+Thank you.
+Thank you.
+OK.
