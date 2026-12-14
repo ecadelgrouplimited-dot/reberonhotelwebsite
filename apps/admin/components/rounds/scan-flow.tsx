@@ -95,7 +95,7 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
       }),
     onSuccess: (r) =>
       done(
-        `${c?.name}: ${r.timing === 'ON_TIME' ? 'on time' : r.timing === 'LATE' ? 'late' : 'recorded'}${r.status === 'SUBMITTED' ? ' — waiting for the manager to confirm' : ''}${r.workOrderId ? ' · maintenance told' : ''}`,
+        `${c?.name}: ${r.timing === 'ON_TIME' ? 'on time' : r.timing === 'LATE' ? 'late' : 'recorded'}${r.status === 'SUBMITTED' ? ' — waiting for the manager to confirm' : ''}${r.workOrderId ? ' · maintenance told' : ''}${c?.kind === 'CLOCK' || c?.roomId ? (r.note ? ` · ${r.note}` : '') : ''}`,
       ),
     onError: (e) => {
       if (e instanceof OfflineQueuedError) return done(`${c?.name}: saved on this phone — it is sent with its real time when the connection is back`);
@@ -190,7 +190,7 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
                   ))}
                 </div>
               ) : (
-                <p className="rounded-2xl bg-surface-2 p-4 text-[13.5px]">{isDuty ? 'Mark this duty as done. A manager will check it and confirm.' : 'Just the scan: who, where and when are recorded.'}</p>
+                <p className="rounded-2xl bg-surface-2 p-4 text-[13.5px]">{isDuty ? 'Mark this duty as done. A manager will check it and confirm.' : c.kind === 'CLOCK' ? 'Send to clock in on today’s shift. Scan again when you leave to clock out.' : 'Just the scan: who, where and when are recorded.'}</p>
               )}
               {alerts.length > 0 && (
                 <div className="grid gap-2 rounded-2xl border border-warning/50 bg-warning/10 p-3">

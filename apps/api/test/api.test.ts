@@ -1120,6 +1120,71 @@ describe('duty rounds (ADR-095)', () => {
   });
 });
 
+describe('duty rounds joined to the House (ADR-095 stage 2)', () => {
+  test('a requisition ticks its duty once; a room checkpoint cleans and inspects the room; performance and close-the-day count it', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const hk = await as('housekeeping@reberonhotel.com');
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
+    const created: string[] = [];
+    try {
+      const duty = await owner.post('/admin/rounds/checkpoints', { name: 'TEST Requisitions on time', code: `RQ${Date.now().toString(36).toUpperCase()}`, kind: 'DUTY', autoSource: 'REQUISITION', autoDepartment: 'HEALTH_CLUB', items: [{ id: 'raised', label: 'Requisition raised' }], schedule: { mode: 'AT', times: ['23:59'] } });
+      assert.equal(duty.status, 201, JSON.stringify(duty.body));
+      created.push(duty.body.id);
+      const req = await owner.post('/admin/requisitions', { department: 'HEALTH_CLUB', title: 'TEST towels for tomorrow', items: [{ itemName: 'TEST towel', quantityRequested: 2 }] });
+      assert.equal(req.status, 201, JSON.stringify(req.body));
+      assert.equal((await owner.post('/admin/rounds/sync')).status, 200);
+      await owner.post('/admin/rounds/sync');
+      const scans = (await owner.get(`/admin/rounds/scans?checkpointId=${duty.body.id}`)).body as { note: string; flags: string[]; status: string; timing: string }[];
+      assert.equal(scans.length, 1, 'one scan per record, however often it runs');
+      assert.match(scans[0]!.note, /TEST towels for tomorrow/);
+      assert.ok(scans[0]!.flags.includes('AUTO'));
+      assert.equal(scans[0]!.status, 'SUBMITTED', 'still waits for the manager');
+      assert.equal(scans[0]!.timing, 'ON_TIME');
+
+      // A room: scan marks its cleaning task done; the manager's confirmation inspects it.
+      const types = (await owner.get('/admin/room-types-list')).body as { rooms: { id: string; number: string; isActive: boolean; hkStatus: string }[] }[];
+      const room = types.flatMap((t) => t.rooms).find((r) => r.isActive && r.hkStatus === 'VACANT_CLEAN');
+      assert.ok(room, 'a vacant clean room');
+      const made = await owner.post('/admin/rounds/checkpoints/rooms', { items: [{ id: 'floor', label: 'Floors clean' }], roomIds: [room.id] });
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      assert.equal(made.body.created, 1);
+      assert.equal((await owner.post('/admin/rounds/checkpoints/rooms', { items: [{ id: 'floor', label: 'Floors clean' }], roomIds: [room.id] })).body.skipped, 1);
+      const list = (await owner.get('/admin/rounds/checkpoints')).body as { id: string; roomId: string | null; url: string | null }[];
+      const cp = list.find((c) => c.roomId === room.id)!;
+      created.push(cp.id);
+      const token = cp.url!.split('/r/')[1]!;
+      assert.equal((await owner.patch(`/admin/rack/${room.id}/status`, { status: 'VACANT_DIRTY' })).status, 200);
+      const visit = await hk.post('/admin/rounds/scans', { token, scannedAt: new Date().toISOString(), answers: [{ itemId: 'floor', value: 'YES' }] });
+      assert.equal(visit.status, 201, JSON.stringify(visit.body));
+      assert.match(visit.body.note ?? '', /marked clean/);
+      const roomNow = async () => ((await owner.get('/admin/room-types-list')).body as typeof types).flatMap((t) => t.rooms).find((r) => r.id === room.id)!.hkStatus;
+      assert.equal(await roomNow(), 'VACANT_CLEAN');
+      const ok = await owner.post('/admin/rounds/confirm', { token, scannedAt: new Date().toISOString(), decisions: [{ scanId: visit.body.id, decision: 'CONFIRM' }] });
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      assert.equal(await roomNow(), 'INSPECTED');
+
+      // The staff entrance.
+      const clock = await owner.post('/admin/rounds/checkpoints', { name: 'TEST Staff entrance', code: `CL${Date.now().toString(36).toUpperCase()}`, kind: 'CLOCK', needsConfirm: false });
+      assert.equal(clock.status, 201, JSON.stringify(clock.body));
+      created.push(clock.body.id);
+      const punch = await hk.post('/admin/rounds/scans', { token: clock.body.url.split('/r/')[1], scannedAt: new Date().toISOString(), answers: [] });
+      assert.equal(punch.status, 201, JSON.stringify(punch.body));
+      assert.match(punch.body.note ?? '', /Clocked in|Already clocked|No staff record|Not on today/);
+
+      const perf = await owner.get(`/admin/rounds/performance?from=${today}&to=${today}`);
+      assert.equal(perf.status, 200, JSON.stringify(perf.body));
+      assert.ok(perf.body.people.some((p: { scans: number }) => p.scans > 0));
+      assert.ok(perf.body.managers.some((m: { confirmed: number }) => m.confirmed > 0));
+      assert.equal((await hk.get('/admin/rounds/performance')).status, 403);
+      const close = await owner.get(`/admin/day-close?date=${today}`);
+      assert.equal(close.status, 200);
+      assert.ok((close.body.checks as { key: string }[]).some((c) => c.key === 'rounds'));
+    } finally {
+      for (const id of created) await owner.del(`/admin/rounds/checkpoints/${id}`);
+    }
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');

@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
-import { zCheckpointInput, zCheckpointPatch, zChecklistTemplateInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
+import { zCheckpointInput, zCheckpointPatch, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { sendDocument } from '../documents/letterhead.js';
@@ -48,6 +48,24 @@ export class RoundsController {
   @Requires('rounds:confirm')
   today(@Query('date') date: string | undefined, @CurrentUser() user: AuthUser) {
     return this.rounds.today(user, ymd(date));
+  }
+
+  /** Performance over a period: people, departments, managers, checkpoints, the checks that fail most. */
+  @Get('performance')
+  @Requires('rounds:confirm')
+  async performance(@Query('from') from: string | undefined, @Query('to') to: string | undefined) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
+    await this.rounds.syncAutoDuties();
+    return this.rounds.performance(ymd(from) ?? today, ymd(to) ?? today);
+  }
+
+  /** Tick duties from stock counts and requisitions now (it also runs every 10 minutes). */
+  @Post('sync')
+  @HttpCode(200)
+  @Requires('rounds:confirm')
+  async sync() {
+    await this.rounds.syncAutoDuties();
+    return { ok: true };
   }
 
   @Get('waiting')
@@ -98,6 +116,14 @@ export class RoundsController {
   @Requires('rounds:manage')
   create(@Body(new ZodPipe(zCheckpointInput)) body: z.infer<typeof zCheckpointInput>, @CurrentUser() user: AuthUser) {
     return this.rounds.create(body, user);
+  }
+
+  /** One checkpoint per guest room, same checklist and schedule. */
+  @Post('checkpoints/rooms')
+  @HttpCode(200)
+  @Requires('rounds:manage')
+  forRooms(@Body(new ZodPipe(zRoomCheckpointsInput)) body: z.infer<typeof zRoomCheckpointsInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.createForRooms(body, user);
   }
 
   @Patch('checkpoints/:id')

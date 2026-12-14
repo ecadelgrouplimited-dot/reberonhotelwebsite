@@ -628,7 +628,7 @@ export interface BriefInsightsDTO {
 
 /* ───────── Close the day (night audit) ───────── */
 
-export type DayCheckKey = 'arrivals' | 'departures' | 'openBills' | 'balances' | 'unassigned' | 'rooms' | 'references';
+export type DayCheckKey = 'arrivals' | 'departures' | 'openBills' | 'balances' | 'unassigned' | 'rooms' | 'references' | 'rounds';
 
 export interface DayCheckItemDTO {
   id: string;

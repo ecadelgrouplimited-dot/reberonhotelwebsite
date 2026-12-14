@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import type { z } from 'zod';
 import { createStorage } from '@reberon/media';
 import {
-  zRoundSchedule,
   type CheckItem,
   type CheckpointCheckDTO,
   type CheckpointDTO,
@@ -19,6 +19,8 @@ import {
   type zRoundConfirmInput,
   type zRoundMissInput,
   type zRoundScanInput,
+  type zRoomCheckpointsInput,
+  type RoundsPerformanceDTO,
 } from '@reberon/contracts';
 import type { Prisma } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -29,7 +31,9 @@ import { env } from '../../config.js';
 import { renderQrSvg } from '../documents/qr.js';
 import { docShell, esc, loadHotel } from '../documents/letterhead.js';
 import { UpkeepService } from '../house/upkeep.service.js';
-import { addDays, at, distanceM, dueState, duesBetween, kampalaYmd, matchDue, scheduleText, windowOf } from './schedule.js';
+import { RackService } from '../house/rack.service.js';
+import { addDays, at, distanceM, duesBetween, kampalaYmd, matchDeadline, matchDue, scheduleText, windowOf } from './schedule.js';
+import { dayBounds, duesFor, scheduleOf } from './day.js';
 
 type CheckpointRow = Prisma.CheckpointGetPayload<object>;
 type ScanRow = Prisma.RoundScanGetPayload<{ include: { checkpoint: true } }>;
@@ -43,19 +47,21 @@ const PIN_ACCURACY_M = 30;
 @Injectable()
 export class RoundsService {
   private readonly storage = createStorage();
+  private readonly logger = new Logger('Rounds');
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly upkeep: UpkeepService,
+    private readonly rack: RackService,
   ) {}
 
   /* ───────── helpers ───────── */
 
   private sched(c: { schedule: unknown }): RoundSchedule {
-    const p = zRoundSchedule.safeParse(c.schedule);
-    return p.success ? p.data : { mode: 'ANY' };
+    return scheduleOf(c);
   }
+
 
   private items(c: { items: unknown }): CheckItem[] {
     return Array.isArray(c.items) ? (c.items as CheckItem[]) : [];
@@ -102,6 +108,8 @@ export class RoundsService {
       offRadius: c.offRadius === 'REFUSE' ? 'REFUSE' : 'FLAG',
       needsConfirm: c.needsConfirm,
       isActive: c.isActive,
+      autoSource: (c.autoSource as CheckpointDTO['autoSource']) ?? null,
+      autoDepartment: c.autoDepartment,
       scheduleText: scheduleText(s),
       today: extra.today ?? { due: 0, done: 0, confirmed: 0, missed: 0 },
       lastScanAt: extra.lastScanAt?.toISOString() ?? null,
@@ -148,17 +156,8 @@ export class RoundsService {
 
   /** Today's due times of one checkpoint with their state, from its scans and miss notes. */
   private dues(c: CheckpointRow, scans: { id: string; dueAt: Date | null; timing: string; status: string }[], notes: { dueAt: Date; action: string; reason: string }[], ymd: string, now: Date): RoundDueDTO[] {
-    const s = this.sched(c);
-    const { from, to } = this.dayBounds(ymd);
-    const byDue = new Map(scans.filter((x) => x.dueAt && x.status !== 'REJECTED').map((x) => [x.dueAt!.getTime(), x]));
-    const noteBy = new Map(notes.map((n) => [n.dueAt.getTime(), n]));
-    // A round due before the checkpoint existed can't have been missed.
-    const since = c.createdAt.getTime() - windowOf(s).onTimeMin * 60_000;
-    return duesBetween(s, from, to).filter((d) => d.getTime() >= since).map((d) => ({
-      checkpointId: c.id,
-      dueAt: d.toISOString(),
-      ...dueState(s, d, now, byDue.get(d.getTime()) ?? null, noteBy.get(d.getTime()) ?? null),
-    }));
+    const { from, to } = dayBounds(ymd);
+    return duesFor(c, scans, notes, from, to, now);
   }
 
   /* ───────── checkpoints ───────── */
@@ -188,13 +187,15 @@ export class RoundsService {
         zone: input.zone ?? null,
         departmentCode: input.departmentCode ?? null,
         roomId: input.roomId ?? null,
-        items: input.kind === 'SCAN' ? [] : (input.items as unknown as Prisma.InputJsonValue),
+        items: input.kind === 'SCAN' || input.kind === 'CLOCK' ? [] : (input.items as unknown as Prisma.InputJsonValue),
         schedule: input.schedule as unknown as Prisma.InputJsonValue,
         token: newToken(),
         radiusM: input.radiusM,
         offRadius: input.offRadius,
         needsConfirm: input.needsConfirm,
         isActive: input.isActive,
+        autoSource: input.kind === 'DUTY' ? (input.autoSource ?? null) : null,
+        autoDepartment: input.kind === 'DUTY' && input.autoSource ? (input.autoDepartment || null) : null,
       },
     });
     await this.audit.record({ actor, action: 'rounds.checkpoint.create', entityType: 'Checkpoint', entityId: c.id, summary: `Added checkpoint ${c.code} · ${c.name} (${scheduleText(this.sched(c))})` });
@@ -226,6 +227,9 @@ export class RoundsService {
         ...(input.needsConfirm !== undefined ? { needsConfirm: input.needsConfirm } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
         ...(input.resetLocation ? { lat: null, lng: null } : {}),
+        ...(input.autoSource !== undefined ? { autoSource: kind === 'DUTY' ? input.autoSource : null } : {}),
+        ...(input.autoDepartment !== undefined ? { autoDepartment: input.autoDepartment || null } : {}),
+        ...(kind !== 'DUTY' ? { autoSource: null, autoDepartment: null } : {}),
       },
     });
     await this.audit.record({ actor, action: 'rounds.checkpoint.update', entityType: 'Checkpoint', entityId: id, summary: `Updated checkpoint ${c.code} · ${c.name}${input.isActive === false ? ' (stopped)' : ''}${input.resetLocation ? ' · pin cleared' : ''}` });
@@ -475,6 +479,28 @@ export class RoundsService {
       await this.prisma.roundScan.update({ where: { id }, data: { workOrderId } });
     }
 
+    // The staff entrance clocks the person in or out on their roster shift; a room's checkpoint cleans its task.
+    const notes: string[] = [];
+    if (c.kind === 'CLOCK') notes.push(await this.clock(actor, scannedAt));
+    if (c.roomId && c.kind !== 'CLOCK') {
+      const done = await this.roomTask(c.roomId, 'DONE', actor);
+      if (done) notes.push(done);
+    }
+    if (notes.length) {
+      const note = [input.note, ...notes].filter(Boolean).join(' · ');
+      await this.prisma.roundScan.update({ where: { id }, data: { note } });
+      row.note = note;
+    }
+    if (issue) {
+      await this.audit.record({
+        actor,
+        action: 'rounds.problem',
+        entityType: 'Checkpoint',
+        entityId: c.id,
+        summary: `${c.name}: ${answers.filter((a) => a.alert).map((a) => `${a.label} — ${a.reason}`).join('; ')}`,
+      });
+    }
+
     await this.audit.record({
       actor,
       action: 'rounds.scan',
@@ -522,6 +548,12 @@ export class RoundsService {
         }),
       ),
     );
+    // A guest room's visit confirmed is its inspection; rejected, the room goes back to be cleaned.
+    if (c.roomId) {
+      const yes = input.decisions.some((d) => d.decision === 'CONFIRM');
+      const why = input.decisions.find((d) => d.decision === 'REJECT')?.note;
+      await this.roomTask(c.roomId, yes ? 'INSPECTED' : 'TODO', actor, why ? `Rejected at inspection: ${why}` : undefined);
+    }
     const ok = input.decisions.filter((d) => d.decision === 'CONFIRM').length;
     const no = input.decisions.length - ok;
     await this.audit.record({
@@ -532,6 +564,282 @@ export class RoundsService {
       summary: `At ${c.code} · ${c.name}: confirmed ${ok}${no ? `, rejected ${no}` : ''} (${scans.map((s) => s.userName).join(', ')})${distance !== null ? ` · ${distance} m from the pin` : ''}`,
     });
     return { confirmed: ok, rejected: no };
+  }
+
+  /* ───────── joined to the House (stage 2) ───────── */
+
+  /** The room's open task today moves on (cleaned → inspected, or back to clean). Quietly skipped if there is none. */
+  private async roomTask(roomId: string, to: 'DONE' | 'INSPECTED' | 'TODO', actor: AuthUser, notes?: string) {
+    const ymd = kampalaYmd(new Date());
+    const from = to === 'DONE' ? ['TODO', 'IN_PROGRESS'] : ['DONE'];
+    const task = await this.prisma.housekeepingTask.findFirst({ where: { roomId, date: new Date(`${ymd}T00:00:00Z`), status: { in: from as never[] } }, orderBy: { priority: 'desc' }, include: { room: { select: { number: true } } } });
+    if (!task) return null;
+    try {
+      await this.rack.patchTask(task.id, { status: to, ...(notes ? { notes } : {}) }, actor);
+      return to === 'DONE' ? `Room ${task.room.number} marked clean` : to === 'INSPECTED' ? `Room ${task.room.number} inspected` : `Room ${task.room.number} back to clean`;
+    } catch (e) {
+      this.logger.warn(`housekeeping task ${task.id} → ${to}: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** A scan at the staff entrance: clock in on today's roster shift, or out of the open one. */
+  private async clock(actor: AuthUser, t: Date): Promise<string> {
+    const staff = await this.prisma.staffProfile.findFirst({ where: { userId: actor.id, status: { not: 'TERMINATED' } }, select: { id: true } });
+    if (!staff) return 'No staff record linked to this account — ask HR';
+    const ymd = kampalaYmd(t);
+    const hm = (d: Date) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(d);
+    const open = await this.prisma.staffShift.findFirst({
+      where: { staffId: staff.id, actualCheckIn: { not: null }, actualCheckOut: null, date: { gte: new Date(`${addDays(ymd, -1)}T00:00:00Z`), lte: new Date(`${ymd}T00:00:00Z`) } },
+      orderBy: { date: 'desc' },
+    });
+    if (open) {
+      if (t.getTime() - open.actualCheckIn!.getTime() < 30 * 60_000) return `Already clocked in at ${hm(open.actualCheckIn!)}`;
+      await this.prisma.staffShift.update({ where: { id: open.id }, data: { actualCheckOut: t } });
+      await this.audit.record({ actor, action: 'hr.attendance', entityType: 'StaffShift', entityId: open.id, summary: `${actor.name} clocked out at ${hm(t)} (duty-round scan)` });
+      return `Clocked out at ${hm(t)}`;
+    }
+    const shift = await this.prisma.staffShift.findFirst({ where: { staffId: staff.id, date: new Date(`${ymd}T00:00:00Z`), shiftType: { not: 'OFF' } } });
+    if (!shift) return 'Not on today’s roster — the manager sees this scan';
+    if (shift.actualCheckIn) return `Already clocked in today at ${hm(shift.actualCheckIn)}`;
+    const start = shift.scheduledStartTime && /^\d{2}:\d{2}$/.test(shift.scheduledStartTime) ? at(ymd, shift.scheduledStartTime) : null;
+    const late = !!start && t.getTime() > start.getTime() + 10 * 60_000;
+    await this.prisma.staffShift.update({ where: { id: shift.id }, data: { actualCheckIn: t, attendanceStatus: late ? 'LATE' : 'PRESENT' } });
+    await this.audit.record({ actor, action: 'hr.attendance', entityType: 'StaffShift', entityId: shift.id, summary: `${actor.name} clocked in at ${hm(t)}${late ? ' (late)' : ''} (duty-round scan)` });
+    return `Clocked in at ${hm(t)}${start ? (late ? ` — late for the ${shift.scheduledStartTime} start` : ' — on time') : ''}`;
+  }
+
+  /** One checklist checkpoint per guest room (RM-<number>), skipping rooms that already have one. */
+  async createForRooms(input: z.infer<typeof zRoomCheckpointsInput>, actor: AuthUser) {
+    await this.assertDepartment(input.departmentCode);
+    const [rooms, have] = await Promise.all([
+      this.prisma.room.findMany({ where: { isActive: true, ...(input.roomIds ? { id: { in: input.roomIds } } : {}) }, orderBy: { number: 'asc' } }),
+      this.prisma.checkpoint.findMany({ where: { roomId: { not: null } }, select: { roomId: true } }),
+    ]);
+    const done = new Set(have.map((h) => h.roomId));
+    const made: string[] = [];
+    for (const r of rooms) {
+      if (done.has(r.id)) continue;
+      let code = `RM-${r.number}`.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (await this.prisma.checkpoint.findUnique({ where: { code } })) code = `${code}-${randomBytes(2).toString('hex').toUpperCase()}`;
+      await this.prisma.checkpoint.create({
+        data: {
+          code,
+          name: `Room ${r.number}`,
+          kind: 'CHECKLIST',
+          zone: `Floor ${r.floor}`,
+          departmentCode: input.departmentCode ?? null,
+          roomId: r.id,
+          items: input.items as unknown as Prisma.InputJsonValue,
+          schedule: input.schedule as unknown as Prisma.InputJsonValue,
+          token: newToken(),
+          needsConfirm: input.needsConfirm,
+        },
+      });
+      made.push(r.number);
+    }
+    if (made.length) await this.audit.record({ actor, action: 'rounds.checkpoint.create', entityType: 'Checkpoint', entityId: null as unknown as string, summary: `Added room checkpoints for ${made.length} room${made.length === 1 ? '' : 's'}: ${made.join(', ')}` });
+    return { created: made.length, skipped: rooms.length - made.length };
+  }
+
+  /** Duties ticked from the House's own records: a stock count closed, a requisition raised (one scan per record). */
+  @Cron('*/10 * * * *', { timeZone: 'Africa/Kampala' })
+  async syncAutoDuties() {
+    try {
+      const cps = await this.prisma.checkpoint.findMany({ where: { isActive: true, kind: 'DUTY', autoSource: { not: null } } });
+      const now = Date.now();
+      for (const c of cps) {
+        // Only records made since the duty was set up: nothing is filled in after the fact.
+        const since = new Date(Math.max(now - 2 * 86_400_000, c.createdAt.getTime()));
+        type Rec = { ref: string; userId: string | null; userName: string; at: Date; label: string };
+        let recs: Rec[] = [];
+        const dept = c.autoDepartment ? { department: c.autoDepartment as never } : {};
+        if (c.autoSource === 'STOCK_COUNT') {
+          const rows = await this.prisma.stockCountSession.findMany({ where: { status: 'CLOSED', closedAt: { gte: since }, ...dept } });
+          recs = rows.map((r) => ({ ref: `stock-count:${r.id}:${c.id}`, userId: r.closedById, userName: r.closedByName ?? r.startedByName, at: r.closedAt!, label: `stock count ${r.number} (${r.itemsCounted} items)` }));
+        } else if (c.autoSource === 'REQUISITION') {
+          const rows = await this.prisma.requisition.findMany({ where: { createdAt: { gte: since }, ...dept } });
+          recs = rows.map((r) => ({ ref: `requisition:${r.id}:${c.id}`, userId: r.requestedById, userName: r.requestedByName, at: r.createdAt, label: `requisition ${r.number} · ${r.title}` }));
+        }
+        recs = recs.filter((r) => r.userId);
+        if (!recs.length) continue;
+        const known = new Set((await this.prisma.roundScan.findMany({ where: { sourceRef: { in: recs.map((r) => r.ref) } }, select: { sourceRef: true } })).map((x) => x.sourceRef));
+        const fresh = recs.filter((r) => !known.has(r.ref)).sort((a, b) => a.at.getTime() - b.at.getTime());
+        if (!fresh.length) continue;
+        const taken = new Set((await this.prisma.roundScan.findMany({ where: { checkpointId: c.id, status: { not: 'REJECTED' }, dueAt: { gte: new Date(now - 4 * 86_400_000) } }, select: { dueAt: true } })).map((x) => x.dueAt!.getTime()));
+        const items = this.items(c);
+        for (const r of fresh) {
+          const { dueAt, timing } = matchDeadline(this.sched(c), r.at, taken);
+          if (dueAt) taken.add(dueAt.getTime());
+          await this.prisma.roundScan.create({
+            data: {
+              checkpointId: c.id,
+              userId: r.userId!,
+              userName: r.userName,
+              departmentCode: await this.departmentOf(r.userId!),
+              scannedAt: r.at,
+              dueAt,
+              timing,
+              answers: items.filter((it) => it.type === 'YES_NO').map((it) => ({ itemId: it.id, label: it.label, value: 'YES', alert: false, reason: null })) as unknown as Prisma.InputJsonValue,
+              note: `From the House: ${r.label}`,
+              flags: ['AUTO'],
+              sourceRef: r.ref,
+              ...(c.needsConfirm ? {} : { status: 'CONFIRMED', confirmedByName: 'No confirmation needed', confirmedAt: new Date() }),
+            },
+          });
+          await this.audit.record({ actorType: 'SYSTEM', action: 'rounds.scan', entityType: 'Checkpoint', entityId: c.id, summary: `${c.name}: ticked from ${r.label} by ${r.userName} (${timing.toLowerCase().replace('_', ' ')})` });
+        }
+      }
+    } catch (e) {
+      this.logger.error(`auto duties: ${(e as Error).message}`);
+    }
+  }
+
+  /** A round missed raises one alert per checkpoint (the newest), through the alert rules. */
+  @Cron('*/10 * * * *', { timeZone: 'Africa/Kampala' })
+  async alertMissed() {
+    try {
+      const now = new Date();
+      const from = new Date(now.getTime() - 86_400_000);
+      const [cps, scans, notes] = await Promise.all([
+        this.prisma.checkpoint.findMany({ where: { isActive: true } }),
+        this.prisma.roundScan.findMany({ where: { scannedAt: { gte: new Date(from.getTime() - 86_400_000) } }, select: { id: true, checkpointId: true, dueAt: true, timing: true, status: true } }),
+        this.prisma.roundMissNote.findMany({ where: { dueAt: { gte: from } } }),
+      ]);
+      for (const c of cps) {
+        if (this.sched(c).mode === 'ANY') continue;
+        const after = Math.max(c.lastMissAlertAt?.getTime() ?? 0, c.createdAt.getTime());
+        const missed = duesFor(c, scans.filter((s) => s.checkpointId === c.id), notes.filter((n) => n.checkpointId === c.id), from, now, now).filter((d) => d.state === 'MISSED' && Date.parse(d.dueAt) > after);
+        if (!missed.length) continue;
+        const last = missed[missed.length - 1]!;
+        const hm = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(new Date(last.dueAt));
+        await this.prisma.checkpoint.update({ where: { id: c.id }, data: { lastMissAlertAt: new Date(last.dueAt) } });
+        await this.audit.record({ actorType: 'SYSTEM', action: 'rounds.missed_alert', entityType: 'Checkpoint', entityId: c.id, summary: `${c.name}: the ${hm} round was not done${missed.length > 1 ? ` (${missed.length} missed since the last alert)` : ''}` });
+      }
+    } catch (e) {
+      this.logger.error(`missed-round alerts: ${(e as Error).message}`);
+    }
+  }
+
+  /** Accountability over a period: totals, days, people, departments, managers, checkpoints, the checks that fail most. */
+  async performance(fromYmd: string, toYmd: string): Promise<RoundsPerformanceDTO> {
+    if (toYmd < fromYmd) [fromYmd, toYmd] = [toYmd, fromYmd];
+    if (Date.parse(toYmd) - Date.parse(fromYmd) > 92 * 86_400_000) throw badRequest('Choose at most three months');
+    const now = new Date();
+    const from = at(fromYmd, '00:00');
+    const to = at(addDays(toYmd, 1), '00:00');
+    const [cps, scans, notes, confirms, n] = await Promise.all([
+      this.prisma.checkpoint.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.roundScan.findMany({ where: { scannedAt: { gte: new Date(from.getTime() - 86_400_000), lt: to } }, include: { checkpoint: { select: { name: true } } } }),
+      this.prisma.roundMissNote.findMany({ where: { dueAt: { gte: from, lt: to } } }),
+      this.prisma.roundScan.findMany({ where: { confirmedAt: { gte: from, lt: to }, confirmedById: { not: null } }, select: { confirmedById: true, confirmedByName: true, status: true, confirmedAt: true, scannedAt: true } }),
+      this.names(),
+    ]);
+    const inRange = scans.filter((s) => s.scannedAt >= from);
+    const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 100);
+    const days: RoundsPerformanceDTO['days'] = [];
+    const per = new Map<string, { due: number; done: number; missed: number; confirmed: number; issues: number }>();
+    const dep = new Map<string | null, { due: number; done: number; missed: number; confirmed: number; rejected: number }>();
+    let excused = 0;
+    for (let d = fromYmd; d <= toYmd; d = addDays(d, 1)) {
+      const day = { date: d, due: 0, done: 0, confirmed: 0, missed: 0 };
+      const { from: a, to: b } = dayBounds(d);
+      for (const c of cps) {
+        if (!c.isActive) continue;
+        const dues = duesFor(c, scans.filter((s) => s.checkpointId === c.id), notes.filter((x) => x.checkpointId === c.id), a, b, now);
+        const counted = dues.filter((x) => ['DONE', 'LATE', 'MISSED'].includes(x.state));
+        const done = dues.filter((x) => x.state === 'DONE' || x.state === 'LATE').length;
+        const missed = dues.filter((x) => x.state === 'MISSED').length;
+        const conf = dues.filter((x) => x.confirmed).length;
+        excused += dues.filter((x) => x.state === 'EXCUSED').length;
+        day.due += counted.length;
+        day.done += done;
+        day.missed += missed;
+        day.confirmed += conf;
+        const pc = per.get(c.id) ?? { due: 0, done: 0, missed: 0, confirmed: 0, issues: 0 };
+        pc.due += counted.length;
+        pc.done += done;
+        pc.missed += missed;
+        pc.confirmed += conf;
+        per.set(c.id, pc);
+        const dp = dep.get(c.departmentCode) ?? { due: 0, done: 0, missed: 0, confirmed: 0, rejected: 0 };
+        dp.due += counted.length;
+        dp.done += done;
+        dp.missed += missed;
+        dp.confirmed += conf;
+        dep.set(c.departmentCode, dp);
+      }
+      days.push(day);
+    }
+    const byCp = new Map(cps.map((c) => [c.id, c]));
+    for (const s of inRange) {
+      if (s.issue) {
+        const pc = per.get(s.checkpointId);
+        if (pc) pc.issues++;
+      }
+      if (s.status === 'REJECTED') {
+        const k = byCp.get(s.checkpointId)?.departmentCode ?? null;
+        const dp = dep.get(k);
+        if (dp) dp.rejected++;
+      }
+    }
+    const people = new Map<string, RoundsPerformanceDTO['people'][number]>();
+    const failures = new Map<string, { label: string; checkpointName: string; count: number }>();
+    for (const s of inRange) {
+      const p = people.get(s.userId) ?? { userId: s.userId, name: s.userName, departmentCode: s.departmentCode, scans: 0, onTime: 0, late: 0, extra: 0, confirmed: 0, rejected: 0, waiting: 0, issues: 0, flagged: 0 };
+      p.scans++;
+      if (s.timing === 'ON_TIME') p.onTime++;
+      else if (s.timing === 'LATE') p.late++;
+      else p.extra++;
+      if (s.status === 'CONFIRMED') p.confirmed++;
+      else if (s.status === 'REJECTED') p.rejected++;
+      else p.waiting++;
+      if (s.issue) p.issues++;
+      if (s.flags.some((f) => ['OFF_RADIUS', 'NO_GPS', 'CLOCK', 'NO_PHOTO'].includes(f))) p.flagged++;
+      people.set(s.userId, p);
+      for (const a of (Array.isArray(s.answers) ? s.answers : []) as { label: string; alert: boolean }[]) {
+        if (!a.alert) continue;
+        const k = `${s.checkpoint.name}|${a.label}`;
+        const f = failures.get(k) ?? { label: a.label, checkpointName: s.checkpoint.name, count: 0 };
+        f.count++;
+        failures.set(k, f);
+      }
+    }
+    const mgr = new Map<string, { userId: string; name: string; confirmed: number; rejected: number; lags: number[] }>();
+    for (const c of confirms) {
+      const m = mgr.get(c.confirmedById!) ?? { userId: c.confirmedById!, name: c.confirmedByName ?? 'Manager', confirmed: 0, rejected: 0, lags: [] };
+      if (c.status === 'REJECTED') m.rejected++;
+      else m.confirmed++;
+      m.lags.push(Math.round((c.confirmedAt!.getTime() - c.scannedAt.getTime()) / 60_000));
+      mgr.set(c.confirmedById!, m);
+    }
+    const median = (xs: number[]) => {
+      if (!xs.length) return null;
+      const s = [...xs].sort((a, b) => a - b);
+      return s[Math.floor(s.length / 2)]!;
+    };
+    const t = days.reduce((a, d) => ({ due: a.due + d.due, done: a.done + d.done, confirmed: a.confirmed + d.confirmed, missed: a.missed + d.missed }), { due: 0, done: 0, confirmed: 0, missed: 0 });
+    return {
+      from: fromYmd,
+      to: toYmd,
+      totals: {
+        ...t,
+        onTime: inRange.filter((s) => s.timing === 'ON_TIME').length,
+        late: inRange.filter((s) => s.timing === 'LATE').length,
+        excused,
+        rejected: inRange.filter((s) => s.status === 'REJECTED').length,
+        waiting: inRange.filter((s) => s.status === 'SUBMITTED').length,
+        issues: inRange.filter((s) => s.issue).length,
+        compliance: pct(t.done, t.due),
+        confirmedRate: pct(t.confirmed, t.due),
+      },
+      days,
+      people: [...people.values()].sort((a, b) => b.scans - a.scans),
+      departments: [...dep.entries()].map(([code, v]) => ({ code, name: code ? (n.dep.get(code) ?? code) : 'Anyone on duty', ...v, compliance: pct(v.done, v.due) })).sort((a, b) => a.compliance - b.compliance),
+      managers: [...mgr.values()].map(({ lags, ...m }) => ({ ...m, medianLagMin: median(lags) })).sort((a, b) => b.confirmed + b.rejected - (a.confirmed + a.rejected)),
+      checkpoints: cps.filter((c) => per.has(c.id)).map((c) => ({ id: c.id, name: c.name, code: c.code, departmentName: c.departmentCode ? (n.dep.get(c.departmentCode) ?? null) : null, ...per.get(c.id)!, compliance: pct(per.get(c.id)!.done, per.get(c.id)!.due) })).sort((a, b) => a.compliance - b.compliance),
+      failures: [...failures.values()].sort((a, b) => b.count - a.count).slice(0, 15),
+    };
   }
 
   /* ───────── views ───────── */

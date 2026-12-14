@@ -3065,6 +3065,12 @@ model Checkpoint {
   offRadius      String   @default("FLAG")
   needsConfirm   Boolean  @default(true)
   isActive       Boolean  @default(true)
+  /// A duty ticked from the House's own records: STOCK_COUNT (a count closed) | REQUISITION (one raised)
+  autoSource     String?
+  /// …only those of this department (Department enum: BAR, KITCHEN…); null = any
+  autoDepartment String?
+  /// The latest missed due time already alerted (one alert per missed round)
+  lastMissAlertAt DateTime?
   isSeed         Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -3118,6 +3124,8 @@ model RoundScan {
   confirmDistanceM Int?
   confirmPhotoKey String?
   workOrderId     String?    @db.Uuid
+  /// Ticked from a House record ("stock-count:<id>", "requisition:<id>"): one scan per record
+  sourceRef       String?    @unique
   isSeed          Boolean    @default(false)
   createdAt       DateTime   @default(now())
 

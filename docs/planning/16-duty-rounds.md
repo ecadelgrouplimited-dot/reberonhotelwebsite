@@ -69,14 +69,15 @@ Confirmed with the client's side (14 December 2026): it is *glass*, not "grass";
 - **Problems:** a failed item needs a reason; *Report to maintenance* creates a work order (at the room if the checkpoint has one).
 - **Ready lists:** from the client's lists (public toilet every 30 min, guest room, health club = gym/spa/sauna, kitchen, laundry, bar stock, requisitions).
 
-**Not yet (stage 2):**
-- sign-in by employee number and PIN alone;
-- phone approval;
-- the room checkpoint completing the housekeeping inspection;
-- duties ticked automatically from stock counts and requisitions;
-- attendance;
-- Close the Day, Owner Brief and alerts;
-- performance reports.
+**Stage 2 as built (16 December 2026):**
+- **Room checkpoints** (`POST rounds/checkpoints/rooms`, one per guest room): the scan moves the housekeeping task to *done*; a confirmation is the *inspection*; a rejection puts it back to *to do*.
+- **Duties from records:** `autoSource` STOCK_COUNT | REQUISITION with an optional department; checked every 10 minutes and before a report; one scan per record (`sourceRef`), only records made after the duty was set up; still confirmed by a manager.
+- **Clock in / out** (`kind: CLOCK`): fills `StaffShift.actualCheckIn/Out` and PRESENT / LATE (10-minute grace).
+- **Performance** (`GET rounds/performance`, up to three months): totals, day by day, people, departments, managers (with median delay), checkpoints, most frequent failures; print / PDF.
+- **Close the Day** has a *rounds* check; the **Owner Brief** shows today's figures when under 90% or something was missed.
+- **Alerts:** rule *DUTY_ROUNDS* (managers, owner) for a missed round (one per checkpoint per run) and for a reported problem.
+
+**Still not built (stage 3):** sign-in by employee number and PIN alone; phone approval; NFC tags and the hotel-network check; photo clean-up after N days.
 
 ### Still open from §7
 The photo at every scan, flag or refuse off-radius scans, photo retention, and who gets a PIN-only sign-in. The call didn't cover these, so the recommendations stand until the client says otherwise.

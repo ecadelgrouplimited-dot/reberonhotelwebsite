@@ -11,6 +11,7 @@ import { BookingService } from '../booking/booking.service.js';
 import { day, iso, nightsOf } from '../booking/inventory.service.js';
 import { lt } from '../content/mappers.js';
 import { ReportsService, classifyAdjustments, isMechanical } from './reports.service.js';
+import { roundsDaySummary } from '../rounds/day.js';
 
 type Cur = 'UGX' | 'USD';
 type M = Record<Cur, bigint>;
@@ -957,6 +958,11 @@ export class FinanceService {
     const dueToday = arrivalsToday.filter((r) => r.totalMinor > r.paidMinor);
     if (dueToday.length) attention.push({ tone: 'info', title: `${dueToday.length} arrival${dueToday.length > 1 ? 's' : ''} today with a balance to collect`, detail: dueToday.map((r) => `${r.contact.name} ${fmt(r.totalMinor - r.paidMinor, r.currency)}`).join(', '), href: '/desk' });
     if (cToday.totals.missingRefs) attention.push({ tone: 'warn', title: `${cToday.totals.missingRefs} digital payment${cToday.totals.missingRefs > 1 ? 's' : ''} today without a reference`, detail: 'Add the MoMo / bank transaction ID so the statement matches.', href: '/reports?tab=CASH' });
+    if (date === today) {
+      const r = await roundsDaySummary(this.prisma, date);
+      if (r.due && (r.missed || r.compliance < 90 || r.confirmedRate < 90))
+        attention.push({ tone: r.missed ? 'warn' : 'info', title: `Duty rounds: ${r.compliance}% done, ${r.confirmedRate}% confirmed${r.missed ? `, ${r.missed} missed` : ''}`, detail: r.missedBy.length ? `Most missed: ${r.missedBy.slice(0, 3).map((m) => `${m.name} (${m.count})`).join(', ')}` : `${r.waiting} visit${r.waiting === 1 ? '' : 's'} waiting for a manager at the place.`, href: '/rounds' });
+    }
     if (unhandled) attention.push({ tone: 'warn', title: `${unhandled} unhappy guest${unhandled > 1 ? 's' : ''} not yet answered`, detail: 'Rated 3 stars or fewer — call before they post elsewhere.', href: '/feedback?filter=unhappy' });
     // Stock findings that need action (ADR-076): missing stock, price jumps.
     const stockBad = await this.prisma.stockInsight.findMany({ where: { severity: 'BAD', acknowledgedAt: null }, orderBy: { updatedAt: 'desc' }, distinct: ['kind', 'subjectKey'], take: 3, select: { title: true, detail: true } });

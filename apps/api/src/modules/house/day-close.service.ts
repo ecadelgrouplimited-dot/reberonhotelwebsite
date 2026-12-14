@@ -11,6 +11,7 @@ import { badRequest, conflict, notFound } from '../../common/errors.js';
 import { day, iso } from '../booking/inventory.service.js';
 import { FinanceService } from './finance.service.js';
 import { BRAND, docFooter, docShell, esc, letterhead, loadHotel } from '../documents/letterhead.js';
+import { roundsDaySummary } from '../rounds/day.js';
 
 const kStart = (d: string) => new Date(`${d}T00:00:00+03:00`);
 const plus = (d: string, n: number) => {
@@ -80,6 +81,7 @@ export class DayCloseService {
       }),
     ]);
 
+    const rounds = await roundsDaySummary(this.prisma, date);
     const owing = inHouse.filter((r) => r.totalMinor > r.paidMinor);
     const unassigned = inHouse.filter((r) => r.assignments.length === 0);
     const when = (d: Date) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d);
@@ -140,6 +142,17 @@ export class DayCloseService {
         hint: 'Add the transaction ID so the money can be matched to the statement.',
         count: unreferenced.length,
         items: unreferenced.map((p) => ({ id: p.id, reservationId: p.reservation?.id, label: p.reservation?.contact.name ?? 'Payment', detail: `${RAIL_LABEL[p.method] ?? p.method} · ${money(p.amountMinor, p.currency)}${p.reservation ? ` · ${p.reservation.code}` : ''}`, href: p.reservation ? `/reservations/${p.reservation.id}` : '/receipts' })),
+      },
+      {
+        key: 'rounds',
+        level: rounds.missed || rounds.waiting ? 'should' : 'ok',
+        title:
+          rounds.missed || rounds.waiting
+            ? [rounds.missed ? `${rounds.missed} duty round${rounds.missed > 1 ? 's' : ''} missed` : '', rounds.waiting ? `${rounds.waiting} visit${rounds.waiting > 1 ? 's' : ''} not yet confirmed by a manager` : ''].filter(Boolean).join(' · ')
+            : rounds.due ? `Duty rounds: ${rounds.compliance}% done, ${rounds.confirmedRate}% confirmed` : 'No duty rounds were due',
+        hint: 'Excuse planned closures or note the follow-up in Rounds; managers confirm visits at the place.',
+        count: rounds.missed + rounds.waiting,
+        items: rounds.missedBy.map((m) => ({ id: m.id, label: m.name, detail: `${m.count} missed`, href: '/rounds' })),
       },
     ];
     return list;

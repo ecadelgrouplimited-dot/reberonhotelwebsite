@@ -7,10 +7,14 @@ const yn = (id: string, label: string, required = true): CheckItem => ({ id, lab
 export interface Preset {
   key: string;
   name: string;
-  kind: 'CHECKLIST' | 'DUTY';
+  kind: 'CHECKLIST' | 'DUTY' | 'CLOCK';
   zone?: string;
   items: CheckItem[];
   schedule: RoundSchedule;
+  /** Ticked from the House's records (stage 2) */
+  autoSource?: 'STOCK_COUNT' | 'REQUISITION';
+  autoDepartment?: string;
+  needsConfirm?: boolean;
 }
 
 const DAILY = [0, 1, 2, 3, 4, 5, 6];
@@ -66,6 +70,8 @@ export const PRESETS: Preset[] = [
     key: 'bar-stock',
     name: 'Bar stock taken',
     kind: 'DUTY',
+    autoSource: 'STOCK_COUNT',
+    autoDepartment: 'BAR',
     items: [yn('count', 'Stock counted'), yn('recorded', 'Count recorded in the House')],
     schedule: { mode: 'AT', times: ['22:00'], days: DAILY, onTimeMin: 30, lateMin: 60 },
   },
@@ -73,7 +79,16 @@ export const PRESETS: Preset[] = [
     key: 'requisitions',
     name: 'Requisitions done on time',
     kind: 'DUTY',
+    autoSource: 'REQUISITION',
     items: [yn('raised', 'Requisitions for tomorrow raised')],
     schedule: { mode: 'AT', times: ['16:00'], days: DAILY, onTimeMin: 30, lateMin: 60 },
+  },
+  {
+    key: 'clock',
+    name: 'Staff entrance · clock in and out',
+    kind: 'CLOCK',
+    items: [],
+    schedule: { mode: 'ANY' },
+    needsConfirm: false,
   },
 ];

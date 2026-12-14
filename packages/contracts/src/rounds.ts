@@ -5,7 +5,12 @@ import { z } from 'zod';
  * with a checklist and a photo; nothing counts as done until a manager confirms it at the place.
  */
 
-export const CHECKPOINT_KINDS = ['SCAN', 'CHECKLIST', 'DUTY'] as const;
+/** CLOCK: the staff entrance — a scan clocks the person in (then out) on their roster shift. */
+export const CHECKPOINT_KINDS = ['SCAN', 'CHECKLIST', 'DUTY', 'CLOCK'] as const;
+
+/** A duty ticked from the House's own records (ADR-095 stage 2). */
+export const AUTO_SOURCES = ['STOCK_COUNT', 'REQUISITION'] as const;
+export type AutoSource = (typeof AUTO_SOURCES)[number];
 export type CheckpointKind = (typeof CHECKPOINT_KINDS)[number];
 
 export const CHECK_ITEM_TYPES = ['YES_NO', 'NUMBER', 'CHOICE', 'TEXT'] as const;
@@ -68,6 +73,20 @@ export const zCheckpointInput = z.object({
   isActive: z.boolean().default(true),
   /** Clear the pin so the next good scan sets it again */
   resetLocation: z.boolean().optional(),
+  /** DUTY only: ticked automatically when a stock count is closed / a requisition is raised */
+  autoSource: z.enum(AUTO_SOURCES).optional().nullable(),
+  /** …of this department (BAR, KITCHEN, HOUSEKEEPING…); empty = any */
+  autoDepartment: z.string().trim().max(30).optional().nullable(),
+});
+
+/** One checkpoint per guest room, all with the same checklist and schedule (codes RM-<number>). */
+export const zRoomCheckpointsInput = z.object({
+  items: z.array(zCheckItem).min(1).max(40),
+  schedule: zRoundSchedule.default({ mode: 'ANY' }),
+  departmentCode: optText(40),
+  needsConfirm: z.boolean().default(true),
+  /** Only these rooms; all active rooms when left out */
+  roomIds: z.array(z.string().uuid()).max(500).optional(),
 });
 export const zCheckpointPatch = zCheckpointInput.partial();
 
@@ -143,6 +162,8 @@ export interface CheckpointDTO {
   offRadius: 'FLAG' | 'REFUSE';
   needsConfirm: boolean;
   isActive: boolean;
+  autoSource: AutoSource | null;
+  autoDepartment: string | null;
   scheduleText: string;
   today: { due: number; done: number; confirmed: number; missed: number };
   lastScanAt: string | null;
@@ -227,4 +248,21 @@ export interface ChecklistTemplateDTO {
   id: string;
   name: string;
   items: CheckItem[];
+}
+
+/** Accountability over a period (ADR-095 §0: "performance reports on everything"). */
+export interface RoundsPerformanceDTO {
+  from: string;
+  to: string;
+  totals: { due: number; done: number; onTime: number; late: number; missed: number; excused: number; confirmed: number; rejected: number; waiting: number; issues: number; compliance: number; confirmedRate: number };
+  days: { date: string; due: number; done: number; confirmed: number; missed: number }[];
+  /** Staff: what each person did */
+  people: { userId: string; name: string; departmentCode: string | null; scans: number; onTime: number; late: number; extra: number; confirmed: number; rejected: number; waiting: number; issues: number; flagged: number }[];
+  /** Departments: rounds due to them and how many were done, missed, confirmed */
+  departments: { code: string | null; name: string; due: number; done: number; missed: number; confirmed: number; rejected: number; compliance: number }[];
+  /** Managers: their confirmations, and how soon after the work they checked */
+  managers: { userId: string; name: string; confirmed: number; rejected: number; medianLagMin: number | null }[];
+  checkpoints: { id: string; name: string; code: string; departmentName: string | null; due: number; done: number; missed: number; confirmed: number; issues: number; compliance: number }[];
+  /** The checks that fail most often (soap, toilet paper…), for buying and planning */
+  failures: { label: string; checkpointName: string; count: number }[];
 }

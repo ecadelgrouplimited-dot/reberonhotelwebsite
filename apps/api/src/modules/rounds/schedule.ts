@@ -56,6 +56,18 @@ export function matchDue(s: RoundSchedule, t: Date, taken: Set<number> = new Set
   return { dueAt: best.d, timing: diff <= onTimeMin ? 'ON_TIME' : 'LATE' };
 }
 
+/**
+ * A duty done from a House record ("by this time I must do this"): it counts for the next due time
+ * not yet done whose late limit it beats — on time up to the due time's on-time margin, late after.
+ */
+export function matchDeadline(s: RoundSchedule, t: Date, taken: Set<number> = new Set()): { dueAt: Date | null; timing: RoundTiming } {
+  if (s.mode === 'ANY') return { dueAt: null, timing: 'EXTRA' };
+  const { onTimeMin, lateMin } = windowOf(s);
+  const next = duesBetween(s, new Date(t.getTime() - lateMin * 60_000), new Date(t.getTime() + 86_400_000)).find((d) => !taken.has(d.getTime()));
+  if (!next) return { dueAt: null, timing: 'EXTRA' };
+  return { dueAt: next, timing: t.getTime() <= next.getTime() + onTimeMin * 60_000 ? 'ON_TIME' : 'LATE' };
+}
+
 export function dueState(
   s: RoundSchedule,
   dueAt: Date,

@@ -159,6 +159,20 @@ export function defaultNotificationRules() {
         soundTone: 'soft',
         emailEnabled: true,
       },
+      {
+        id: 'DUTY_ROUNDS',
+        label: 'Duty Round Missed or Problem Reported',
+        description: 'Fires when a scheduled duty round is not done by its late limit, or when staff report a problem on a checklist (no soap, a light out).',
+        category: 'HOUSEKEEPING',
+        urgency: 'HIGH',
+        roles: ['MANAGER', 'OWNER'],
+        recipientUserIds: [] as string[],
+        customEmails: [] as string[],
+        popupEnabled: true,
+        soundEnabled: true,
+        soundTone: 'soft',
+        emailEnabled: false,
+      },
     ];
 }
 
@@ -185,6 +199,8 @@ export async function loadNotificationRules(prisma: Pick<PrismaClient, 'setting'
 
 /** Which rule an audited action belongs to. */
 export function ruleIdForAction(action: string): string | null {
+  if (action === 'rounds.missed_alert' || action === 'rounds.problem') return 'DUTY_ROUNDS';
+  if (action.startsWith('rounds.')) return null;
   if (/^maintenance\.(report_urgent|out_of_service)$/.test(action)) return 'MAINTENANCE_FAULT';
   // Routine maintenance and lost-and-found updates are not alerts (assignees get their own push).
   if (action.startsWith('maintenance.') || action.startsWith('lostfound.')) return null;
@@ -206,6 +222,7 @@ export function ruleIdForAction(action: string): string | null {
 
 /** Where tapping an alert should land. */
 export function hrefForAction(action: string, entityType: string | null, entityId: string | null): string {
+  if (action.startsWith('rounds.')) return '/rounds';
   if (entityType === 'Reservation' && entityId) return `/reservations/${entityId}`;
   if (entityType === 'Feedback' && entityId) return `/feedback?open=${entityId}`;
   if (entityType === 'WorkOrder' && entityId) return `/maintenance?open=${entityId}`;

@@ -17,6 +17,7 @@ const FLAG: Record<string, string> = {
   WEAK_GPS: 'Weak GPS',
   CLOCK: 'Phone clock wrong',
   NO_PHOTO: 'No photo',
+  AUTO: 'From House records',
 };
 
 export function ScanFlags({ s }: { s: Pick<RoundScanDTO, 'flags' | 'distanceM'> }) {

@@ -20,6 +20,6 @@ import { ContentModule } from '../content/content.module.js';
   imports: [NotificationsModule, BookingModule, DocumentsModule, PushModule, ContentModule],
   controllers: [DayCloseController, DeskController, RoomsHouseController, GuestsController, PublicFeedbackController, MaintenanceController, LostFoundController, ReviewsAdminController, ReviewsPublicController],
   providers: [ReviewsService, DeskService, RackService, GuestsService, ReportsService, FinanceService, DayCloseService, UpkeepService],
-  exports: [DayCloseService, UpkeepService],
+  exports: [DayCloseService, UpkeepService, RackService],
 })
 export class HouseModule {}
