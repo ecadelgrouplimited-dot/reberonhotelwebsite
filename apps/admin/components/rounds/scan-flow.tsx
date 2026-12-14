@@ -4,16 +4,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, Camera, CheckCircle2, Clock, MapPin, ShieldCheck, Wrench, XCircle } from 'lucide-react';
 import type { CheckItem, CheckpointCheckDTO, RoundScanDTO } from '@reberon/contracts';
-import { ApiError, OfflineQueuedError, get, post } from '@/lib/api';
+import { ApiError, OfflineQueuedError } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Pill, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { Switch, TextArea, TextInput } from '@/components/ui/field';
 import { getPosition, takeSelfie, type Position } from './capture';
+import { useRoundsClient } from './client';
+import { nfcAvailable, readTag } from './nfc';
+import { StaffQueued } from './staff-client';
 import { ScanAnswers, ScanFlags, timeOf } from './scan-bits';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
+const needsTap = (c: { requireTap: boolean; kind: string } | undefined) => !!c?.requireTap && c.kind !== 'DUTY';
 
 function isAlert(it: CheckItem, value: string) {
   if (!value) return false;
@@ -29,11 +33,26 @@ function isAlert(it: CheckItem, value: string) {
  * After a sticker is scanned (or a duty opened): staff answer the checklist and send; a manager
  * standing there sees the work waiting for them and confirms or rejects it (ADR-095).
  */
-export function ScanFlow({ token, checkpointId, onClose }: { token?: string; checkpointId?: string; onClose: () => void }) {
+export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token?: string; checkpointId?: string; tappedSerial?: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const api = useRoundsClient();
+  const [tagSerial, setTagSerial] = useState(tappedSerial);
+  const [tapping, setTapping] = useState(false);
+  const [clientRef] = useState(() => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : undefined));
+  const tap = async () => {
+    setTapping(true);
+    try {
+      setTagSerial((await readTag()).serial);
+      toast.success('Tag read');
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setTapping(false);
+    }
+  };
   const q = useQuery({
     queryKey: ['rounds', 'at', token ?? checkpointId],
-    queryFn: () => get<CheckpointCheckDTO>(token ? `/rounds/at?t=${encodeURIComponent(token)}` : `/rounds/at?id=${checkpointId}`),
+    queryFn: () => api.get<CheckpointCheckDTO>(token ? `/rounds/at?t=${encodeURIComponent(token)}` : `/rounds/at?id=${checkpointId}`),
     retry: false,
   });
   const c = q.data?.checkpoint;
@@ -83,8 +102,10 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
 
   const send = useMutation({
     mutationFn: () =>
-      post<RoundScanDTO>('/rounds/scans', {
+      api.post<RoundScanDTO>('/rounds/scans', {
         token,
+        tagSerial,
+        clientRef,
         checkpointId: token ? undefined : checkpointId,
         scannedAt,
         ...(position ? { lat: position.lat, lng: position.lng, accuracyM: position.accuracyM } : {}),
@@ -98,15 +119,16 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
         `${c?.name}: ${r.timing === 'ON_TIME' ? 'on time' : r.timing === 'LATE' ? 'late' : 'recorded'}${r.status === 'SUBMITTED' ? ' — waiting for the manager to confirm' : ''}${r.workOrderId ? ' · maintenance told' : ''}${c?.kind === 'CLOCK' || c?.roomId ? (r.note ? ` · ${r.note}` : '') : ''}`,
       ),
     onError: (e) => {
-      if (e instanceof OfflineQueuedError) return done(`${c?.name}: saved on this phone — it is sent with its real time when the connection is back`);
+      if (e instanceof OfflineQueuedError || e instanceof StaffQueued) return done(`${c?.name}: saved on this phone — it is sent with its real time when the connection is back`);
       toast.error(errText(e));
     },
   });
 
   const confirm = useMutation({
     mutationFn: () =>
-      post<{ confirmed: number; rejected: number }>('/rounds/confirm', {
+      api.post<{ confirmed: number; rejected: number }>('/rounds/confirm', {
         token,
+        tagSerial,
         scannedAt,
         ...(position ? { lat: position.lat, lng: position.lng, accuracyM: position.accuracyM } : {}),
         photo: photo === 'waiting' ? undefined : photo,
@@ -114,7 +136,7 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
       }),
     onSuccess: (r) => done(`Confirmed ${r.confirmed}${r.rejected ? `, rejected ${r.rejected}` : ''} at ${c?.name}`),
     onError: (e) => {
-      if (e instanceof OfflineQueuedError) return done('Saved on this phone — sent when the connection is back');
+      if (e instanceof OfflineQueuedError || e instanceof StaffQueued) return done('Saved on this phone — sent when the connection is back');
       toast.error(errText(e));
     },
   });
@@ -134,14 +156,14 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
           mode === 'DO' ? (
             <>
               <Button variant="ghost" size="lg" onClick={onClose}>Cancel</Button>
-              <Button variant="primary" size="touch" icon={<CheckCircle2 className="size-5" />} loading={send.isPending} disabled={!!missing.length || !!reasonMissing.length} onClick={() => send.mutate()}>
+              <Button variant="primary" size="touch" icon={<CheckCircle2 className="size-5" />} loading={send.isPending} disabled={!!missing.length || !!reasonMissing.length || (needsTap(c) && !tagSerial)} onClick={() => send.mutate()}>
                 {isDuty ? 'Mark done' : 'Send'}
               </Button>
             </>
           ) : (
             <>
               <Button variant="ghost" size="lg" onClick={onClose}>Cancel</Button>
-              <Button variant="primary" size="touch" icon={<ShieldCheck className="size-5" />} loading={confirm.isPending} disabled={!chosen.length || rejectNoNote} onClick={() => confirm.mutate()}>
+              <Button variant="primary" size="touch" icon={<ShieldCheck className="size-5" />} loading={confirm.isPending} disabled={!chosen.length || rejectNoNote || (needsTap(c) && !tagSerial)} onClick={() => confirm.mutate()}>
                 Save {chosen.length || ''} decision{chosen.length === 1 ? '' : 's'}
               </Button>
             </>
@@ -180,6 +202,13 @@ export function ScanFlow({ token, checkpointId, onClose }: { token?: string; che
               </>
             )}
           </div>
+
+          {needsTap(c) && (
+            <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3', tagSerial ? 'border-success/50 bg-success/10' : 'border-warning/60 bg-warning/10')}>
+              <p className="text-[13px] font-semibold">{tagSerial ? 'NFC tag read' : nfcAvailable() ? 'This point needs a tap on its NFC tag' : 'This point needs an Android phone with NFC (Chrome)'}</p>
+              {!tagSerial && nfcAvailable() && <Button size="sm" variant="primary" loading={tapping} onClick={() => void tap()}>{tapping ? 'Hold phone to the tag…' : 'Tap the tag'}</Button>}
+            </div>
+          )}
 
           {mode === 'DO' ? (
             <>

@@ -199,7 +199,8 @@ export async function loadNotificationRules(prisma: Pick<PrismaClient, 'setting'
 
 /** Which rule an audited action belongs to. */
 export function ruleIdForAction(action: string): string | null {
-  if (action === 'rounds.missed_alert' || action === 'rounds.problem') return 'DUTY_ROUNDS';
+  if (action === 'rounds.missed_alert' || action === 'rounds.problem' || action === 'rounds.phone_waiting') return 'DUTY_ROUNDS';
+  if (action.startsWith('staff.sign_in') || action.startsWith('staff.pin') || action.startsWith('staff.phone')) return null;
   if (action.startsWith('rounds.')) return null;
   if (/^maintenance\.(report_urgent|out_of_service)$/.test(action)) return 'MAINTENANCE_FAULT';
   // Routine maintenance and lost-and-found updates are not alerts (assignees get their own push).

@@ -18,6 +18,8 @@ const FLAG: Record<string, string> = {
   CLOCK: 'Phone clock wrong',
   NO_PHOTO: 'No photo',
   AUTO: 'From House records',
+  TAPPED: 'NFC tag tapped',
+  PHOTO_DELETED: 'Photo deleted (retention)',
 };
 
 export function ScanFlags({ s }: { s: Pick<RoundScanDTO, 'flags' | 'distanceM'> }) {

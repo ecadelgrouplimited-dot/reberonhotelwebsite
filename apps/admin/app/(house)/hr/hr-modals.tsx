@@ -97,6 +97,12 @@ export function CreateStaffModal({
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [emergencyRelation, setEmergencyRelation] = useState('SPOUSE');
   const [notes, setNotes] = useState('');
+  // The number is suggested from the highest one in use; HR can type over it.
+  const next = useQuery({ queryKey: ['hr-next-number'], queryFn: () => get<{ employeeNumber: string }>('/hr/next-employee-number'), enabled: open, staleTime: 0 });
+  const [employeeNumber, setEmployeeNumber] = useState('');
+  useEffect(() => {
+    if (open && next.data) setEmployeeNumber(next.data.employeeNumber);
+  }, [open, next.data]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +111,7 @@ export function CreateStaffModal({
       return;
     }
     onSubmit({
+      employeeNumber: employeeNumber.trim() || undefined,
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       otherNames: otherNames.trim() || undefined,
@@ -138,6 +145,11 @@ export function CreateStaffModal({
   return (
     <Dialog open={open} onClose={onClose} title="Register New Hotel Employee" size="xl">
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid gap-1 sm:max-w-xs">
+          <label className="block text-xs font-semibold text-fg-muted">Employee number</label>
+          <TextInput value={employeeNumber} onChange={(e) => setEmployeeNumber(e.target.value.toUpperCase())} />
+          <p className="text-[11px] text-fg-subtle">Used to sign in to Duty Rounds with a PIN (set it under “Rounds sign-in & phones”).</p>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-semibold text-fg-muted mb-1">First Name *</label>

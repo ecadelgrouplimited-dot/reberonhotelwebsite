@@ -4,12 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, ClipboardList, ScanLine, ShieldCheck } from 'lucide-react';
 import type { MyRoundsDTO } from '@reberon/contracts';
-import { get } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Empty, Pill, Skeleton } from '@/components/ui/bits';
 import { CameraScanDialog } from '@/components/ui/camera-scan';
 import { tokenFrom } from './capture';
+import { useRoundsClient } from './client';
+import { nfcAvailable, readTag } from './nfc';
 import { ScanFlow } from './scan-flow';
 import { StatusPill, dayTimeOf, timeOf } from './scan-bits';
 
@@ -20,9 +21,24 @@ const STATE: Record<string, { label: string; cls: string }> = {
 
 /** Staff on their phone (and managers): what is due, the scanner, my last week (ADR-095). */
 export function MyRounds({ openToken }: { openToken?: string | null }) {
-  const q = useQuery({ queryKey: ['rounds', 'mine'], queryFn: () => get<MyRoundsDTO>('/rounds/mine'), refetchInterval: 60_000 });
+  const api = useRoundsClient();
+  const q = useQuery({ queryKey: ['rounds', 'mine'], queryFn: () => api.get<MyRoundsDTO>('/rounds/mine'), refetchInterval: 60_000 });
   const [camera, setCamera] = useState(false);
-  const [open, setOpen] = useState<{ token?: string; checkpointId?: string } | null>(openToken ? { token: openToken } : null);
+  const [tapping, setTapping] = useState(false);
+  const tapTag = async () => {
+    setTapping(true);
+    try {
+      const tag = await readTag();
+      const t = tag.url ? tokenFrom(tag.url) : null;
+      if (!t) return toast.error('That is not a duty-round tag');
+      setOpen({ token: t, tappedSerial: tag.serial });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setTapping(false);
+    }
+  };
+  const [open, setOpen] = useState<{ token?: string; checkpointId?: string; tappedSerial?: string } | null>(openToken ? { token: openToken } : null);
   const d = q.data;
   const dueNow = d?.items.filter((x) => x.next?.state === 'DUE').length ?? 0;
   const done = d?.items.reduce((a, x) => a + x.doneToday, 0) ?? 0;
@@ -35,7 +51,10 @@ export function MyRounds({ openToken }: { openToken?: string | null }) {
           <p className="text-[15px] font-semibold">{dueNow ? `${dueNow} round${dueNow === 1 ? '' : 's'} due now` : 'Nothing due right now'}</p>
           <p className="text-[12.5px] text-fg-muted">Today: {done} of {total} scheduled rounds done{d?.toConfirm ? ` · ${d.toConfirm} visit${d.toConfirm === 1 ? '' : 's'} waiting for your confirmation` : ''}</p>
         </div>
-        <Button variant="primary" size="touch" icon={<ScanLine className="size-5" />} onClick={() => setCamera(true)}>Scan a sticker</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="touch" icon={<ScanLine className="size-5" />} onClick={() => setCamera(true)}>Scan a sticker</Button>
+          {nfcAvailable() && <Button variant="secondary" size="touch" loading={tapping} onClick={() => void tapTag()}>{tapping ? 'Hold to the tag…' : 'Tap a tag'}</Button>}
+        </div>
       </div>
 
       {q.isLoading ? (
@@ -92,7 +111,7 @@ export function MyRounds({ openToken }: { openToken?: string | null }) {
           setOpen({ token: t });
         }}
       />
-      {open && <ScanFlow token={open.token} checkpointId={open.checkpointId} onClose={() => setOpen(null)} />}
+      {open && <ScanFlow token={open.token} checkpointId={open.checkpointId} tappedSerial={open.tappedSerial} onClose={() => setOpen(null)} />}
     </div>
   );
 }

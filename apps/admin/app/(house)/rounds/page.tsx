@@ -7,8 +7,9 @@ import { TodayBoard } from '@/components/rounds/today-board';
 import { CheckpointsAdmin } from '@/components/rounds/checkpoints-admin';
 import { ScanLog } from '@/components/rounds/scan-log';
 import { Performance } from '@/components/rounds/performance';
+import { StaffAccess } from '@/components/rounds/staff-access';
 
-type Tab = 'MINE' | 'TODAY' | 'CHECKPOINTS' | 'LOG' | 'REPORT';
+type Tab = 'MINE' | 'TODAY' | 'CHECKPOINTS' | 'LOG' | 'REPORT' | 'SIGNIN';
 
 /** Duty Rounds (M23, ADR-095): staff scan and tick; a manager confirms at the place; the day is accountable. */
 export default function RoundsPage() {
@@ -40,10 +41,11 @@ export default function RoundsPage() {
             { value: 'CHECKPOINTS', label: 'Checkpoints' },
             { value: 'LOG', label: 'Scan log' },
             { value: 'REPORT', label: 'Performance' },
+            ...(can('rounds:manage') || can('hr:manage') ? [{ value: 'SIGNIN' as const, label: 'Staff sign-in' }] : []),
           ]}
         />
       )}
-      {tab === 'MINE' || !manager ? <MyRounds key={openToken ?? 'mine'} openToken={openToken} /> : tab === 'TODAY' ? <TodayBoard /> : tab === 'CHECKPOINTS' ? <CheckpointsAdmin /> : tab === 'REPORT' ? <Performance /> : <ScanLog />}
+      {tab === 'MINE' || !manager ? <MyRounds key={openToken ?? 'mine'} openToken={openToken} /> : tab === 'TODAY' ? <TodayBoard /> : tab === 'CHECKPOINTS' ? <CheckpointsAdmin /> : tab === 'REPORT' ? <Performance /> : tab === 'SIGNIN' ? <StaffAccess /> : <ScanLog />}
     </div>
   );
 }

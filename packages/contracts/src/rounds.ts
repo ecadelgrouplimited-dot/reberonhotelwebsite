@@ -71,6 +71,8 @@ export const zCheckpointInput = z.object({
   /** A manager must confirm each scan at the place (the client's rule; off only for e.g. a clock-in point) */
   needsConfirm: z.boolean().default(true),
   isActive: z.boolean().default(true),
+  /** A scan and its confirmation need the bound NFC tag to be tapped */
+  requireTap: z.boolean().default(false),
   /** Clear the pin so the next good scan sets it again */
   resetLocation: z.boolean().optional(),
   /** DUTY only: ticked automatically when a stock count is closed / a requisition is raised */
@@ -117,6 +119,10 @@ export const zRoundScanInput = z.object({
   photo: z.string().max(90_000).optional(),
   /** Report the problems on this scan to maintenance as a work order */
   reportIssue: z.boolean().default(false),
+  /** The serial of the NFC tag just tapped (required where the checkpoint asks for a tap) */
+  tagSerial: z.string().trim().max(80).optional(),
+  /** Set by the phone: the same scan sent twice (offline) is recorded once */
+  clientRef: z.string().uuid().optional(),
 });
 
 /** A manager at the place: scans the same sticker (or opens the duty) and confirms or rejects what staff did. */
@@ -125,6 +131,7 @@ export const zRoundConfirmInput = z.object({
   scannedAt: z.string().datetime(),
   ...zPosition,
   photo: z.string().max(90_000).optional(),
+  tagSerial: z.string().trim().max(80).optional(),
   decisions: z
     .array(z.object({ scanId: z.string().uuid(), decision: z.enum(['CONFIRM', 'REJECT']), note: optText(400) }))
     .min(1)
@@ -162,6 +169,9 @@ export interface CheckpointDTO {
   offRadius: 'FLAG' | 'REFUSE';
   needsConfirm: boolean;
   isActive: boolean;
+  /** An NFC tag is bound */
+  hasTag: boolean;
+  requireTap: boolean;
   autoSource: AutoSource | null;
   autoDepartment: string | null;
   scheduleText: string;
@@ -265,4 +275,71 @@ export interface RoundsPerformanceDTO {
   checkpoints: { id: string; name: string; code: string; departmentName: string | null; due: number; done: number; missed: number; confirmed: number; issues: number; compliance: number }[];
   /** The checks that fail most often (soap, toilet paper…), for buying and planning */
   failures: { label: string; checkpointName: string; count: number }[];
+}
+
+/* ───────── NFC tags, staff sign-in without a House account, photo retention (ADR-096) ───────── */
+
+export const zCheckpointTagInput = z.object({ serial: z.string().trim().min(4).max(80).nullable() });
+
+export const zStaffLoginInput = z.object({
+  /** "REB-EMP-007" — the digits alone ("7", "007") also work */
+  employeeNumber: z.string().trim().min(1).max(40),
+  pin: z.string().regex(/^\d{4,6}$/, '4 to 6 digits'),
+});
+
+/** HR: set a chosen PIN, or leave it out to have one generated */
+export const zStaffPinInput = z.object({ pin: z.string().regex(/^\d{4,6}$/, '4 to 6 digits').optional() });
+export const zStaffPinBulkInput = z.object({ staffIds: z.array(z.string().uuid()).min(1).max(200) });
+export const zStaffPhoneDecision = z.object({ status: z.enum(['TRUSTED', 'BLOCKED']) });
+export const zRoundsSettingsInput = z.object({ photoDays: z.number().int().min(7).max(365) });
+
+export interface StaffMeDTO {
+  staffId: string;
+  employeeNumber: string;
+  name: string;
+  firstName: string;
+  departmentName: string | null;
+}
+
+export interface StaffPhoneDTO {
+  id: string;
+  staffId: string;
+  staffName: string;
+  employeeNumber: string;
+  label: string | null;
+  status: 'TRUSTED' | 'WAITING' | 'BLOCKED';
+  firstSeenAt: string;
+  lastSeenAt: string;
+  decidedByName: string | null;
+}
+
+export interface StaffAccessDTO {
+  staffId: string;
+  employeeNumber: string;
+  name: string;
+  departmentCode: string;
+  departmentName: string | null;
+  jobTitle: string;
+  hasHouseAccount: boolean;
+  hasPin: boolean;
+  pinSetAt: string | null;
+  lockedUntil: string | null;
+  lastSignInAt: string | null;
+  phones: StaffPhoneDTO[];
+}
+
+/** A PIN is shown once, to print or tell; it is never stored readable */
+export interface StaffPinIssuedDTO {
+  staffId: string;
+  employeeNumber: string;
+  name: string;
+  pin: string;
+}
+
+export interface RoundsAccessDTO {
+  staff: StaffAccessDTO[];
+  waitingPhones: StaffPhoneDTO[];
+  /** The address staff open to sign in */
+  signInUrl: string;
+  photoDays: number;
 }

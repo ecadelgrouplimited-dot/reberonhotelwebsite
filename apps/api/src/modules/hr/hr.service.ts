@@ -74,9 +74,19 @@ export class HrService implements OnApplicationBootstrap {
     }
   }
 
+  /** One above the highest number ever given (deleted ones included via the audit trail), never reused while any record holds it. */
+  async nextEmployeeNumber(): Promise<string> {
+    const [rows, gone] = await Promise.all([
+      this.prisma.staffProfile.findMany({ select: { employeeNumber: true } }),
+      this.prisma.auditLog.findMany({ where: { action: 'staff.delete' }, select: { summary: true } }),
+    ]);
+    const nums = [...rows.map((r) => r.employeeNumber), ...gone.map((g) => g.summary ?? '')]
+      .flatMap((s) => [...s.matchAll(/REB-EMP-(\d+)/gi)].map((m) => Number(m[1])));
+    return `REB-EMP-${String(Math.max(0, ...nums) + 1).padStart(3, '0')}`;
+  }
+
   private async generateEmployeeNumber(): Promise<string> {
-    const count = await this.prisma.staffProfile.count();
-    return `REB-EMP-${String(count + 1).padStart(3, '0')}`;
+    return this.nextEmployeeNumber();
   }
 
   async ensureDefaultStaff(): Promise<void> {

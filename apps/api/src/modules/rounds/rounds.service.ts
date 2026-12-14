@@ -67,8 +67,13 @@ export class RoundsService {
     return Array.isArray(c.items) ? (c.items as CheckItem[]) : [];
   }
 
+  /** Who they are in HR: by House account, or (PIN sign-in without an account) by the staff record itself. */
+  private staffWhere(actorId: string) {
+    return { OR: [{ userId: actorId }, { id: actorId }], status: { not: 'TERMINATED' } };
+  }
+
   private async departmentOf(userId: string) {
-    const s = await this.prisma.staffProfile.findFirst({ where: { userId, status: { not: 'TERMINATED' } }, select: { departmentCode: true } });
+    const s = await this.prisma.staffProfile.findFirst({ where: this.staffWhere(userId), select: { departmentCode: true } });
     return s?.departmentCode ?? null;
   }
 
@@ -108,6 +113,8 @@ export class RoundsService {
       offRadius: c.offRadius === 'REFUSE' ? 'REFUSE' : 'FLAG',
       needsConfirm: c.needsConfirm,
       isActive: c.isActive,
+      hasTag: !!c.nfcSerial,
+      requireTap: c.requireTap,
       autoSource: (c.autoSource as CheckpointDTO['autoSource']) ?? null,
       autoDepartment: c.autoDepartment,
       scheduleText: scheduleText(s),
@@ -194,6 +201,7 @@ export class RoundsService {
         offRadius: input.offRadius,
         needsConfirm: input.needsConfirm,
         isActive: input.isActive,
+        requireTap: input.kind !== 'DUTY' && input.requireTap,
         autoSource: input.kind === 'DUTY' ? (input.autoSource ?? null) : null,
         autoDepartment: input.kind === 'DUTY' && input.autoSource ? (input.autoDepartment || null) : null,
       },
@@ -225,6 +233,7 @@ export class RoundsService {
         ...(input.radiusM !== undefined ? { radiusM: input.radiusM } : {}),
         ...(input.offRadius ? { offRadius: input.offRadius } : {}),
         ...(input.needsConfirm !== undefined ? { needsConfirm: input.needsConfirm } : {}),
+        ...(input.requireTap !== undefined ? { requireTap: kind !== 'DUTY' && input.requireTap } : {}),
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
         ...(input.resetLocation ? { lat: null, lng: null } : {}),
         ...(input.autoSource !== undefined ? { autoSource: kind === 'DUTY' ? input.autoSource : null } : {}),
@@ -288,6 +297,37 @@ export class RoundsService {
       .ft { font-size: ${big ? '14px' : '8px'}; color: #555; margin-top: 2mm; }`;
     const html = docShell({ title: `Duty rounds stickers (${rows.length})`, nonce, narrow: false, body: `<div class="grid">${rows.map(one).join('')}</div>`, css, autoprint });
     return { html, nonce };
+  }
+
+  /* ───────── NFC tags ───────── */
+
+  private static tagKey(serial: string) {
+    return serial.toLowerCase().replace(/[^0-9a-z]/g, '');
+  }
+
+  /** Bind (or unbind) a tag to a checkpoint. A tag belongs to one checkpoint only. */
+  async setTag(id: string, serial: string | null, actor: AuthUser): Promise<CheckpointDTO> {
+    const c = await this.prisma.checkpoint.findUnique({ where: { id } });
+    if (!c) throw notFound('Checkpoint');
+    if (c.kind === 'DUTY') throw badRequest('A duty has no place, so no tag');
+    const key = serial ? RoundsService.tagKey(serial) : null;
+    if (key !== null && key.length < 4) throw badRequest('That tag could not be read');
+    if (key) {
+      const other = await this.prisma.checkpoint.findFirst({ where: { nfcSerial: key, id: { not: id } } });
+      if (other) throw conflict(`That tag is already on ${other.name}`);
+    }
+    const u = await this.prisma.checkpoint.update({ where: { id }, data: { nfcSerial: key, ...(key ? {} : { requireTap: false }) } });
+    await this.audit.record({ actor, action: 'rounds.checkpoint.tag', entityType: 'Checkpoint', entityId: id, summary: `${key ? 'Bound an NFC tag to' : 'Removed the NFC tag of'} ${c.code} · ${c.name}` });
+    return this.toDTO(u, { showUrl: true });
+  }
+
+  /** Where the point asks for a tap, the tag's serial (only readable by tapping it) has to match. */
+  private checkTap(c: CheckpointRow, serial: string | undefined) {
+    if (!c.requireTap) return false;
+    if (!c.nfcSerial) throw badRequest(`${c.name} asks for an NFC tap, but no tag is set up on it. Tell a manager.`);
+    if (!serial) throw badRequest(`Tap the NFC tag at ${c.name} with this phone (the QR alone is not enough here).`);
+    if (RoundsService.tagKey(serial) !== c.nfcSerial) throw badRequest(`That is not the tag of ${c.name}.`);
+    return true;
   }
 
   /* ───────── checklist templates ───────── */
@@ -354,6 +394,12 @@ export class RoundsService {
 
   /** Staff record a visit: who, where, when, the answers, the photo. */
   async scan(input: z.infer<typeof zRoundScanInput>, actor: AuthUser): Promise<RoundScanDTO> {
+    const ref = input.clientRef ? `phone:${actor.id}:${input.clientRef}` : null;
+    if (ref) {
+      // The same scan sent again (offline retry): give back what was recorded.
+      const seen = await this.prisma.roundScan.findUnique({ where: { sourceRef: ref }, include: { checkpoint: true } });
+      if (seen) return this.scanDTO(seen);
+    }
     const c = await this.byTokenOrId(input.token, input.checkpointId);
     const myDept = await this.departmentOf(actor.id);
     if (c.departmentCode && myDept !== c.departmentCode && !has(actor, 'rounds:confirm')) {
@@ -368,6 +414,8 @@ export class RoundsService {
       scannedAt = now;
     }
     if (now.getTime() - scannedAt.getTime() > 3 * 86_400_000) throw badRequest('This scan is more than three days old and can no longer be sent');
+
+    const tapped = this.checkTap(c, input.tagSerial);
 
     // Where the phone was.
     let distance: number | null = null;
@@ -453,8 +501,9 @@ export class RoundsService {
           photoKey,
           answers: answers as unknown as Prisma.InputJsonValue,
           note: input.note ?? null,
-          flags,
+          flags: tapped ? [...flags, 'TAPPED'] : flags,
           issue,
+          sourceRef: ref,
           ...(auto ? { status: 'CONFIRMED', confirmedByName: 'No confirmation needed', confirmedAt: now } : {}),
         },
         include: { checkpoint: true },
@@ -517,7 +566,8 @@ export class RoundsService {
     if (scans.length !== input.decisions.length) throw notFound('Scan');
     const c = scans[0]!.checkpoint;
     if (scans.some((s) => s.checkpointId !== c.id)) throw badRequest('Confirm one checkpoint at a time');
-    if (scans.some((s) => s.userId === actor.id)) throw forbidden('You cannot confirm your own work');
+    const self = await this.prisma.staffProfile.findFirst({ where: { userId: actor.id }, select: { id: true } });
+    if (scans.some((s) => s.userId === actor.id || s.userId === self?.id)) throw forbidden('You cannot confirm your own work');
     if (scans.some((s) => s.status !== 'SUBMITTED')) throw conflict('Someone has already confirmed or rejected some of these. Refresh.');
     for (const d of input.decisions) if (d.decision === 'REJECT' && !d.note) throw badRequest('Say why the work is rejected');
 
@@ -530,6 +580,7 @@ export class RoundsService {
         if (distance > c.radiusM * 2 + Math.min(input.accuracyM ?? 0, 50)) throw badRequest(`You are about ${distance} m from ${c.name}. Confirm standing at the place.`);
       }
     }
+    this.checkTap(c, input.tagSerial);
     const now = new Date();
     const confirmPhotoKey = c.kind === 'DUTY' ? null : await this.savePhoto(input.photo, `private/rounds/confirm-${randomUUID()}.jpg`);
     await this.prisma.$transaction(
@@ -585,7 +636,7 @@ export class RoundsService {
 
   /** A scan at the staff entrance: clock in on today's roster shift, or out of the open one. */
   private async clock(actor: AuthUser, t: Date): Promise<string> {
-    const staff = await this.prisma.staffProfile.findFirst({ where: { userId: actor.id, status: { not: 'TERMINATED' } }, select: { id: true } });
+    const staff = await this.prisma.staffProfile.findFirst({ where: this.staffWhere(actor.id), select: { id: true } });
     if (!staff) return 'No staff record linked to this account — ask HR';
     const ymd = kampalaYmd(t);
     const hm = (d: Date) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(d);

@@ -1,12 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PUBLIC = ['/login', '/forgot-password', '/reset-password', '/reset-pin', '/accept-invite'];
+const PUBLIC = ['/login', '/forgot-password', '/reset-password', '/reset-pin', '/accept-invite', '/staff'];
 
 /** Route guard: no session hint → sign in. The API still checks every request. */
 export function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const isPublic = PUBLIC.some((p) => pathname.startsWith(p));
   const hasSession = req.cookies.has('rb_session');
+  // A duty-round sticker opened by someone without a House session: the employee-number page.
+  const sticker = /^\/r\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (sticker && !hasSession) return NextResponse.redirect(new URL(`/staff?t=${sticker[1]}`, req.url));
   if (!isPublic && !hasSession) {
     const url = new URL('/login', req.url);
     if (pathname !== '/') url.searchParams.set('next', pathname + search);

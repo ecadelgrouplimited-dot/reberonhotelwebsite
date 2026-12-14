@@ -50,4 +50,4 @@ export function labelFor(method: string, path: string) {
 /** Writes that must happen live (signing in, devices) are never queued. */
 /** Not queued when offline: signing in, push, and the launch clear-out — a delete must never wait in a queue and fire later. */
 // Video uploads (ADR-092) need the connection: hundreds of megabytes don't wait in the outbox.
-export const queueable = (method: string, path: string) => method !== 'GET' && !/^\/(auth|push|launch)\/|^\/media\/(uploads|[^/]+\/(poster|convert))/.test(path);
+export const queueable = (method: string, path: string) => method !== 'GET' && !/^\/(auth|push|launch)\/|^\/media\/(uploads|[^/]+\/(poster|convert))|^\/rounds\/access/.test(path);

@@ -1,5 +1,6 @@
 'use client';
 
+import { StaffAccess } from '@/components/rounds/staff-access';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -71,7 +72,7 @@ import {
   StaffDetailModal,
 } from './hr-modals';
 
-type HrTab = 'STAFF' | 'ROSTER' | 'LEAVE' | 'PAYROLL' | 'ANALYTICS';
+type HrTab = 'STAFF' | 'ROSTER' | 'LEAVE' | 'PAYROLL' | 'ANALYTICS' | 'SIGNIN';
 
 
 export default function HrPage() {
@@ -92,7 +93,8 @@ export default function HrPage() {
       tabParam === 'ROSTER' ||
       tabParam === 'LEAVE' ||
       tabParam === 'PAYROLL' ||
-      tabParam === 'ANALYTICS'
+      tabParam === 'ANALYTICS' ||
+      tabParam === 'SIGNIN'
     ) {
       return tabParam;
     }
@@ -104,7 +106,8 @@ export default function HrPage() {
       tabParam === 'ROSTER' ||
       tabParam === 'LEAVE' ||
       tabParam === 'PAYROLL' ||
-      tabParam === 'ANALYTICS'
+      tabParam === 'ANALYTICS' ||
+      tabParam === 'SIGNIN'
     ) {
       setActiveTab(tabParam);
     } else if (!tabParam) {
@@ -889,6 +892,7 @@ export default function HrPage() {
           { value: 'LEAVE', label: 'Leave & Absence Queue', count: overview?.pendingLeaveRequests },
           { value: 'PAYROLL', label: 'Monthly Payroll, PAYE & NSSF', count: payrollRecords?.length },
           { value: 'ANALYTICS', label: 'Department Cost & Contracts', count: departments?.length },
+          { value: 'SIGNIN', label: 'Rounds sign-in & phones' },
         ]}
       />
 
@@ -1795,6 +1799,8 @@ export default function HrPage() {
           </div>
         </div>
       )}
+
+      {activeTab === 'SIGNIN' && <StaffAccess />}
 
       {/* Modals */}
       <CreateStaffModal

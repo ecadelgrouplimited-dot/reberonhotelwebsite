@@ -11,6 +11,9 @@ export class AppThrottlerGuard extends ThrottlerGuard {
   protected override async getTracker(req: Record<string, any>): Promise<string> {
     const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
     if (email && /\/auth\/(login|forgot)$/.test(req.path ?? '')) return `${req.ip}:${email}`;
+    // Staff share the hotel's connection: count PIN tries per person, not per router.
+    const emp = typeof req.body?.employeeNumber === 'string' ? req.body.employeeNumber.toLowerCase().trim() : '';
+    if (emp && /\/staff\/login$/.test(req.path ?? '')) return `${req.ip}:${emp}`;
     return req.ip;
   }
 }

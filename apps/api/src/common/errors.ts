@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'CONFLICT_VERSION'
   | 'EDITED_ELSEWHERE'
   | 'RATE_LIMITED'
+  | 'PHONE_WAITING'
   | 'IN_USE'
   | 'BAD_REQUEST';
 

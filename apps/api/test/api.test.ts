@@ -1185,6 +1185,91 @@ describe('duty rounds joined to the House (ADR-095 stage 2)', () => {
   });
 });
 
+describe('PIN sign-in without a House account, new phones, NFC tags (ADR-096)', () => {
+  test('HR number and PIN, lockout, phone approval, rounds-only session, tag taps, offline resend', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const tail = Date.now().toString(36).toUpperCase();
+    const next = await owner.get('/admin/hr/next-employee-number');
+    assert.match(next.body.employeeNumber, /^REB-EMP-\d{3,}$/);
+    const mk = async (first: string) => {
+      const r = await owner.post('/admin/hr/staff', { firstName: first, lastName: `TEST${tail}`, phone: '+256700000000', departmentCode: 'HOUSEKEEPING', jobTitle: 'Cleaner', emergencyContactName: 'Kin', emergencyContactPhone: '+256700000001' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body as { id: string; employeeNumber: string };
+    };
+    const a = await mk('Amara');
+    const b = await mk('Bosco');
+    assert.notEqual(a.employeeNumber, b.employeeNumber);
+    const made: string[] = [];
+    const cps: string[] = [];
+    try {
+      assert.equal((await owner.post(`/admin/rounds/access/${a.id}/pin`, { pin: '1111' })).status, 400, 'easy PINs refused');
+      const pinA = (await owner.post(`/admin/rounds/access/${a.id}/pin`, {})).body as { pin: string; employeeNumber: string };
+      assert.match(pinA.pin, /^\d{6}$/);
+      const bulk = (await owner.post('/admin/rounds/access/pins', { staffIds: [b.id] })).body as { pin: string }[];
+      assert.equal(bulk.length, 1);
+      made.push(a.id, b.id);
+
+      const login = (c: Client, num: string, pin: string) => c.post('/staff/login', { employeeNumber: num, pin }, { 'x-reberon-client': 'staff' });
+      const bosco = new Client();
+      for (let i = 0; i < 5; i++) assert.equal((await login(bosco, b.employeeNumber, '000000')).status, 401);
+      assert.equal((await login(bosco, b.employeeNumber, bulk[0]!.pin)).status, 429, 'locked after five wrong PINs');
+
+      const phone1 = new Client();
+      const digits = String(Number(/(\d+)$/.exec(a.employeeNumber)![1]));
+      const first = await login(phone1, digits, pinA.pin);
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      assert.equal(first.body.employeeNumber, a.employeeNumber);
+      assert.equal((await phone1.get('/staff/me')).status, 200);
+      assert.equal((await phone1.get('/admin/rounds/mine')).status, 401, 'no way into the House');
+      assert.equal((await phone1.get('/admin/hr/staff')).status, 401);
+      assert.equal((await phone1.post('/staff/rounds/scans', { token: 'x', scannedAt: new Date().toISOString() })).status, 403, 'needs the staff client header');
+
+      // A second phone waits for approval.
+      const phone2 = new Client();
+      const wait = await login(phone2, a.employeeNumber, pinA.pin);
+      assert.equal(wait.status, 403);
+      assert.equal(wait.body.code, 'PHONE_WAITING');
+      const overview = (await owner.get('/admin/rounds/access')).body as { waitingPhones: { id: string; staffId: string }[]; signInUrl: string };
+      assert.match(overview.signInUrl, /\/staff$/);
+      const waiting = overview.waitingPhones.find((p) => p.staffId === a.id)!;
+      assert.equal((await owner.patch(`/admin/rounds/access/phones/${waiting.id}`, { status: 'TRUSTED' })).status, 200);
+      assert.equal((await login(phone2, a.employeeNumber, pinA.pin)).status, 200, 'approved phone signs in');
+
+      // NFC: a checkpoint that needs the tap.
+      const cp = await owner.post('/admin/rounds/checkpoints', { name: 'TEST Main gate', code: `GT${tail}`, kind: 'SCAN', requireTap: true });
+      assert.equal(cp.status, 201, JSON.stringify(cp.body));
+      cps.push(cp.body.id);
+      const token = cp.body.url.split('/r/')[1]!;
+      const serial = `04:${tail.slice(-4)}:A1:B2`;
+      const scan = (extra: object) => phone1.post('/staff/rounds/scans', { token, scannedAt: new Date().toISOString(), answers: [], ...extra }, { 'x-reberon-client': 'staff' });
+      assert.match((await scan({})).body.detail, /no tag is set up/);
+      assert.equal((await owner.post(`/admin/rounds/checkpoints/${cp.body.id}/tag`, { serial })).status, 200);
+      assert.match((await scan({})).body.detail, /Tap the NFC tag/);
+      assert.match((await scan({ tagSerial: '00:11:22:33' })).body.detail, /not the tag/);
+      const ref = '0b8f3c1e-1111-4222-8333-' + String(Date.now()).slice(-12).padStart(12, '0');
+      const ok = await scan({ tagSerial: serial.replace(/:/g, '').toLowerCase(), clientRef: ref });
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      assert.ok(ok.body.flags.includes('TAPPED'));
+      const again = await scan({ tagSerial: serial, clientRef: ref });
+      assert.equal(again.body.id, ok.body.id, 'a resent offline scan is recorded once');
+      assert.equal((await phone1.get('/staff/rounds/mine')).status, 200);
+
+      // The manager confirms with the tap too; a new PIN signs the old session out.
+      const noTap = await owner.post('/admin/rounds/confirm', { token, scannedAt: new Date().toISOString(), decisions: [{ scanId: ok.body.id, decision: 'CONFIRM' }] });
+      assert.match(noTap.body.detail, /Tap the NFC tag/);
+      assert.equal((await owner.post('/admin/rounds/confirm', { token, tagSerial: serial, scannedAt: new Date().toISOString(), decisions: [{ scanId: ok.body.id, decision: 'CONFIRM' }] })).status, 200);
+      assert.equal((await owner.post(`/admin/rounds/access/${a.id}/pin`, {})).status, 200);
+      assert.equal((await phone1.get('/staff/me')).status, 401);
+
+      assert.equal((await owner.patch('/admin/rounds/access/settings', { photoDays: 3 })).status, 422);
+      assert.equal((await owner.post('/admin/rounds/access/purge-photos')).status, 200);
+    } finally {
+      for (const id of cps) await owner.del(`/admin/rounds/checkpoints/${id}`);
+      for (const id of [a.id, b.id]) await owner.req('DELETE', `/admin/hr/staff/${id}/permanent`, { confirm: 'DELETE' });
+    }
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');

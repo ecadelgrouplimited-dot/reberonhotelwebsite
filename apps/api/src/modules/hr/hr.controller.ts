@@ -44,6 +44,13 @@ export class HrController {
     return this.hr.listStaff({ search, department, status, employmentType });
   }
 
+  /** The number the next new staff member gets (HR can change it in the form). */
+  @Get('next-employee-number')
+  @Requires('hr:manage')
+  async nextNumber() {
+    return { employeeNumber: await this.hr.nextEmployeeNumber() };
+  }
+
   @Get('staff/:id')
   @Requires('hr:manage')
   getStaff(@Param('id') id: string) {

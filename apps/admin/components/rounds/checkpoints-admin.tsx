@@ -14,6 +14,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextInput } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm';
 import { PRESETS } from './presets';
+import { nfcAvailable, writeTag } from './nfc';
 import { dayTimeOf } from './scan-bits';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
@@ -102,6 +103,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
     isActive: cp?.isActive ?? true,
     radiusM: String(cp?.radiusM ?? 40),
     offRadius: cp?.offRadius ?? 'FLAG',
+    requireTap: cp?.requireTap ?? false,
     roomId: cp?.roomId ?? '',
     autoSource: cp?.autoSource ?? '',
     autoDepartment: cp?.autoDepartment ?? '',
@@ -140,6 +142,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
         radiusM: Number(f.radiusM) || 40,
         offRadius: f.offRadius,
         needsConfirm: f.needsConfirm,
+        requireTap: f.kind !== 'DUTY' && f.requireTap,
         isActive: f.isActive,
         ...(resetPin ? { resetLocation: true } : {}),
       };
@@ -276,6 +279,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
               )}
             </>
           )}
+          {f.kind !== 'DUTY' && <NfcSection cp={cp} requireTap={f.requireTap} onRequire={(v) => setF({ ...f, requireTap: v })} />}
           <Switch label="A manager confirms each visit at the place" hint="The client’s rule. Switch off only for e.g. a clock-in point." checked={f.needsConfirm} onChange={(v) => setF({ ...f, needsConfirm: v })} />
           <Switch label="Active" hint="Off: stops the rounds, keeps the history" checked={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} />
         </section>
@@ -349,5 +353,48 @@ function RoomsDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
         </SelectInput>
       </div>
     </Dialog>
+  );
+}
+
+/** Bind an NFC tag to a saved checkpoint, and require the tap for critical ones. */
+function NfcSection({ cp, requireTap, onRequire }: { cp: CheckpointDTO | null; requireTap: boolean; onRequire: (v: boolean) => void }) {
+  const qc = useQueryClient();
+  const [hasTag, setHasTag] = useState(cp?.hasTag ?? false);
+  const [busy, setBusy] = useState(false);
+  const save = async (serial: string | null) => {
+    await post(`/rounds/checkpoints/${cp!.id}/tag`, { serial });
+    setHasTag(!!serial);
+    if (!serial) onRequire(false);
+    void qc.invalidateQueries({ queryKey: ['rounds'] });
+  };
+  const write = async () => {
+    setBusy(true);
+    try {
+      await save(await writeTag(cp!.url!));
+      toast.success('Tag written and bound. Stick it at the place.');
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="grid gap-2 rounded-xl border border-line p-3 sm:col-span-2">
+      <p className="text-[13px] font-semibold">NFC tag <span className="font-normal text-fg-muted">(for critical points: a photo of a tag can’t be used from elsewhere)</span></p>
+      {!cp ? (
+        <p className="text-[12.5px] text-fg-muted">Save the checkpoint first, then open it again to write its tag.</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+          {hasTag ? <Pill tone="green" dot>Tag bound</Pill> : <Pill tone="neutral">No tag</Pill>}
+          {nfcAvailable() ? (
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => void write()}>{busy ? 'Hold a tag to the phone…' : hasTag ? 'Write a new tag' : 'Write a tag'}</Button>
+          ) : (
+            <span className="text-fg-muted">Open this on an Android phone with NFC (Chrome) to write the tag.</span>
+          )}
+          {hasTag && <Button size="sm" variant="ghost" onClick={() => void save(null).catch((e) => toast.error(errText(e)))}>Remove tag</Button>}
+        </div>
+      )}
+      <Switch label="Require the tap (the QR alone is refused)" hint={hasTag ? 'Staff and managers need an Android phone with NFC at this point; iPhones cannot.' : 'Bind a tag first'} checked={requireTap} onChange={(v) => hasTag && onRequire(v)} />
+    </div>
   );
 }

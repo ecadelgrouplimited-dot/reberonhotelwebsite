@@ -37,12 +37,13 @@ export class AuditService {
   async record(e: AuditEntry, tx: Prisma.TransactionClient = this.prisma) {
     await tx.auditLog.create({
       data: {
-        actorId: e.actor?.id,
+        // A PIN sign-in has no House account to point at: the name goes in the summary instead.
+        actorId: e.actor?.staffOnly ? undefined : e.actor?.id,
         actorType: e.actorType ?? (e.actor ? 'USER' : 'SYSTEM'),
         action: e.action,
         entityType: e.entityType,
         entityId: e.entityId ?? undefined,
-        summary: e.summary,
+        summary: e.actor?.staffOnly && e.summary ? `${e.summary} — ${e.actor.name} (PIN sign-in)` : e.summary,
         before: clean(e.before),
         after: clean(e.after),
         ip: e.req?.ip,

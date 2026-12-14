@@ -22,6 +22,8 @@ export interface AuthUser {
   role: Role;
   /** Effective permissions (role preset ± per-person changes), set by the guard. */
   perms?: Permission[];
+  /** A staff member signed in by employee number and PIN: no House account, so no User row (ADR-096) */
+  staffOnly?: boolean;
 }
 
 /** Whether this person may do this: their own permissions when known, else their role's preset. */

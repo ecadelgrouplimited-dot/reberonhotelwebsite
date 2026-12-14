@@ -77,7 +77,15 @@ Confirmed with the client's side (14 December 2026): it is *glass*, not "grass";
 - **Close the Day** has a *rounds* check; the **Owner Brief** shows today's figures when under 90% or something was missed.
 - **Alerts:** rule *DUTY_ROUNDS* (managers, owner) for a missed round (one per checkpoint per run) and for a reported problem.
 
-**Still not built (stage 3):** sign-in by employee number and PIN alone; phone approval; NFC tags and the hotel-network check; photo clean-up after N days.
+**Stage 3 as built (17 December 2026, ADR-096):**
+- **Employee number + PIN** (`/staff`, `POST /v1/staff/login`): a narrow session (cookie `rb_staff`, 12 h, issuer `reberon-staff`) that can call only `/v1/staff/*`; the House guard is unchanged. PINs are keyed HMACs in `StaffPin`; five wrong tries lock the number 15 minutes; the login is throttled per person and address. Staff with a linked House account are recorded under that account.
+- **Phones** (`StaffPhone`, cookie `rb_phone`): first trusted, later ones wait (alert); approve / block / forget by HR or `rounds:manage`; never your own.
+- **Numbers:** `REB-EMP-nnn`, next = highest ever + 1 (deleted staff included).
+- **NFC** (`Checkpoint.nfcSerial`, `requireTap`): Web NFC on Android; the tag's factory serial must match, sent by the in-app read.
+- **Photo retention** (`rounds.photoDays`, 30): nightly deletion, scans kept and flagged `PHOTO_DELETED`.
+- **Offline** on the PIN page: scans queued on the phone with a client reference, recorded once; the last checklist of each sticker is kept so a known sticker opens without signal.
+
+**Not built:** hotel-network check.
 
 ### Still open from §7
 The photo at every scan, flag or refuse off-radius scans, photo retention, and who gets a PIN-only sign-in. The call didn't cover these, so the recommendations stand until the client says otherwise.

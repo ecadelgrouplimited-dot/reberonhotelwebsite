@@ -2466,6 +2466,8 @@ model StaffProfile {
   leaveRequests            StaffLeaveRequest[]
   payrollRecords           StaffPayrollRecord[]
   documents                StaffDocument[]
+  pin                      StaffPin?
+  phones                   StaffPhone[]
 
   @@index([departmentCode, status])
   @@index([status])
@@ -3065,6 +3067,10 @@ model Checkpoint {
   offRadius      String   @default("FLAG")
   needsConfirm   Boolean  @default(true)
   isActive       Boolean  @default(true)
+  /// NFC tag bound to this checkpoint (the tag's factory serial number)
+  nfcSerial      String?  @unique
+  /// Critical points: a scan (and the confirmation) needs that tag to be tapped, not just the QR
+  requireTap     Boolean  @default(false)
   /// A duty ticked from the House's own records: STOCK_COUNT (a count closed) | REQUISITION (one raised)
   autoSource     String?
   /// …only those of this department (Department enum: BAR, KITCHEN…); null = any
@@ -3150,4 +3156,39 @@ model RoundMissNote {
   createdAt    DateTime @default(now())
 
   @@unique([checkpointId, dueAt])
+}
+
+/// Sign-in for people without a House account: employee number + PIN, Duty Rounds only (ADR-096).
+model StaffPin {
+  staffId      String    @id @db.Uuid
+  /// keyed HMAC of the PIN (server-held key)
+  digest       String
+  setAt        DateTime  @default(now())
+  setByName    String?
+  failed       Int       @default(0)
+  lockedUntil  DateTime?
+  lastSignInAt DateTime?
+
+  staff StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+}
+
+/// A phone a staff member signs in from. The first is trusted; any other waits for a manager or HR.
+model StaffPhone {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  staffId        String    @db.Uuid
+  /// sha256 of the random id kept on the phone
+  deviceHash     String
+  label          String?
+  /// TRUSTED | WAITING | BLOCKED
+  status         String
+  firstSeenAt    DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  decidedById    String?   @db.Uuid
+  decidedByName  String?
+  decidedAt      DateTime?
+
+  staff StaffProfile @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@unique([staffId, deviceHash])
+  @@index([status])
 }

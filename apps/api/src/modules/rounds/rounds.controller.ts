@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
-import { zCheckpointInput, zCheckpointPatch, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
+import { zCheckpointInput, zCheckpointPatch, zCheckpointTagInput, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { sendDocument } from '../documents/letterhead.js';
@@ -143,6 +143,13 @@ export class RoundsController {
   @Requires('rounds:manage')
   reissue(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
     return this.rounds.reissue(id, user);
+  }
+
+  @Post('checkpoints/:id/tag')
+  @HttpCode(200)
+  @Requires('rounds:manage')
+  tag(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zCheckpointTagInput)) body: z.infer<typeof zCheckpointTagInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.setTag(id, body.serial, user);
   }
 
   /** ids=a,b,c · layout=SHEET (A4, several) or PAGE (one large per page) */
