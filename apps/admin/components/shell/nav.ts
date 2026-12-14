@@ -1,5 +1,6 @@
 import type { Permission } from '@reberon/contracts';
 import {
+  ScanLine,
   MonitorCog,
   ScanSearch,
   Truck,
@@ -171,6 +172,7 @@ export const NAV: NavGroup[] = [
       { label: 'Requisitions & Comms', href: '/requisitions', icon: ClipboardCheck, perm: 'requisitions:request', badge: 'requisitions' },
       { label: 'Stock Intelligence', href: '/stock-intelligence', icon: ScanSearch, perm: 'reports:read' },
       { label: 'Maintenance', href: '/maintenance', icon: Wrench, perm: 'maintenance:report', badge: 'maintenance' },
+      { label: 'Duty Rounds', href: '/rounds', icon: ScanLine, perm: 'rounds:scan' },
     ],
   },
   {

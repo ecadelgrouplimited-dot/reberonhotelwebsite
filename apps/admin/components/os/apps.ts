@@ -48,6 +48,7 @@ const SHORT: Record<string, string> = {
   '/pos': 'POS',
   '/pos/tables': 'Tables',
   '/health-club': 'Health Club',
+  '/rounds': 'Rounds',
   '/inventory': 'Inventory',
   '/inventory/categories': 'Categories',
   '/inventory/units': 'Units',
@@ -104,6 +105,7 @@ const SPECIAL_TINT: Record<string, [string, string]> = {
   '/housekeeping': ['#EAB308', '#A16207'],
   '/rack': ['#22C55E', '#15803D'],
   '/health-club': ['#06B6D4', '#0E7490'],
+  '/rounds': ['#D76E1B', '#1A1E43'],
 };
 
 export const ALL_APPS: HouseApp[] = NAV.flatMap((g) =>
@@ -130,12 +132,12 @@ export const appsFor = (permissions: string[]) => ALL_APPS.filter((a) => !a.perm
 /** What a new person finds in their dock, by job. */
 const DEFAULT_PINS: Partial<Record<Role, string[]>> = {
   OWNER: ['/today', '/brief', '/desk', '/reservations', '/pos', '/reports', '/inbox'],
-  MANAGER: ['/today', '/desk', '/reservations', '/housekeeping', '/pos', '/inbox', '/reports'],
+  MANAGER: ['/today', '/desk', '/reservations', '/housekeeping', '/rounds', '/pos', '/inbox', '/reports'],
   DESK: ['/desk', '/reservations', '/rack', '/inbox', '/receipts', '/guests'],
-  HOUSEKEEPING: ['/housekeeping', '/rack', '/requisitions'],
-  KITCHEN: ['/pos', '/pos/tables', '/requisitions'],
-  BAR: ['/pos', '/pos/tables', '/requisitions'],
-  GYM: ['/health-club', '/pos', '/requisitions'],
+  HOUSEKEEPING: ['/rounds', '/housekeeping', '/rack', '/requisitions'],
+  KITCHEN: ['/pos', '/pos/tables', '/rounds', '/requisitions'],
+  BAR: ['/pos', '/pos/tables', '/rounds', '/requisitions'],
+  GYM: ['/health-club', '/rounds', '/pos', '/requisitions'],
   HR: ['/hr', '/hr?tab=ROSTER', '/hr?tab=LEAVE', '/hr?tab=PAYROLL', '/departments'],
   ACCOUNTANT: ['/receipts', '/reports', '/brief', '/quotations'],
 };

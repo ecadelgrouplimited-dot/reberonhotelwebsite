@@ -3037,3 +3037,109 @@ model GalleryItem {
   @@index([albumId, order])
   @@index([isVisible, order])
 }
+
+// ───────────────────────── Duty Rounds (M23, ADR-095) ─────────────────────────
+
+/// A place staff must visit (a QR sticker), or a duty without a place (kind DUTY: no sticker).
+model Checkpoint {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  code           String   @unique
+  name           String
+  /// SCAN | CHECKLIST | DUTY
+  kind           String   @default("CHECKLIST")
+  zone           String?
+  /// Who scans it; null = anyone on duty
+  departmentCode String?
+  roomId         String?  @db.Uuid
+  /// CheckItem[]
+  items          Json     @default("[]")
+  /// RoundSchedule
+  schedule       Json     @default("{\"mode\":\"ANY\"}")
+  /// Secret in the QR. Re-issue = a new token; old stickers stop working at once.
+  token          String   @unique
+  tokenIssuedAt  DateTime @default(now())
+  lat            Float?
+  lng            Float?
+  radiusM        Int      @default(40)
+  /// FLAG | REFUSE
+  offRadius      String   @default("FLAG")
+  needsConfirm   Boolean  @default(true)
+  isActive       Boolean  @default(true)
+  isSeed         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  scans RoundScan[]
+
+  @@index([isActive])
+}
+
+model ChecklistTemplate {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String
+  items     Json     @default("[]")
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One visit: who, where, when, the answers and photo; then the manager's confirmation at the place.
+model RoundScan {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  checkpointId    String     @db.Uuid
+  userId          String     @db.Uuid
+  userName        String
+  departmentCode  String?
+  /// The phone's moment of scanning (kept when an offline scan arrives later)
+  scannedAt       DateTime
+  receivedAt      DateTime   @default(now())
+  /// The due time it counts for (null: no schedule, or outside every window)
+  dueAt           DateTime?
+  /// ON_TIME | LATE | EXTRA
+  timing          String
+  lat             Float?
+  lng             Float?
+  accuracyM       Int?
+  distanceM       Int?
+  photoKey        String?
+  /// [{ itemId, label, value, alert, reason }]
+  answers         Json       @default("[]")
+  note            String?
+  /// ITEM_FAILED, OFF_RADIUS, NO_GPS, WEAK_GPS, CLOCK, NO_PHOTO
+  flags           String[]   @default([])
+  issue           Boolean    @default(false)
+  /// SUBMITTED | CONFIRMED | REJECTED
+  status          String     @default("SUBMITTED")
+  confirmedById   String?    @db.Uuid
+  confirmedByName String?
+  confirmedAt     DateTime?
+  confirmNote     String?
+  /// Where the manager stood when confirming (from their own scan of the sticker)
+  confirmDistanceM Int?
+  confirmPhotoKey String?
+  workOrderId     String?    @db.Uuid
+  isSeed          Boolean    @default(false)
+  createdAt       DateTime   @default(now())
+
+  checkpoint Checkpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+
+  @@index([checkpointId, scannedAt])
+  @@index([userId, scannedAt])
+  @@index([status])
+  @@index([scannedAt])
+}
+
+/// A due time nobody scanned, once someone has dealt with it.
+model RoundMissNote {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  checkpointId String   @db.Uuid
+  dueAt        DateTime
+  /// EXCUSED (left out of compliance) | FOLLOWED_UP
+  action       String
+  reason       String
+  byId         String   @db.Uuid
+  byName       String
+  createdAt    DateTime @default(now())
+
+  @@unique([checkpointId, dueAt])
+}

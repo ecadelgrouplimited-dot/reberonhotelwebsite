@@ -1,0 +1,153 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import type { z } from 'zod';
+import { zCheckpointInput, zCheckpointPatch, zChecklistTemplateInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
+import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
+import { ZodPipe } from '../../common/zod.pipe.js';
+import { sendDocument } from '../documents/letterhead.js';
+import { RoundsService } from './rounds.service.js';
+
+const ymd = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
+
+/** Duty Rounds (M23, ADR-095). The API is the wall: scan, confirm and set up are separate rights. */
+@Controller('v1/admin/rounds')
+export class RoundsController {
+  constructor(private readonly rounds: RoundsService) {}
+
+  /* staff */
+
+  @Get('mine')
+  @Requires('rounds:scan')
+  mine(@CurrentUser() user: AuthUser) {
+    return this.rounds.mine(user);
+  }
+
+  /** After scanning a sticker (t=token) or opening a duty (id=…): the checklist, the due time, work to confirm. */
+  @Get('at')
+  @Requires('rounds:scan')
+  at(@Query('t') token: string | undefined, @Query('id') id: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.rounds.check(user, token || undefined, id && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined);
+  }
+
+  @Post('scans')
+  @Requires('rounds:scan')
+  scan(@Body(new ZodPipe(zRoundScanInput)) body: z.infer<typeof zRoundScanInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.scan(body, user);
+  }
+
+  /* managers */
+
+  @Post('confirm')
+  @HttpCode(200)
+  @Requires('rounds:confirm')
+  confirm(@Body(new ZodPipe(zRoundConfirmInput)) body: z.infer<typeof zRoundConfirmInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.confirm(body, user);
+  }
+
+  @Get('today')
+  @Requires('rounds:confirm')
+  today(@Query('date') date: string | undefined, @CurrentUser() user: AuthUser) {
+    return this.rounds.today(user, ymd(date));
+  }
+
+  @Get('waiting')
+  @Requires('rounds:confirm')
+  waiting(@CurrentUser() user: AuthUser) {
+    return this.rounds.waiting(user);
+  }
+
+  @Get('scans')
+  @Requires('rounds:confirm')
+  log(
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Query('checkpointId') checkpointId: string | undefined,
+    @Query('userId') userId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Query('issues') issues: string | undefined,
+  ) {
+    const uuid = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
+    return this.rounds.log({ from: ymd(from), to: ymd(to), checkpointId: uuid(checkpointId), userId: uuid(userId), status: ['SUBMITTED', 'CONFIRMED', 'REJECTED'].includes(status ?? '') ? status : undefined, issues: issues === '1' });
+  }
+
+  @Get('scans/:id/photo')
+  @Requires('rounds:confirm')
+  async photo(@Param('id', ParseUUIDPipe) id: string, @Query('which') which: string | undefined, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const body = await this.rounds.photo(id, which === 'confirm' ? 'confirm' : 'scan', user);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(body);
+  }
+
+  @Post('missed')
+  @HttpCode(200)
+  @Requires('rounds:confirm')
+  missed(@Body(new ZodPipe(zRoundMissInput)) body: z.infer<typeof zRoundMissInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.missNote(body, user);
+  }
+
+  /* set up */
+
+  @Get('checkpoints')
+  @Requires('rounds:confirm')
+  list(@CurrentUser() user: AuthUser) {
+    return this.rounds.list(user);
+  }
+
+  @Post('checkpoints')
+  @Requires('rounds:manage')
+  create(@Body(new ZodPipe(zCheckpointInput)) body: z.infer<typeof zCheckpointInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.create(body, user);
+  }
+
+  @Patch('checkpoints/:id')
+  @Requires('rounds:manage')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zCheckpointPatch)) body: z.infer<typeof zCheckpointPatch>, @CurrentUser() user: AuthUser) {
+    return this.rounds.update(id, body, user);
+  }
+
+  @Delete('checkpoints/:id')
+  @Requires('rounds:manage')
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.rounds.remove(id, user);
+  }
+
+  @Post('checkpoints/:id/reissue')
+  @HttpCode(200)
+  @Requires('rounds:manage')
+  reissue(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.rounds.reissue(id, user);
+  }
+
+  /** ids=a,b,c · layout=SHEET (A4, several) or PAGE (one large per page) */
+  @Get('stickers')
+  @Requires('rounds:manage')
+  async stickers(@Query('ids') ids: string | undefined, @Query('layout') layout: string | undefined, @Query('autoprint') autoprint: string | undefined, @Res() res: Response) {
+    const list = (ids ?? '').split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
+    sendDocument(res, await this.rounds.stickers(list, layout === 'PAGE' ? 'PAGE' : 'SHEET', autoprint === '1'));
+  }
+
+  @Get('templates')
+  @Requires('rounds:confirm')
+  templates() {
+    return this.rounds.templates();
+  }
+
+  @Post('templates')
+  @Requires('rounds:manage')
+  addTemplate(@Body(new ZodPipe(zChecklistTemplateInput)) body: z.infer<typeof zChecklistTemplateInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.saveTemplate(null, body, user);
+  }
+
+  @Patch('templates/:id')
+  @Requires('rounds:manage')
+  editTemplate(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zChecklistTemplateInput)) body: z.infer<typeof zChecklistTemplateInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.saveTemplate(id, body, user);
+  }
+
+  @Delete('templates/:id')
+  @Requires('rounds:manage')
+  removeTemplate(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.rounds.removeTemplate(id, user);
+  }
+}

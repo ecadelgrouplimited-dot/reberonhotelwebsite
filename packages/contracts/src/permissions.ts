@@ -56,6 +56,9 @@ export const PERMISSIONS = [
   'events:manage',
   'careers:manage',
   'records:delete',
+  'rounds:scan',
+  'rounds:confirm',
+  'rounds:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -66,17 +69,17 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   OWNER: ALL,
   MANAGER: ALL.filter((p) => !['settings:features', 'users:manage', 'vault:manage', 'audit:read', 'launch:reset'].includes(p)),
   HR: [
-    'dashboard:view', 'hr:manage', 'requisitions:request', 'requisitions:approve',
+    'dashboard:view', 'rounds:scan', 'hr:manage', 'requisitions:request', 'requisitions:approve',
     'expenses:manage', 'inbox:read', 'messages:read', 'reports:read', 'careers:manage',
   ],
   ACCOUNTANT: [
-    'dashboard:view', 'reports:read', 'payments:record', 'payments:refund',
+    'dashboard:view', 'rounds:scan', 'reports:read', 'payments:record', 'payments:refund',
     'receipts:read', 'receipts:issue', 'receipts:void', 'quotations:manage',
     'expenses:manage', 'requisitions:request', 'requisitions:approve',
     'inventory:manage', 'rates:read', 'bookings:read', 'hr:manage', 'day:close',
   ],
   DESK: [
-    'dashboard:view', 'media:read', 'media:upload', 'inbox:read', 'inbox:write',
+    'dashboard:view', 'rounds:scan', 'media:read', 'media:upload', 'inbox:read', 'inbox:write',
     'waitlist:read', 'waitlist:write', 'rooms:status', 'bookings:read', 'bookings:write',
     'rates:read', 'payments:record', 'desk:operate', 'rooms:inspect', 'guests:read',
     'guests:write', 'messages:read', 'receipts:read', 'receipts:issue',
@@ -84,15 +87,15 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'day:close', 'maintenance:report', 'lostfound:manage', 'events:manage',
   ],
   KITCHEN: [
-    'dashboard:view', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
   ],
   BAR: [
-    'dashboard:view', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
   ],
   GYM: [
-    'dashboard:view', 'healthclub:operate', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
+    'dashboard:view', 'rounds:scan', 'healthclub:operate', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
   ],
-  HOUSEKEEPING: ['dashboard:view', 'rooms:status', 'requisitions:request', 'maintenance:report', 'lostfound:manage'],
+  HOUSEKEEPING: ['dashboard:view', 'rounds:scan', 'rooms:status', 'requisitions:request', 'maintenance:report', 'lostfound:manage'],
 };
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -177,6 +180,9 @@ export const PERMISSION_INFO: PermissionInfo[] = [
   { key: 'expenses:manage', group: 'Operations & POS', label: 'Expense Management & Cost Drivers', description: 'Record, edit, and categorize hotel operational expenses, utility bills, and supplier payments.', money: true },
   { key: 'hr:manage', group: 'Operations & POS', label: 'Human Resource Management', description: 'Manage employee profiles, shift rosters, leave requests, and payroll records.', money: true },
   { key: 'pos:manage', group: 'Operations & POS', label: 'Set up the POS', description: 'Add, rename, reorder and remove tables; edit the menu and its categories.' },
+  { key: 'rounds:scan', group: 'Operations & POS', label: 'Duty rounds: scan', description: 'Scan checkpoint stickers, answer their checklists and see your own rounds.' },
+  { key: 'rounds:confirm', group: 'Operations & POS', label: 'Duty rounds: confirm', description: 'Go to a checkpoint and confirm or reject what staff did there; see today’s rounds, missed ones and photos.' },
+  { key: 'rounds:manage', group: 'Operations & POS', label: 'Duty rounds: set up', description: 'Add checkpoints and checklists, set schedules, print and re-issue stickers.' },
   { key: 'records:delete', group: 'Settings', label: 'Delete records', description: 'Permanently remove bookings, extras, packages, menu and stock items, requisitions, departments and staff records. Every deletion is audited.' },
 
   { key: 'guests:read', group: 'Guests', label: 'Guest profiles', description: 'Guest history, notes and feedback.' },

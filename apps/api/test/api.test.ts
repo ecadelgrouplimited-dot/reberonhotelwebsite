@@ -1009,6 +1009,117 @@ describe('moving a guest to another room type (ADR-094)', () => {
   });
 });
 
+describe('duty rounds (ADR-095)', () => {
+  test('due times: every 30 min, a night round across midnight, on time / late / extra, missed', async () => {
+    const S = await import('../src/modules/rounds/schedule.ts');
+    const every = { mode: 'EVERY' as const, everyMin: 30, from: '07:00', to: '09:00', days: [0, 1, 2, 3, 4, 5, 6], onTimeMin: 5, lateMin: 10 };
+    assert.equal(S.dueTimesOn(every, '2026-12-15').length, 5, '07:00 … 09:00 every 30 min');
+    const night = { mode: 'EVERY' as const, everyMin: 120, from: '19:00', to: '07:00', days: [0, 1, 2, 3, 4, 5, 6], onTimeMin: 10, lateMin: 20 };
+    const n = S.dueTimesOn(night, '2026-12-15');
+    assert.equal(n.length, 7);
+    assert.equal(n.at(-1)!.toISOString(), '2026-12-16T04:00:00.000Z', 'the last one is 07:00 the next morning (Kampala)');
+    const t = (hhmm: string) => new Date(`2026-12-15T${hhmm}:00+03:00`);
+    assert.equal(S.matchDue(every, t('07:03')).timing, 'ON_TIME');
+    assert.equal(S.matchDue(every, t('07:08')).timing, 'LATE');
+    assert.equal(S.matchDue(every, t('07:20')).timing, 'EXTRA');
+    assert.equal(S.matchDue(every, t('07:03'), new Set([t('07:00').getTime()])).timing, 'EXTRA', 'a due time already scanned is not counted twice');
+    assert.equal(S.dueState(every, t('07:00'), t('07:30'), null, null).state, 'MISSED');
+    assert.equal(S.dueState(every, t('07:00'), t('07:30'), null, { action: 'EXCUSED', reason: 'closed' }).state, 'EXCUSED');
+    assert.equal(S.dueState(every, t('09:00'), t('07:30'), null, null).state, 'UPCOMING');
+    assert.equal(S.scheduleText(every), 'Every 30 min, 07:00–09:00 · daily');
+  });
+
+  test('staff scan with a checklist and a photo; a problem needs a reason and goes to maintenance; the manager confirms only at the place', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const hk = await as('housekeeping@reberonhotel.com');
+    const code = `T${Date.now().toString(36).toUpperCase()}`;
+    const made = await owner.post('/admin/rounds/checkpoints', {
+      name: 'TEST Public toilet · Ground floor',
+      code,
+      kind: 'CHECKLIST',
+      zone: 'Ground floor',
+      items: [
+        { id: 'clean', label: 'Toilet clean', type: 'YES_NO', alertOn: ['NO'] },
+        { id: 'soap', label: 'Hand soap refilled', type: 'YES_NO', alertOn: ['NO'] },
+        { id: 'temp', label: 'Water temperature', type: 'NUMBER', min: 30, max: 60, required: false },
+      ],
+      schedule: { mode: 'ANY' },
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const cp = made.body as { id: string; url: string };
+    const token = cp.url.split('/r/')[1]!;
+    try {
+      assert.equal((await hk.post('/admin/rounds/checkpoints', { name: 'x', code: 'X1' })).status, 403, 'staff cannot set up');
+      const at = await hk.get(`/admin/rounds/at?t=${encodeURIComponent(token)}`);
+      assert.equal(at.status, 200, JSON.stringify(at.body));
+      assert.equal(at.body.checkpoint.items.length, 3);
+      assert.equal(at.body.canConfirm, false);
+
+      // A small JPEG (a 1×1 white pixel padded is enough for the size check).
+      const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
+      const photo = `data:image/jpeg;base64,${Buffer.concat([jpeg, Buffer.alloc(400)]).toString('base64')}`;
+      const now = new Date().toISOString();
+      const noReason = await hk.post('/admin/rounds/scans', { token, scannedAt: now, lat: 1.3972, lng: 34.4512, accuracyM: 12, photo, answers: [{ itemId: 'clean', value: 'YES' }, { itemId: 'soap', value: 'NO' }] });
+      assert.equal(noReason.status, 400);
+      assert.match(noReason.body.detail, /Say why/);
+      const scan = await hk.post('/admin/rounds/scans', { token, scannedAt: now, lat: 1.3972, lng: 34.4512, accuracyM: 12, photo, reportIssue: true, answers: [{ itemId: 'clean', value: 'YES' }, { itemId: 'soap', value: 'NO', reason: 'Soap finished in the store' }] });
+      assert.equal(scan.status, 201, JSON.stringify(scan.body));
+      assert.equal(scan.body.status, 'SUBMITTED', 'nothing is done until a manager confirms');
+      assert.equal(scan.body.issue, true);
+      assert.ok(scan.body.workOrderId, 'the problem went to maintenance');
+      assert.ok(scan.body.hasPhoto);
+      assert.equal(scan.body.distanceM, 0, 'the first good scan set the pin');
+
+      // Far away: flagged, not refused (the default).
+      const far = await hk.post('/admin/rounds/scans', { token, scannedAt: now, lat: 1.4072, lng: 34.4512, accuracyM: 10, photo, answers: [{ itemId: 'clean', value: 'YES' }, { itemId: 'soap', value: 'YES' }] });
+      assert.equal(far.status, 201, JSON.stringify(far.body));
+      assert.ok(far.body.flags.includes('OFF_RADIUS'));
+
+      // The manager must be at the place: without the sticker, refused; staff cannot confirm.
+      assert.equal((await hk.post('/admin/rounds/confirm', { scannedAt: now, decisions: [{ scanId: scan.body.id, decision: 'CONFIRM' }] })).status, 403);
+      const noSticker = await owner.post('/admin/rounds/confirm', { scannedAt: now, decisions: [{ scanId: scan.body.id, decision: 'CONFIRM' }] });
+      assert.equal(noSticker.status, 400);
+      assert.match(noSticker.body.detail, /Scan the sticker/);
+      const mgrAt = await owner.get(`/admin/rounds/at?t=${encodeURIComponent(token)}`);
+      assert.equal(mgrAt.body.canConfirm, true);
+      assert.equal(mgrAt.body.pending.length, 2);
+      const ok = await owner.post('/admin/rounds/confirm', {
+        token, scannedAt: now, lat: 1.3972, lng: 34.4512, accuracyM: 8,
+        decisions: [{ scanId: scan.body.id, decision: 'CONFIRM' }, { scanId: far.body.id, decision: 'REJECT', note: 'TEST not done here' }],
+      });
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      assert.deepEqual(ok.body, { confirmed: 1, rejected: 1 });
+      const again = await owner.post('/admin/rounds/confirm', { token, scannedAt: now, decisions: [{ scanId: scan.body.id, decision: 'CONFIRM' }] });
+      assert.equal(again.status, 409, 'confirmed once only');
+
+      // Photos are for managers.
+      assert.equal((await hk.get(`/admin/rounds/scans/${scan.body.id}/photo`)).status, 403);
+      const pic = await fetch(`${process.env.API_URL ?? 'http://localhost:4000'}/v1/admin/rounds/scans/${scan.body.id}/photo`, { headers: { cookie: [...owner.cookies].map(([k, v]) => `${k}=${v}`).join('; '), 'x-forwarded-for': '10.9.9.9' } });
+      assert.equal(pic.status, 200);
+      assert.equal(pic.headers.get('content-type'), 'image/jpeg');
+
+      // Re-issue: the old sticker stops at once.
+      const re = await owner.post(`/admin/rounds/checkpoints/${cp.id}/reissue`);
+      assert.equal(re.status, 200);
+      const old = await hk.post('/admin/rounds/scans', { token, scannedAt: now, photo, answers: [] });
+      assert.equal(old.status, 400);
+      assert.match(old.body.detail, /re-issued/);
+
+      const today = await owner.get('/admin/rounds/today');
+      assert.equal(today.status, 200);
+      assert.ok(today.body.checkpoints.some((c: { id: string }) => c.id === cp.id));
+      const mine = await hk.get('/admin/rounds/mine');
+      assert.equal(mine.status, 200);
+      assert.ok(mine.body.recent.some((r: { id: string; status: string }) => r.id === scan.body.id && r.status === 'CONFIRMED'));
+      const stickers = await owner.get(`/admin/rounds/stickers?ids=${cp.id}`);
+      assert.equal(stickers.status, 200);
+      assert.match(String(stickers.body), /<svg/);
+    } finally {
+      await owner.del(`/admin/rounds/checkpoints/${cp.id}`);
+    }
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');

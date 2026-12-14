@@ -26,6 +26,7 @@ import { ConciergeModule } from './modules/concierge/concierge.module.js';
 import { DevicesModule } from './modules/devices/devices.module.js';
 import { LaunchModule } from './modules/launch/launch.module.js';
 import { StockModule } from './modules/stock/stock.module.js';
+import { RoundsModule } from './modules/rounds/rounds.module.js';
 import { HealthController } from './modules/health.controller.js';
 
 @Module({
@@ -48,6 +49,7 @@ import { HealthController } from './modules/health.controller.js';
     ConciergeModule,
     DevicesModule,
     LaunchModule,
+    RoundsModule,
     StockModule,
     PublicLifeModule,
   ],

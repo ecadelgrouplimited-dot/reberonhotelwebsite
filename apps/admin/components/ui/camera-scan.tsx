@@ -56,6 +56,7 @@ export function CameraScanDialog({
   onClose,
   onScan,
   continuous = false,
+  raw = false,
   title = 'Scan a barcode',
   hint,
 }: {
@@ -66,6 +67,8 @@ export function CameraScanDialog({
   continuous?: boolean;
   title?: string;
   hint?: string;
+  /** Give back exactly what was read (QR links, case-sensitive codes), not a normalised product barcode */
+  raw?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +77,8 @@ export function CameraScanDialog({
   const [lastCode, setLastCode] = useState<string | null>(null);
   const cb = useRef(onScan);
   cb.current = onScan;
+  const rawMode = useRef(raw);
+  rawMode.current = raw;
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -115,7 +120,7 @@ export function CameraScanDialog({
             const found = await detector.detect(v);
             const raw = found[0]?.rawValue;
             if (raw) {
-              const code = normalizeBarcode(raw);
+              const code = rawMode.current ? raw.trim() : normalizeBarcode(raw);
               const now = Date.now();
               if (code.length >= 3 && now - (seen.get(code) ?? 0) > 2000) {
                 seen.set(code, now);

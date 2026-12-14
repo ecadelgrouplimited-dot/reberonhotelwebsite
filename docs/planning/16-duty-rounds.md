@@ -1,6 +1,6 @@
 # 16 · Duty Rounds (M23): Q-Tap's job, done inside the House
 
-Status: **Approved** by the client on 14 December 2026, marked urgent. Not built yet. Recorded as ADR-095 in the decisions log.
+Status: **Approved** by the client on 14 December 2026, marked urgent. **Stage 1 built on 15 December 2026** (see §0.1). Recorded as ADR-095 in the decisions log.
 Module name: **Duty Rounds**. In the House it appears as the **Rounds** app.
 In code: API module `rounds`, permissions `rounds:*`, tables `Checkpoint…` / `RoundScan…`.
 
@@ -47,6 +47,36 @@ Sources: `qtap/Q-Tap_Manager_Manual.pdf` (v1.0, December 2026), and the client's
 Confirmed with the client's side (14 December 2026): it is *glass*, not "grass"; "London" is *laundry*; the health club is the **gym, spa and sauna**.
 
 \* Still unsure in the transcription: "workers" (possibly *water*) and "a key" (probably *locker keys*).
+
+### 0.1 Stage 1 as built (15 December 2026)
+- **Tables:** `Checkpoint`, `ChecklistTemplate`, `RoundScan`, `RoundMissNote`.
+- **Permissions:** `rounds:scan` (every staff role), `rounds:confirm` and `rounds:manage` (owner and manager; grantable).
+- **API:** `/v1/admin/rounds/*`.
+- **House app:** **Rounds** (`/rounds`): *Today*, *Scan & confirm*, *Checkpoints*, *Scan log*. Stickers link to `/r/<token>`.
+- **Scanning:**
+  - The camera scanner reads the QR raw (case-sensitive).
+  - Position (high accuracy) and a 320 px front-camera JPEG go inside the JSON, so the offline outbox carries them.
+  - Photos are stored at `private/rounds/…` and served only through `GET rounds/scans/:id/photo` (`rounds:confirm`, audited).
+- **Confirmation:**
+  - `POST rounds/confirm` needs the current sticker token: the manager scans it at the place.
+  - It is refused when the manager's GPS is beyond twice the radius, and refused for one's own work.
+  - It is refused when the visit is already decided. Rejecting needs a reason.
+- **Due times:**
+  - Worked out from the schedule, never stored.
+  - Night rounds belong to the day they start.
+  - Due times before the checkpoint existed are not counted.
+  - One scan per due time; a second is *extra*.
+- **Problems:** a failed item needs a reason; *Report to maintenance* creates a work order (at the room if the checkpoint has one).
+- **Ready lists:** from the client's lists (public toilet every 30 min, guest room, health club = gym/spa/sauna, kitchen, laundry, bar stock, requisitions).
+
+**Not yet (stage 2):**
+- sign-in by employee number and PIN alone;
+- phone approval;
+- the room checkpoint completing the housekeeping inspection;
+- duties ticked automatically from stock counts and requisitions;
+- attendance;
+- Close the Day, Owner Brief and alerts;
+- performance reports.
 
 ### Still open from §7
 The photo at every scan, flag or refuse off-radius scans, photo retention, and who gets a PIN-only sign-in. The call didn't cover these, so the recommendations stand until the client says otherwise.
