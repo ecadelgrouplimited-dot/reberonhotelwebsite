@@ -4,6 +4,10 @@ import { Cron } from '@nestjs/schedule';
 import type { z } from 'zod';
 import { createStorage } from '@reberon/media';
 import {
+  areaCodeOf,
+  checkpointCodeOf,
+  zRoundAreaInput,
+  type RoundAreaDTO,
   type CheckItem,
   type CheckpointCheckDTO,
   type CheckpointDTO,
@@ -104,6 +108,7 @@ export class RoundsService {
       name: c.name,
       kind: c.kind as CheckpointDTO['kind'],
       zone: c.zone,
+      areaId: c.areaId,
       departmentCode: c.departmentCode,
       departmentName: extra.departmentName ?? null,
       roomId: c.roomId,
@@ -189,17 +194,41 @@ export class RoundsService {
     if (!d) throw badRequest(`There is no department ${code}`);
   }
 
+  /** The area chosen (its name becomes the checkpoint's zone). */
+  private async areaFor(areaId: string | null | undefined) {
+    if (!areaId) return null;
+    const a = await this.prisma.roundArea.findUnique({ where: { id: areaId } });
+    if (!a) throw badRequest('That area no longer exists');
+    return a;
+  }
+
+  /** A code nobody uses yet: the base, then BASE-2, BASE-3… */
+  private async freeCode(base: string, exceptId?: string) {
+    const root = base.toUpperCase().slice(0, 27).replace(/-+$/, '') || 'POINT';
+    for (let n = 1; n < 500; n++) {
+      const code = n === 1 ? root : `${root}-${n}`;
+      const hit = await this.prisma.checkpoint.findUnique({ where: { code }, select: { id: true } });
+      if (!hit || hit.id === exceptId) return code;
+    }
+    return `${root.slice(0, 20)}-${Date.now().toString(36).toUpperCase()}`;
+  }
+
   async create(input: z.infer<typeof zCheckpointInput>, actor: AuthUser): Promise<CheckpointDTO> {
     await this.assertDepartment(input.departmentCode);
     if (input.kind === 'CHECKLIST' && !input.items.length) throw badRequest('A checklist point needs at least one item');
-    const code = input.code.toUpperCase();
-    if (await this.prisma.checkpoint.findUnique({ where: { code } })) throw conflict(`The code ${code} is already used`);
+    const area = await this.areaFor(input.areaId);
+    let code: string;
+    if (input.code && input.code.length >= 2) {
+      code = input.code.toUpperCase();
+      if (await this.prisma.checkpoint.findUnique({ where: { code } })) throw conflict(`The code ${code} is already used`);
+    } else code = await this.freeCode(checkpointCodeOf(input.name, area?.code, area?.name));
     const c = await this.prisma.checkpoint.create({
       data: {
         code,
         name: input.name,
         kind: input.kind,
-        zone: input.zone ?? null,
+        zone: area ? area.name : (input.zone ?? null),
+        areaId: area?.id ?? null,
         departmentCode: input.departmentCode ?? null,
         roomId: input.roomId ?? null,
         items: input.kind === 'SCAN' || input.kind === 'CLOCK' ? [] : (input.items as unknown as Prisma.InputJsonValue),
@@ -223,7 +252,8 @@ export class RoundsService {
     const before = await this.prisma.checkpoint.findUnique({ where: { id } });
     if (!before) throw notFound('Checkpoint');
     await this.assertDepartment(input.departmentCode);
-    const code = input.code?.toUpperCase();
+    const code = input.code && input.code.length >= 2 ? input.code.toUpperCase() : undefined;
+    const area = input.areaId !== undefined ? await this.areaFor(input.areaId) : undefined;
     if (code && code !== before.code && (await this.prisma.checkpoint.findUnique({ where: { code } }))) throw conflict(`The code ${code} is already used`);
     const kind = input.kind ?? before.kind;
     const items = input.items ?? this.items(before);
@@ -235,6 +265,7 @@ export class RoundsService {
         ...(input.name ? { name: input.name } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.zone !== undefined ? { zone: input.zone ?? null } : {}),
+        ...(area !== undefined ? { areaId: area?.id ?? null, ...(area ? { zone: area.name } : {}) } : {}),
         ...(input.departmentCode !== undefined ? { departmentCode: input.departmentCode ?? null } : {}),
         ...(input.roomId !== undefined ? { roomId: input.roomId ?? null } : {}),
         ...(input.items ? { items: input.items as unknown as Prisma.InputJsonValue } : {}),
@@ -341,6 +372,58 @@ export class RoundsService {
   }
 
   /* ───────── checklist templates ───────── */
+
+  /* ───────── areas (ADR-102) ───────── */
+
+  async areas(): Promise<RoundAreaDTO[]> {
+    const [rows, n] = await Promise.all([
+      this.prisma.roundArea.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], include: { _count: { select: { checkpoints: true } } } }),
+      this.names(),
+    ]);
+    return rows.map((a) => ({ id: a.id, name: a.name, code: a.code, description: a.description, departmentCode: a.departmentCode, departmentName: a.departmentCode ? (n.dep.get(a.departmentCode) ?? null) : null, sortOrder: a.sortOrder, isActive: a.isActive, checkpoints: a._count.checkpoints }));
+  }
+
+  async saveArea(id: string | null, input: z.infer<typeof zRoundAreaInput>, actor: AuthUser): Promise<RoundAreaDTO> {
+    await this.assertDepartment(input.departmentCode);
+    const before = id ? await this.prisma.roundArea.findUnique({ where: { id } }) : null;
+    if (id && !before) throw notFound('Area');
+    const sameName = await this.prisma.roundArea.findFirst({ where: { name: { equals: input.name, mode: 'insensitive' }, ...(id ? { id: { not: id } } : {}) } });
+    if (sameName) throw conflict(`There is already an area called ${sameName.name}`);
+    let code = (input.code || (before?.code ?? '')).toUpperCase();
+    if (!code) {
+      const root = areaCodeOf(input.name);
+      code = root;
+      for (let k = 2; await this.prisma.roundArea.findUnique({ where: { code } }); k++) code = `${root.slice(0, 5)}${k}`;
+    } else {
+      const other = await this.prisma.roundArea.findUnique({ where: { code } });
+      if (other && other.id !== id) throw conflict(`The code ${code} is already used by ${other.name}`);
+    }
+    const data = {
+      name: input.name,
+      code,
+      description: input.description ?? null,
+      departmentCode: input.departmentCode ?? null,
+      ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    };
+    const a = await this.prisma.$transaction(async (tx) => {
+      const row = id ? await tx.roundArea.update({ where: { id }, data }) : await tx.roundArea.create({ data: { ...data, sortOrder: input.sortOrder ?? (await tx.roundArea.count()) } });
+      // Renamed: the checkpoints in it show the new name.
+      if (before && before.name !== row.name) await tx.checkpoint.updateMany({ where: { areaId: row.id }, data: { zone: row.name } });
+      return row;
+    });
+    await this.audit.record({ actor, action: id ? 'rounds.area.update' : 'rounds.area.create', entityType: 'RoundArea', entityId: a.id, summary: `${id ? 'Updated' : 'Added'} area ${a.name} (${a.code})${before && before.name !== a.name ? `, was ${before.name}` : ''}` });
+    return (await this.areas()).find((x) => x.id === a.id)!;
+  }
+
+  async removeArea(id: string, actor: AuthUser) {
+    const a = await this.prisma.roundArea.findUnique({ where: { id }, include: { _count: { select: { checkpoints: true } } } });
+    if (!a) throw notFound('Area');
+    if (a._count.checkpoints) throw conflict(`${a.name} has ${a._count.checkpoints} checkpoint${a._count.checkpoints === 1 ? '' : 's'}. Move them to another area first, or switch the area off.`);
+    await this.prisma.roundArea.delete({ where: { id } });
+    await this.audit.record({ actor, action: 'rounds.area.delete', entityType: 'RoundArea', entityId: id, summary: `Deleted area ${a.name} (${a.code})` });
+    return { deleted: true };
+  }
 
   async templates(): Promise<ChecklistTemplateDTO[]> {
     const rows = await this.prisma.checklistTemplate.findMany({ orderBy: { name: 'asc' } });

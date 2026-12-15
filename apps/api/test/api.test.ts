@@ -1489,6 +1489,47 @@ describe('powerful checkpoints (ADR-101)', () => {
   });
 });
 
+describe('areas and automatic codes (ADR-102)', () => {
+  test('an area makes its code, starts checkpoint codes, renames its checkpoints, and cannot be deleted while used', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const hk = await as('housekeeping@reberonhotel.com');
+    const tag = Date.now().toString(36).toUpperCase().slice(-4);
+    const made: string[] = [];
+    const a = await owner.post('/admin/rounds/areas', { name: `TEST Zeta wing ${tag}` });
+    assert.equal(a.status, 201, JSON.stringify(a.body));
+    assert.match(a.body.code, /^TZW/);
+    try {
+      assert.equal((await hk.post('/admin/rounds/areas', { name: 'Nope' })).status, 403);
+      assert.equal((await owner.post('/admin/rounds/areas', { name: `test zeta wing ${tag}` })).status, 409, 'names are unique, any case');
+      const c1 = await owner.post('/admin/rounds/checkpoints', { name: 'Gents toilet', kind: 'SCAN', areaId: a.body.id, schedule: { mode: 'ANY' } });
+      assert.equal(c1.status, 201, JSON.stringify(c1.body));
+      made.push(c1.body.id);
+      assert.equal(c1.body.code, `${a.body.code}-GENTS-TOILET`);
+      assert.equal(c1.body.zone, `TEST Zeta wing ${tag}`);
+      assert.equal(c1.body.areaId, a.body.id);
+      const c2 = await owner.post('/admin/rounds/checkpoints', { name: 'Gents toilet', kind: 'SCAN', areaId: a.body.id, schedule: { mode: 'ANY' } });
+      made.push(c2.body.id);
+      assert.equal(c2.body.code, `${a.body.code}-GENTS-TOILET-2`, 'kept unique');
+      assert.equal((await owner.del(`/admin/rounds/areas/${a.body.id}`)).status, 409, 'used areas stay');
+      const ren = await owner.patch(`/admin/rounds/areas/${a.body.id}`, { name: `TEST Eta wing ${tag}` });
+      assert.equal(ren.status, 200, JSON.stringify(ren.body));
+      assert.equal(ren.body.code, a.body.code, 'the code stays when renamed');
+      assert.equal(ren.body.checkpoints, 2);
+      const list = (await owner.get('/admin/rounds/checkpoints')).body as { id: string; zone: string; code: string }[];
+      assert.equal(list.find((c) => c.id === c1.body.id)!.zone, `TEST Eta wing ${tag}`);
+      assert.equal(list.find((c) => c.id === c1.body.id)!.code, c1.body.code, 'sticker codes never change by themselves');
+      // A typed code still wins.
+      const c3 = await owner.post('/admin/rounds/checkpoints', { name: 'Back door', code: `BD${tag}`, kind: 'SCAN', schedule: { mode: 'ANY' } });
+      made.push(c3.body.id);
+      assert.equal(c3.body.code, `BD${tag}`);
+    } finally {
+      for (const id of made) await owner.del(`/admin/rounds/checkpoints/${id}`);
+      // Deleted checkpoints that had no scans are gone, so the area can go too.
+      assert.equal((await owner.del(`/admin/rounds/areas/${a.body.id}`)).status, 200);
+    }
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');

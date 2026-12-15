@@ -90,9 +90,12 @@ export type CheckpointOptions = z.infer<typeof zCheckpointOptions>;
 export const zCheckpointInput = z.object({
   options: zCheckpointOptions.optional(),
   name: z.string().trim().min(2).max(120),
-  code: z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9-]+$/, 'Letters, numbers and dashes'),
+  /** Empty: made from the area's code and the name (GF-GENTS-TOILET), kept unique */
+  code: z.string().trim().max(30).regex(/^[A-Za-z0-9-]*$/, 'Letters, numbers and dashes').optional().or(z.literal('').transform(() => undefined)),
   kind: z.enum(CHECKPOINT_KINDS).default('CHECKLIST'),
   zone: optText(80).nullable(),
+  /** From the Areas list; sets zone to the area's name */
+  areaId: z.string().uuid().optional().nullable(),
   /** Who scans it; empty = anyone on duty */
   departmentCode: optText(40).nullable(),
   roomId: z.string().uuid().optional().nullable(),
@@ -130,6 +133,28 @@ export const zCheckpointPatch = z
     ) as { [K in keyof typeof zCheckpointInput.shape]: z.ZodType<z.output<(typeof zCheckpointInput.shape)[K]>, z.input<(typeof zCheckpointInput.shape)[K]>> },
   )
   .partial();
+
+export const zRoundAreaInput = z.object({
+  name: z.string().trim().min(2).max(80),
+  /** Empty: made from the name (Ground floor → GF) */
+  code: z.string().trim().max(6).regex(/^[A-Za-z0-9]*$/, 'Letters and numbers only').optional().or(z.literal('').transform(() => undefined)),
+  description: optText(200),
+  departmentCode: optText(40).nullable(),
+  sortOrder: z.number().int().min(0).max(9999).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export interface RoundAreaDTO {
+  id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  departmentCode: string | null;
+  departmentName: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  checkpoints: number;
+}
 
 export const zChecklistTemplateInput = z.object({
   name: z.string().trim().min(2).max(80),
@@ -193,6 +218,7 @@ export interface CheckpointDTO {
   name: string;
   kind: CheckpointKind;
   zone: string | null;
+  areaId: string | null;
   departmentCode: string | null;
   departmentName: string | null;
   roomId: string | null;
@@ -535,4 +561,36 @@ export interface RoundsAlertPrefsDTO {
   popup: boolean;
   sound: boolean;
   tone: string;
+}
+
+/* ───────── codes made from names (ADR-102): the same on the phone preview and on the server ───────── */
+
+const STOP = new Set(['THE', 'AND', 'OF', 'A', 'AN', 'TO', 'AT', 'IN', 'ON', 'FOR', 'WITH', '&']);
+const words = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toUpperCase()
+    .replace(/\(.*?\)/g, ' ')
+    .split(/[^A-Z0-9]+/)
+    .filter((w) => w && !STOP.has(w));
+
+/** Ground floor → GF, Kitchen → KIT, First floor → FF, Floor 2 → F2 */
+export function areaCodeOf(name: string): string {
+  const w = words(name);
+  if (!w.length) return 'AREA';
+  if (w.length === 1) return w[0]!.slice(0, 3);
+  return w
+    .slice(0, 3)
+    .map((x) => (/^\d+$/.test(x) ? x : x[0]))
+    .join('')
+    .slice(0, 6);
+}
+
+/** Area GF + "Gents toilet" → GF-GENTS-TOILET (at most 30 characters). Words already in the area's name are left out (area Kitchen + "Kitchen" → KIT). */
+export function checkpointCodeOf(name: string, areaCode?: string | null, areaName?: string | null): string {
+  const inArea = new Set(areaName ? words(areaName) : []);
+  const own = words(name).filter((w) => !inArea.has(w));
+  const body = own.slice(0, 3).join('-') || (areaCode ? '' : 'POINT');
+  return [areaCode, body].filter(Boolean).join('-').slice(0, 30).replace(/-+$/, '');
 }

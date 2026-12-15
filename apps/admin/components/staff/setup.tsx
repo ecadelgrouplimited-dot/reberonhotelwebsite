@@ -12,9 +12,10 @@ import { Pill, Skeleton } from '@/components/ui/bits';
 import { playAlertChime } from '@/components/shell/live-alerts';
 import type { NotificationRuleDTO } from '@/components/shell/live-alerts';
 import { CheckpointsAdmin } from '@/components/rounds/checkpoints-admin';
+import { AreasAdmin } from '@/components/rounds/areas-admin';
 import { StaffAccess } from '@/components/rounds/staff-access';
 
-type Section = 'checkpoints' | 'people' | 'alerts';
+type Section = 'checkpoints' | 'areas' | 'people' | 'alerts';
 export const SOUND_MUTED_KEY = 'rb.staff.soundMuted';
 const b64ToBytes = (s: string) => {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
@@ -29,6 +30,7 @@ export function SetupTab() {
   const [section, setSection] = useState<Section>(manage ? 'checkpoints' : people ? 'people' : 'alerts');
   const items: { id: Section; label: string; show: boolean }[] = [
     { id: 'checkpoints', label: 'Checkpoints', show: can('rounds:confirm') },
+    { id: 'areas', label: 'Areas', show: can('rounds:confirm') },
     { id: 'people', label: 'PINs & phones', show: people },
     { id: 'alerts', label: 'Alerts', show: true },
   ];
@@ -40,6 +42,7 @@ export function SetupTab() {
         ))}
       </div>
       {section === 'checkpoints' && <CheckpointsAdmin />}
+      {section === 'areas' && <AreasAdmin />}
       {section === 'people' && <StaffAccess />}
       {section === 'alerts' && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4">

@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
-import { zCheckpointInput, zCheckpointPatch, zCheckpointTagInput, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
+import { zRoundAreaInput, zCheckpointInput, zCheckpointPatch, zCheckpointTagInput, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { sendDocument } from '../documents/letterhead.js';
@@ -185,6 +185,30 @@ export class RoundsController {
   async stickers(@Query('ids') ids: string | undefined, @Query('layout') layout: string | undefined, @Query('autoprint') autoprint: string | undefined, @Res() res: Response) {
     const list = (ids ?? '').split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
     sendDocument(res, await this.rounds.stickers(list, layout === 'PAGE' ? 'PAGE' : 'SHEET', autoprint === '1'));
+  }
+
+  @Get('areas')
+  @Requires('rounds:confirm')
+  areas() {
+    return this.rounds.areas();
+  }
+
+  @Post('areas')
+  @Requires('rounds:manage')
+  addArea(@Body(new ZodPipe(zRoundAreaInput)) body: z.infer<typeof zRoundAreaInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.saveArea(null, body, user);
+  }
+
+  @Patch('areas/:id')
+  @Requires('rounds:manage')
+  editArea(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(zRoundAreaInput)) body: z.infer<typeof zRoundAreaInput>, @CurrentUser() user: AuthUser) {
+    return this.rounds.saveArea(id, body, user);
+  }
+
+  @Delete('areas/:id')
+  @Requires('rounds:manage')
+  removeArea(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.rounds.removeArea(id, user);
   }
 
   @Get('templates')

@@ -3051,7 +3051,10 @@ model Checkpoint {
   name           String
   /// SCAN | CHECKLIST | DUTY
   kind           String   @default("CHECKLIST")
+  /// The area's name (kept in step with RoundArea.name)
   zone           String?
+  areaId         String?  @db.Uuid
+  area           RoundArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
   /// Who scans it; null = anyone on duty
   departmentCode String?
   roomId         String?  @db.Uuid
@@ -3088,6 +3091,24 @@ model Checkpoint {
   scans RoundScan[]
 
   @@index([isActive])
+}
+
+/// A place in the hotel that checkpoints belong to (Ground floor, Kitchen, Grounds…); its code starts the checkpoint codes.
+model RoundArea {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  name           String   @unique
+  /// 2–6 letters/numbers, e.g. GF, KIT; checkpoint codes start with it
+  code           String   @unique
+  description    String?
+  /// The department that usually does rounds here (filled in for new checkpoints)
+  departmentCode String?
+  sortOrder      Int      @default(0)
+  isActive       Boolean  @default(true)
+  isSeed         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  checkpoints Checkpoint[]
 }
 
 model ChecklistTemplate {

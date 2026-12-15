@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowUp, BedDouble, Copy, Pause, Play, MapPin, Pencil, Plus, Printer, QrCode, RefreshCw, Share2, Trash2, X } from 'lucide-react';
+import { checkpointCodeOf } from '@reberon/contracts';
 import type { CheckItem, CheckpointDTO, CheckpointOptions, ChecklistTemplateDTO, HotelDepartmentDTO, RoundSchedule } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
@@ -16,6 +17,7 @@ import { useConfirm } from '@/components/ui/confirm';
 import { PRESETS } from './presets';
 import { nfcAvailable, writeTag } from './nfc';
 import { dayTimeOf } from './scan-bits';
+import { AreaEditor, useAreas } from './areas-admin';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -167,6 +169,21 @@ function StickerSheet({ cp, onClose }: { cp: CheckpointDTO; onClose: () => void 
   );
 }
 
+/** Who usually does a ready list, matched against the hotel's own department names. */
+const PRESET_DEPT: Record<string, RegExp> = {
+  'public-toilet': /house ?keep/i,
+  'guest-room': /house ?keep/i,
+  'health-club': /health|gym|spa/i,
+  kitchen: /kitchen/i,
+  'cold-room': /kitchen/i,
+  laundry: /laundry/i,
+  'bar-stock': /bar/i,
+  'fire-safety': /secur|mainten/i,
+  generator: /mainten|engineer/i,
+  'night-patrol': /secur/i,
+  lobby: /front|reception/i,
+};
+
 const DEFAULT_OPTIONS: CheckpointOptions = { photo: 'OPTIONAL', priority: 'NORMAL', minGapMin: 0, autoWorkOrder: false, noteRequired: false, lateRefused: false };
 
 function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | null; copy?: CheckpointDTO; onClose: () => void; onSaved: () => void }) {
@@ -176,9 +193,10 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
   const templates = useQuery({ queryKey: ['rounds', 'templates'], queryFn: () => get<ChecklistTemplateDTO[]>('/rounds/templates') });
   const [f, setF] = useState({
     name: cp?.name ?? (copy ? `${copy.name} (copy)` : ''),
-    code: cp?.code ?? (copy ? `${copy.code}-2`.slice(0, 30) : ''),
+    code: cp?.code ?? '',
     kind: src?.kind ?? 'CHECKLIST',
     zone: src?.zone ?? '',
+    areaId: src?.areaId ?? '',
     departmentCode: src?.departmentCode ?? '',
     needsConfirm: src?.needsConfirm ?? true,
     isActive: src?.isActive ?? true,
@@ -194,6 +212,21 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
   const [sch, setSch] = useState<RoundSchedule>(src?.schedule ?? { mode: 'EVERY', everyMin: 60, from: '07:00', to: '19:00', days: ALL_DAYS, onTimeMin: 10, lateMin: 20 });
   const [resetPin, setResetPin] = useState(false);
   const [tplName, setTplName] = useState('');
+  const areas = useAreas();
+  const [newArea, setNewArea] = useState(false);
+  const area = areas.data?.find((a) => a.id === f.areaId);
+  const autoCode = checkpointCodeOf(f.name || 'Point', area?.code, area?.name);
+  const pickArea = (id: string) => {
+    if (id === '__new') return setNewArea(true);
+    const a = areas.data?.find((x) => x.id === id);
+    setF((v) => ({ ...v, areaId: id, zone: a?.name ?? '', departmentCode: v.departmentCode || a?.departmentCode || '' }));
+  };
+  const pickRoom = (id: string) => {
+    const r = rooms.data?.flatMap((t) => t.rooms).find((x) => x.id === id);
+    const was = rooms.data?.flatMap((t) => t.rooms).find((x) => x.id === f.roomId);
+    setF((v) => ({ ...v, roomId: id, name: r && (!v.name.trim() || (was && v.name === `Room ${was.number}`)) ? `Room ${r.number}` : v.name }));
+    if (r && !items.length) setItems((PRESETS.find((p) => p.key === 'guest-room')?.items ?? []).map((i) => ({ ...i })));
+  };
 
   const start = (key: string) => {
     const p = PRESETS.find((x) => x.key === key);
@@ -201,7 +234,10 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
       setItems(p.items.map((i) => ({ ...i })));
       setSch(p.schedule);
       setOpt({ ...DEFAULT_OPTIONS, ...(p.options ?? {}) });
-      setF((v) => ({ ...v, kind: p.kind, name: v.name || p.name, zone: v.zone || p.zone || '', autoSource: p.autoSource ?? '', autoDepartment: p.autoDepartment ?? '', needsConfirm: p.needsConfirm ?? true }));
+      const dep = PRESET_DEPT[p.key] ? deps.data?.find((d) => d.isActive !== false && (PRESET_DEPT[p.key]!.test(d.name) || PRESET_DEPT[p.key]!.test(d.code))) : undefined;
+      const near = (a: string, b: string) => a.toLowerCase().includes(b.toLowerCase()) || b.toLowerCase().includes(a.toLowerCase());
+      const ar = [p.name, p.zone].filter((x): x is string => !!x).map((x) => areas.data?.find((a) => a.isActive && near(a.name, x))).find(Boolean);
+      setF((v) => ({ ...v, kind: p.kind, name: v.name || p.name, ...(ar && !v.areaId ? { areaId: ar.id, zone: ar.name } : {}), departmentCode: v.departmentCode || dep?.code || ar?.departmentCode || '', autoSource: p.autoSource ?? '', autoDepartment: p.autoDepartment ?? '', needsConfirm: p.needsConfirm ?? true }));
       return;
     }
     const t = templates.data?.find((x) => x.id === key);
@@ -212,7 +248,8 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
     mutationFn: () => {
       const body = {
         name: f.name.trim(),
-        code: f.code.trim().toUpperCase(),
+        code: f.code.trim().toUpperCase() || undefined,
+        areaId: f.areaId || null,
         kind: f.kind,
         zone: f.zone.trim() || undefined,
         departmentCode: f.departmentCode || undefined,
@@ -240,7 +277,7 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
     onError: (e) => toast.error(errText(e)),
   });
 
-  const ok = f.name.trim().length >= 2 && /^[A-Za-z0-9-]{2,30}$/.test(f.code.trim()) && (f.kind !== 'CHECKLIST' || items.length > 0) && (f.kind === 'SCAN' || f.kind === 'CLOCK' || items.every((i) => i.label.trim().length >= 2));
+  const ok = f.name.trim().length >= 2 && /^([A-Za-z0-9-]{2,30})?$/.test(f.code.trim()) && (f.kind !== 'CHECKLIST' || items.length > 0) && (f.kind === 'SCAN' || f.kind === 'CLOCK' || items.every((i) => i.label.trim().length >= 2));
   const setItem = (i: number, p: Partial<CheckItem>) => setItems(items.map((x, k) => (k === i ? { ...x, ...p } : x)));
 
   return (
@@ -257,8 +294,12 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
 
         <section className="grid gap-3 sm:grid-cols-2">
           <TextInput label="Name (what staff see)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Gents toilet · Ground floor" />
-          <TextInput label="Code (printed on the sticker)" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} placeholder="GF-WC-GENTS" />
-          <TextInput label="Area" value={f.zone} onChange={(e) => setF({ ...f, zone: e.target.value })} placeholder="Ground floor, Kitchen, Grounds…" />
+          <TextInput label="Code (printed on the sticker)" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '') })} placeholder={cp ? cp.code : `${autoCode} (automatic)`} hint={cp ? undefined : 'Leave empty: made from the area and the name'} />
+          <SelectInput label="Area" value={f.areaId} onChange={(e) => pickArea(e.target.value)} hint={!f.areaId && f.zone ? `Was typed as “${f.zone}”: pick its area` : !areas.data?.length ? 'Add areas in the Areas tab, or here' : undefined}>
+            <option value="">No area</option>
+            {areas.data?.filter((a) => a.isActive || a.id === f.areaId).map((a) => <option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}
+            <option value="__new">+ New area…</option>
+          </SelectInput>
           <SelectInput label="Done by" value={f.departmentCode} onChange={(e) => setF({ ...f, departmentCode: e.target.value })}>
             <option value="">Anyone on duty</option>
             {deps.data?.filter((d) => d.isActive !== false).map((d) => <option key={d.code} value={d.code}>{d.name}</option>)}
@@ -289,7 +330,7 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
             </>
           )}
           {(f.kind === 'CHECKLIST' || f.kind === 'SCAN') && (
-            <SelectInput label="Guest room (optional)" value={f.roomId} onChange={(e) => setF({ ...f, roomId: e.target.value })} hint={f.roomId ? 'A scan marks the room’s cleaning task done; the manager’s confirmation is its inspection.' : undefined}>
+            <SelectInput label="Guest room (optional)" value={f.roomId} onChange={(e) => pickRoom(e.target.value)} hint={f.roomId ? 'A scan marks the room’s cleaning task done; the manager’s confirmation is its inspection.' : undefined}>
               <option value="">Not a guest room</option>
               {rooms.data?.flatMap((t) => t.rooms.filter((r) => r.isActive).map((r) => <option key={r.id} value={r.id}>Room {r.number} · {t.name}</option>))}
             </SelectInput>
@@ -397,6 +438,7 @@ function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | 
           <Switch label="Active" hint="Off: stops the rounds, keeps the history" checked={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} />
         </section>
       </div>
+      {newArea && <AreaEditor area={null} onClose={() => setNewArea(false)} onSaved={(a) => { setNewArea(false); void areas.refetch(); setF((v) => ({ ...v, areaId: a.id, zone: a.name, departmentCode: v.departmentCode || a.departmentCode || '' })); }} />}
     </Dialog>
   );
 }
