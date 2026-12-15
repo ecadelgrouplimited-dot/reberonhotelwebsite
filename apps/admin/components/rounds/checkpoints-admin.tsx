@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowUp, BedDouble, Copy, MapPin, Pencil, Plus, Printer, QrCode, RefreshCw, Share2, Trash2, X } from 'lucide-react';
-import type { CheckItem, CheckpointDTO, ChecklistTemplateDTO, HotelDepartmentDTO, RoundSchedule } from '@reberon/contracts';
+import { ArrowUp, BedDouble, Copy, Pause, Play, MapPin, Pencil, Plus, Printer, QrCode, RefreshCw, Share2, Trash2, X } from 'lucide-react';
+import type { CheckItem, CheckpointDTO, CheckpointOptions, ChecklistTemplateDTO, HotelDepartmentDTO, RoundSchedule } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { cn } from '@/lib/cn';
@@ -11,7 +11,7 @@ import { printDoc } from '@/lib/documents';
 import { Button } from '@/components/ui/button';
 import { Empty, Pill, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
-import { SelectInput, Switch, TextInput } from '@/components/ui/field';
+import { SelectInput, Switch, TextArea, TextInput } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm';
 import { PRESETS } from './presets';
 import { nfcAvailable, writeTag } from './nfc';
@@ -29,12 +29,18 @@ export function CheckpointsAdmin() {
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ['rounds', 'checkpoints'], queryFn: () => get<CheckpointDTO[]>('/rounds/checkpoints') });
   const [editing, setEditing] = useState<CheckpointDTO | 'new' | null>(null);
+  const [copyOf, setCopyOf] = useState<CheckpointDTO | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [roomsOpen, setRoomsOpen] = useState(false);
   const [sticker, setSticker] = useState<CheckpointDTO | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['rounds'] });
   const reissue = useMutation({ mutationFn: (id: string) => post<CheckpointDTO>(`/rounds/checkpoints/${id}/reissue`), onSuccess: (c) => { toast.success(`New sticker for ${c.name}: print it and replace the old one`); refresh(); }, onError: (e) => toast.error(errText(e)) });
   const remove = useMutation({ mutationFn: (id: string) => del<{ deleted: boolean }>(`/rounds/checkpoints/${id}`), onSuccess: (r) => { toast.success(r.deleted ? 'Checkpoint deleted' : 'It has scans, so it was switched off instead'); refresh(); }, onError: (e) => toast.error(errText(e)) });
+  const bulk = useMutation({
+    mutationFn: async (on: boolean) => { for (const id of picked) await patch<CheckpointDTO>(`/rounds/checkpoints/${id}`, { isActive: on }); return on; },
+    onSuccess: (on) => { toast.success(`${picked.size} checkpoint${picked.size === 1 ? '' : 's'} ${on ? 'switched on' : 'paused'}`); setPicked(new Set()); refresh(); },
+    onError: (e) => { toast.error(errText(e)); refresh(); },
+  });
   const print = (ids: string[], layout: 'SHEET' | 'PAGE') => void printDoc(`/v1/admin/rounds/stickers?ids=${ids.join(',')}&layout=${layout}`);
   const list = q.data ?? [];
   const stickerIds = [...picked].filter((id) => list.find((c) => c.id === id)?.kind !== 'DUTY');
@@ -46,6 +52,8 @@ export function CheckpointsAdmin() {
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={!stickerIds.length} onClick={() => print(stickerIds, 'SHEET')}>Print stickers (A4 sheet)</Button>
           <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={!stickerIds.length} onClick={() => print(stickerIds, 'PAGE')}>One per page</Button>
+          {manage && picked.size > 0 && <Button size="sm" variant="secondary" icon={<Pause className="size-3.5" />} loading={bulk.isPending && bulk.variables === false} onClick={() => bulk.mutate(false)}>Pause {picked.size}</Button>}
+          {manage && picked.size > 0 && <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} loading={bulk.isPending && bulk.variables === true} onClick={() => bulk.mutate(true)}>Switch on {picked.size}</Button>}
           {manage && <Button size="sm" variant="secondary" icon={<BedDouble className="size-3.5" />} onClick={() => setRoomsOpen(true)}>A checkpoint for every room</Button>}
           {manage && <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setEditing('new')}>New checkpoint</Button>}
         </div>
@@ -65,7 +73,7 @@ export function CheckpointsAdmin() {
                 <tr key={c.id} className={cn('align-middle', !c.isActive && 'opacity-55')}>
                   <td className="px-3 py-2"><input type="checkbox" aria-label={`Pick ${c.name}`} checked={picked.has(c.id)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(c.id); else n.delete(c.id); setPicked(n); }} /></td>
                   <td className="px-3 py-2">
-                    <button type="button" className="text-left font-semibold hover:underline" onClick={() => setEditing(c)} disabled={!manage}>{c.name}</button>
+                    <button type="button" className="text-left font-semibold hover:underline" onClick={() => setEditing(c)} disabled={!manage}>{c.name}</button>{c.options.priority === 'CRITICAL' && <Pill tone="red" className="ml-1.5">Critical</Pill>}
                     <span className="block text-[11.5px] text-fg-muted">{c.code}{c.zone ? ` · ${c.zone}` : ''} · {c.kind === 'DUTY' ? (c.autoSource ? `Duty · ticked from ${c.autoSource === 'STOCK_COUNT' ? 'stock counts' : 'requisitions'}` : 'Duty (no sticker)') : c.kind === 'CLOCK' ? 'Clock in / out' : c.kind === 'SCAN' ? 'Scan only' : `${c.items.length} checks`}{c.roomNumber ? ` · room ${c.roomNumber}` : ''}{c.kind !== 'DUTY' && c.lat === null ? ' · pin set by first scan' : ''}</span>
                   </td>
                   <td className="px-3 py-2">{c.departmentName ?? 'Anyone'}</td>
@@ -77,6 +85,7 @@ export function CheckpointsAdmin() {
                     {manage && c.kind !== 'DUTY' && (
                       <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} onClick={async () => { if (await confirm({ title: `Re-issue the sticker of ${c.name}?`, body: 'The old sticker stops working at once. Print the new one and put it up.', confirm: 'Re-issue' })) reissue.mutate(c.id); }}>Re-issue</Button>
                     )}
+                    {manage && <Button size="sm" variant="ghost" aria-label={`Copy ${c.name}`} icon={<Copy className="size-3" />} onClick={() => setCopyOf(c)}>Copy</Button>}
                     {manage && <Button size="sm" variant="ghost" aria-label={`Delete ${c.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={async () => { if (await confirm({ title: `Delete ${c.name}?`, body: 'If it has scans it is switched off instead, so the history stays.', confirm: 'Delete', danger: true })) remove.mutate(c.id); }} />}
                   </td>
                 </tr>
@@ -96,6 +105,7 @@ export function CheckpointsAdmin() {
                     {c.code}{c.zone ? ` · ${c.zone}` : ''} · {c.kind === 'DUTY' ? 'Duty (no sticker)' : c.kind === 'CLOCK' ? 'Clock in / out' : c.kind === 'SCAN' ? 'Scan only' : `${c.items.length} checks`}{c.roomNumber ? ` · room ${c.roomNumber}` : ''}
                   </p>
                 </div>
+                {c.options.priority === 'CRITICAL' && <Pill tone="red">Critical</Pill>}
                 {!c.isActive && <Pill>Off</Pill>}
                 {c.today.missed > 0 && <Pill tone="red">{c.today.missed} missed</Pill>}
               </div>
@@ -104,6 +114,7 @@ export function CheckpointsAdmin() {
               <div className="flex flex-wrap gap-1.5">
                 {manage && <Button size="sm" variant="secondary" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(c)}>Edit</Button>}
                 {c.kind !== 'DUTY' && <Button size="sm" variant="secondary" icon={<QrCode className="size-3.5" />} onClick={() => setSticker(c)}>Sticker</Button>}
+                {manage && <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => setCopyOf(c)}>Copy</Button>}
                 {manage && c.kind !== 'DUTY' && <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={async () => { if (await confirm({ title: `Re-issue the sticker of ${c.name}?`, body: 'The old sticker stops working at once. Print the new one and put it up.', confirm: 'Re-issue' })) reissue.mutate(c.id); }}>Re-issue</Button>}
                 {manage && <Button size="sm" variant="ghost" aria-label={`Delete ${c.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={async () => { if (await confirm({ title: `Delete ${c.name}?`, body: 'If it has scans it is switched off instead, so the history stays.', confirm: 'Delete', danger: true })) remove.mutate(c.id); }} />}
               </div>
@@ -114,6 +125,7 @@ export function CheckpointsAdmin() {
       {sticker && <StickerSheet cp={sticker} onClose={() => setSticker(null)} />}
       {roomsOpen && <RoomsDialog onClose={() => setRoomsOpen(false)} onDone={() => { setRoomsOpen(false); refresh(); }} />}
       {editing && <CheckpointEditor cp={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />}
+      {copyOf && <CheckpointEditor cp={null} copy={copyOf} onClose={() => setCopyOf(null)} onSaved={() => { setCopyOf(null); refresh(); }} />}
     </div>
   );
 }
@@ -155,27 +167,31 @@ function StickerSheet({ cp, onClose }: { cp: CheckpointDTO; onClose: () => void 
   );
 }
 
-function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; onClose: () => void; onSaved: () => void }) {
+const DEFAULT_OPTIONS: CheckpointOptions = { photo: 'OPTIONAL', priority: 'NORMAL', minGapMin: 0, autoWorkOrder: false, noteRequired: false, lateRefused: false };
+
+function CheckpointEditor({ cp, copy, onClose, onSaved }: { cp: CheckpointDTO | null; copy?: CheckpointDTO; onClose: () => void; onSaved: () => void }) {
+  const src = cp ?? copy ?? null;
+  const [opt, setOpt] = useState<CheckpointOptions>({ ...DEFAULT_OPTIONS, ...(src?.options ?? {}) });
   const deps = useQuery({ queryKey: ['rounds', 'departments'], queryFn: () => get<Pick<HotelDepartmentDTO, 'code' | 'name' | 'isActive'>[]>('/rounds/departments') });
   const templates = useQuery({ queryKey: ['rounds', 'templates'], queryFn: () => get<ChecklistTemplateDTO[]>('/rounds/templates') });
   const [f, setF] = useState({
-    name: cp?.name ?? '',
-    code: cp?.code ?? '',
-    kind: cp?.kind ?? 'CHECKLIST',
-    zone: cp?.zone ?? '',
-    departmentCode: cp?.departmentCode ?? '',
-    needsConfirm: cp?.needsConfirm ?? true,
-    isActive: cp?.isActive ?? true,
-    radiusM: String(cp?.radiusM ?? 40),
-    offRadius: cp?.offRadius ?? 'FLAG',
+    name: cp?.name ?? (copy ? `${copy.name} (copy)` : ''),
+    code: cp?.code ?? (copy ? `${copy.code}-2`.slice(0, 30) : ''),
+    kind: src?.kind ?? 'CHECKLIST',
+    zone: src?.zone ?? '',
+    departmentCode: src?.departmentCode ?? '',
+    needsConfirm: src?.needsConfirm ?? true,
+    isActive: src?.isActive ?? true,
+    radiusM: String(src?.radiusM ?? 40),
+    offRadius: src?.offRadius ?? 'FLAG',
     requireTap: cp?.requireTap ?? false,
     roomId: cp?.roomId ?? '',
-    autoSource: cp?.autoSource ?? '',
-    autoDepartment: cp?.autoDepartment ?? '',
+    autoSource: src?.autoSource ?? '',
+    autoDepartment: src?.autoDepartment ?? '',
   });
   const rooms = useQuery({ queryKey: ['rounds', 'rooms'], queryFn: () => get<{ name: string; rooms: { id: string; number: string; isActive: boolean }[] }[]>('/rounds/rooms') });
-  const [items, setItems] = useState<CheckItem[]>(cp?.items ?? []);
-  const [sch, setSch] = useState<RoundSchedule>(cp?.schedule ?? { mode: 'EVERY', everyMin: 60, from: '07:00', to: '19:00', days: ALL_DAYS, onTimeMin: 10, lateMin: 20 });
+  const [items, setItems] = useState<CheckItem[]>((src?.items ?? []).map((i) => ({ ...i })));
+  const [sch, setSch] = useState<RoundSchedule>(src?.schedule ?? { mode: 'EVERY', everyMin: 60, from: '07:00', to: '19:00', days: ALL_DAYS, onTimeMin: 10, lateMin: 20 });
   const [resetPin, setResetPin] = useState(false);
   const [tplName, setTplName] = useState('');
 
@@ -184,7 +200,8 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
     if (p) {
       setItems(p.items.map((i) => ({ ...i })));
       setSch(p.schedule);
-      setF((v) => ({ ...v, kind: p.kind, name: v.name || p.name, autoSource: p.autoSource ?? '', autoDepartment: p.autoDepartment ?? '', needsConfirm: p.needsConfirm ?? true }));
+      setOpt({ ...DEFAULT_OPTIONS, ...(p.options ?? {}) });
+      setF((v) => ({ ...v, kind: p.kind, name: v.name || p.name, zone: v.zone || p.zone || '', autoSource: p.autoSource ?? '', autoDepartment: p.autoDepartment ?? '', needsConfirm: p.needsConfirm ?? true }));
       return;
     }
     const t = templates.data?.find((x) => x.id === key);
@@ -204,6 +221,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
         autoSource: f.kind === 'DUTY' && f.autoSource ? (f.autoSource as 'STOCK_COUNT' | 'REQUISITION') : null,
         autoDepartment: f.kind === 'DUTY' && f.autoSource ? f.autoDepartment || null : null,
         schedule: sch,
+        options: { ...opt, instructions: opt.instructions?.trim() || undefined },
         radiusM: Number(f.radiusM) || 40,
         offRadius: f.offRadius,
         needsConfirm: f.needsConfirm,
@@ -226,10 +244,10 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
   const setItem = (i: number, p: Partial<CheckItem>) => setItems(items.map((x, k) => (k === i ? { ...x, ...p } : x)));
 
   return (
-    <Dialog open onClose={onClose} size="xl" title={cp ? `Edit ${cp.name}` : 'New checkpoint'} description="Where it is, what is checked, when and by whom. The sticker stays valid when you change any of this."
+    <Dialog open onClose={onClose} size="xl" title={cp ? `Edit ${cp.name}` : copy ? `Copy of ${copy.name}` : 'New checkpoint'} description="Where it is, what is checked, when and by whom. The sticker stays valid when you change any of this."
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Save</Button></>}>
       <div className="grid gap-5">
-        {!cp && (
+        {!cp && !copy && (
           <SelectInput label="Start from a ready list (optional)" value="" onChange={(e) => e.target.value && start(e.target.value)}>
             <option value="">— Choose —</option>
             {PRESETS.map((p) => <option key={p.key} value={p.key}>{p.name}{p.kind === 'DUTY' ? ' (duty)' : ''}</option>)}
@@ -287,8 +305,8 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
             {items.map((it, i) => (
               <div key={it.id} className="grid gap-2 rounded-xl border border-line p-2.5 sm:grid-cols-[1fr_9rem_auto] sm:items-end">
                 <TextInput label={`Item ${i + 1}`} value={it.label} onChange={(e) => setItem(i, { label: e.target.value })} placeholder="Floor mopped" />
-                <SelectInput label="Answer" value={it.type} onChange={(e) => { const t = e.target.value as CheckItem['type']; setItem(i, { type: t, alertOn: t === 'YES_NO' ? ['NO'] : [], options: t === 'CHOICE' ? ['Good', 'Fair', 'Bad'] : [] }); if (t === 'CHOICE') setItem(i, { type: t, options: ['Good', 'Fair', 'Bad'], alertOn: ['Bad'] }); }}>
-                  <option value="YES_NO">Yes / No</option><option value="NUMBER">Number</option><option value="CHOICE">Choice</option><option value="TEXT">Text</option>
+                <SelectInput label="Answer" value={it.type} onChange={(e) => { const t = e.target.value as CheckItem['type']; setItem(i, t === 'CHOICE' ? { type: t, options: ['Good', 'Fair', 'Bad'], alertOn: ['Bad'] } : t === 'RATING' ? { type: t, options: [], alertOn: ['1', '2'] } : { type: t, alertOn: t === 'YES_NO' ? ['NO'] : [], options: [] }); }}>
+                  <option value="YES_NO">Yes / No</option><option value="RATING">Rating 1–5</option><option value="NUMBER">Number</option><option value="CHOICE">Choice</option><option value="TEXT">Text</option>
                 </SelectInput>
                 <div className="flex gap-1">
                   <Button size="sm" variant="ghost" aria-label="Move up" disabled={i === 0} icon={<ArrowUp className="size-3.5" />} onClick={() => { const n = [...items]; [n[i - 1], n[i]] = [n[i]!, n[i - 1]!]; setItems(n); }} />
@@ -299,6 +317,11 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
                   {it.type === 'YES_NO' && (
                     <label className="inline-flex items-center gap-1.5">Problem when
                       <select className="input !min-h-7 !w-24 !py-0.5 text-[12px]" value={it.alertOn[0] ?? ''} onChange={(e) => setItem(i, { alertOn: e.target.value ? [e.target.value] : [] })}><option value="NO">No</option><option value="YES">Yes</option><option value="">Never</option></select>
+                    </label>
+                  )}
+                  {it.type === 'RATING' && (
+                    <label className="inline-flex items-center gap-1.5">Problem at or below
+                      <select className="input !min-h-7 !w-20 !py-0.5 text-[12px]" value={String(it.alertOn.length)} onChange={(e) => setItem(i, { alertOn: ['1', '2', '3', '4'].slice(0, Number(e.target.value)) })}><option value="0">Never</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
                     </label>
                   )}
                   {it.type === 'NUMBER' && (
@@ -314,6 +337,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
                       <label className="inline-flex items-center gap-1">Problem when <input className="input !min-h-7 !w-32 !py-0.5 text-[12px]" value={it.alertOn.join(', ')} onChange={(e) => setItem(i, { alertOn: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></label>
                     </>
                   )}
+                  <label className="inline-flex min-w-0 flex-1 items-center gap-1">Help <input className="input !min-h-7 min-w-0 flex-1 !py-0.5 text-[12px]" maxLength={200} placeholder="How to check it (optional)" value={it.hint ?? ''} onChange={(e) => setItem(i, { hint: e.target.value })} /></label>
                 </div>
               </div>
             ))}
@@ -327,6 +351,30 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
         )}
 
         <ScheduleEditor value={sch} onChange={setSch} />
+
+        <section className="grid gap-3 sm:grid-cols-2">
+          <p className="text-[13px] font-semibold sm:col-span-2">Rules for staff</p>
+          <div className="sm:col-span-2"><TextArea rows={2} label="Instructions (shown before they start)" maxLength={800} value={opt.instructions ?? ''} onChange={(e) => setOpt({ ...opt, instructions: e.target.value })} placeholder="e.g. Check both cubicles and the hand dryer. Restock from the cleaners’ store." /></div>
+          {f.kind !== 'DUTY' && (
+            <SelectInput label="Photo of the person" value={opt.photo} onChange={(e) => setOpt({ ...opt, photo: e.target.value as CheckpointOptions['photo'] })}>
+              <option value="OPTIONAL">Taken if the camera allows (flagged if missing)</option>
+              <option value="REQUIRED">Required: no photo, no scan</option>
+              <option value="OFF">No photo</option>
+            </SelectInput>
+          )}
+          <SelectInput label="Priority" value={opt.priority} onChange={(e) => setOpt({ ...opt, priority: e.target.value as CheckpointOptions['priority'] })} hint={opt.priority === 'CRITICAL' ? 'A missed round is alerted as CRITICAL' : undefined}>
+            <option value="NORMAL">Normal</option>
+            <option value="CRITICAL">Critical (fire exits, gas, generator…)</option>
+          </SelectInput>
+          <SelectInput label="A second visit counts as too soon within" value={String(opt.minGapMin)} onChange={(e) => setOpt({ ...opt, minGapMin: Number(e.target.value) })} hint="Catches scanning twice to fill the board">
+            {[0, 5, 10, 15, 30, 45, 60, 120].map((m) => <option key={m} value={m}>{m ? `${m} minutes (flagged)` : 'Off'}</option>)}
+          </SelectInput>
+          <div className="grid gap-2 sm:col-span-2">
+            {f.kind !== 'SCAN' && f.kind !== 'CLOCK' && <Switch label="Problems go to maintenance automatically" hint="A failed check opens a job without asking the person" checked={opt.autoWorkOrder} onChange={(v) => setOpt({ ...opt, autoWorkOrder: v })} />}
+            <Switch label="A note is required on every visit" checked={opt.noteRequired} onChange={(v) => setOpt({ ...opt, noteRequired: v })} />
+            {sch.mode !== 'ANY' && <Switch label="Refuse late scans" hint="Off: late scans count as late. On: they are refused and the round shows as missed." checked={opt.lateRefused} onChange={(v) => setOpt({ ...opt, lateRefused: v })} />}
+          </div>
+        </section>
 
         <section className="grid gap-3 sm:grid-cols-2">
           {f.kind !== 'DUTY' && (
@@ -386,6 +434,12 @@ function ScheduleEditor({ value, onChange }: { value: RoundSchedule; onChange: (
               <button key={d} type="button" onClick={() => { const set = new Set(value.days); if (set.has(i)) set.delete(i); else set.add(i); if (set.size) onChange({ ...value, days: [...set].sort() }); }} className={cn('rounded-lg border px-2.5 py-1 text-[12px] font-semibold', value.days.includes(i) ? 'border-fg bg-fg text-bg' : 'border-line-strong text-fg-muted')}>{d}</button>
             ))}
           </div>
+          <DuePreview value={value} />
+          <div className="grid grid-cols-2 gap-2">
+            <TextInput label="Only from (optional)" type="date" value={value.startDate ?? ''} onChange={(e) => onChange({ ...value, startDate: e.target.value || undefined })} />
+            <TextInput label="Until (optional)" type="date" value={value.endDate ?? ''} onChange={(e) => onChange({ ...value, endDate: e.target.value || undefined })} hint="For seasonal points" />
+          </div>
+          <SkipDates value={value.skipDates ?? []} onChange={(d) => onChange({ ...value, skipDates: d })} />
           <div className="grid grid-cols-2 gap-2">
             <TextInput label="On time if within ± minutes" inputMode="numeric" value={String(value.onTimeMin)} onChange={(e) => onChange({ ...value, onTimeMin: Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1) })} />
             <TextInput label="Late up to (minutes after); then missed" inputMode="numeric" value={String(value.lateMin)} onChange={(e) => onChange({ ...value, lateMin: Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1) })} />
@@ -393,6 +447,44 @@ function ScheduleEditor({ value, onChange }: { value: RoundSchedule; onChange: (
         </>
       )}
     </section>
+  );
+}
+
+/** The rounds a schedule makes in a day, so the person setting it sees what staff will face. */
+function DuePreview({ value }: { value: Exclude<RoundSchedule, { mode: 'ANY' }> }) {
+  let times: string[] = [];
+  if (value.mode === 'AT') times = [...new Set(value.times)].sort();
+  else {
+    const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    const a = toMin(value.from);
+    let b = toMin(value.to);
+    if (b <= a) b += 1440;
+    for (let m = a; m <= b && times.length < 200; m += value.everyMin) times.push(`${String(Math.floor((m % 1440) / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  }
+  const days = value.days.length;
+  return (
+    <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] text-fg-muted">
+      <span className="font-semibold text-fg">{times.length} round{times.length === 1 ? '' : 's'} a day</span>, {times.length * days} a week{times.length ? `: ${times.slice(0, 12).join(', ')}${times.length > 12 ? ` … ${times[times.length - 1]}` : ''}` : ''}
+    </p>
+  );
+}
+
+function SkipDates({ value, onChange }: { value: string[]; onChange: (d: string[]) => void }) {
+  const [d, setD] = useState('');
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-end gap-2">
+        <TextInput label="No rounds on (holidays, closures)" type="date" value={d} onChange={(e) => setD(e.target.value)} />
+        <Button size="sm" variant="secondary" disabled={!d || value.includes(d) || value.length >= 60} onClick={() => { onChange([...value, d].sort()); setD(''); }}>Add date</Button>
+      </div>
+      {value.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {value.map((x) => (
+            <button key={x} type="button" className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2 py-0.5 text-[12px]" onClick={() => onChange(value.filter((y) => y !== x))} aria-label={`Remove ${x}`}>{x} <X className="size-3" /></button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

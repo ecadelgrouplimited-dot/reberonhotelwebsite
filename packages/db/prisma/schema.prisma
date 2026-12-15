@@ -3057,6 +3057,8 @@ model Checkpoint {
   roomId         String?  @db.Uuid
   /// CheckItem[]
   items          Json     @default("[]")
+  /// CheckpointOptions (instructions, photo rule, priority…)
+  options        Json     @default("{}")
   /// RoundSchedule
   schedule       Json     @default("{\"mode\":\"ANY\"}")
   /// Secret in the QR. Re-issue = a new token; old stickers stop working at once.

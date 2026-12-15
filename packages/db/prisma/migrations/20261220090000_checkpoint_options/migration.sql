@@ -1,0 +1,1 @@
+ALTER TABLE "Checkpoint" ADD COLUMN "options" JSONB NOT NULL DEFAULT '{}';

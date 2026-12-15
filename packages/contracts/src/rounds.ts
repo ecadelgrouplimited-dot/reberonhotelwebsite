@@ -13,10 +13,11 @@ export const AUTO_SOURCES = ['STOCK_COUNT', 'REQUISITION'] as const;
 export type AutoSource = (typeof AUTO_SOURCES)[number];
 export type CheckpointKind = (typeof CHECKPOINT_KINDS)[number];
 
-export const CHECK_ITEM_TYPES = ['YES_NO', 'NUMBER', 'CHOICE', 'TEXT'] as const;
+export const CHECK_ITEM_TYPES = ['YES_NO', 'NUMBER', 'CHOICE', 'TEXT', 'RATING'] as const;
 export type CheckItemType = (typeof CHECK_ITEM_TYPES)[number];
 
 const optText = (max: number) => z.string().trim().max(max).optional().or(z.literal('').transform(() => undefined));
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM');
 
 export const zCheckItem = z.object({
@@ -32,6 +33,8 @@ export const zCheckItem = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   unit: optText(12),
+  /** A line of help shown under the question (how to check it) */
+  hint: optText(200),
 });
 export type CheckItem = z.infer<typeof zCheckItem>;
 
@@ -44,6 +47,11 @@ export const zRoundSchedule = z.discriminatedUnion('mode', [
     days: z.array(z.number().int().min(0).max(6)).min(1).default([0, 1, 2, 3, 4, 5, 6]),
     onTimeMin: z.number().int().min(1).max(120).default(10),
     lateMin: z.number().int().min(1).max(240).default(20),
+    /** Only between these business dates (seasonal points); empty = always */
+    startDate: ymd.optional().or(z.literal('').transform(() => undefined)),
+    endDate: ymd.optional().or(z.literal('').transform(() => undefined)),
+    /** Dates with no round (holidays, closures) */
+    skipDates: z.array(ymd).max(60).optional(),
   }),
   z.object({
     mode: z.literal('AT'),
@@ -51,12 +59,36 @@ export const zRoundSchedule = z.discriminatedUnion('mode', [
     days: z.array(z.number().int().min(0).max(6)).min(1).default([0, 1, 2, 3, 4, 5, 6]),
     onTimeMin: z.number().int().min(1).max(120).default(10),
     lateMin: z.number().int().min(1).max(240).default(20),
+    /** Only between these business dates (seasonal points); empty = always */
+    startDate: ymd.optional().or(z.literal('').transform(() => undefined)),
+    endDate: ymd.optional().or(z.literal('').transform(() => undefined)),
+    /** Dates with no round (holidays, closures) */
+    skipDates: z.array(ymd).max(60).optional(),
   }),
   z.object({ mode: z.literal('ANY') }),
 ]);
 export type RoundSchedule = z.infer<typeof zRoundSchedule>;
 
+export const zCheckpointOptions = z.object({
+  /** Read before scanning: how to do this round */
+  instructions: optText(800),
+  /** The person's photo at the scan */
+  photo: z.enum(['REQUIRED', 'OPTIONAL', 'OFF']).default('OPTIONAL'),
+  /** CRITICAL: a missed round is alerted at once and marked as critical */
+  priority: z.enum(['NORMAL', 'CRITICAL']).default('NORMAL'),
+  /** A second scan sooner than this many minutes after the last is flagged (0 = off) */
+  minGapMin: z.number().int().min(0).max(720).default(0),
+  /** Problems open a maintenance job without asking staff */
+  autoWorkOrder: z.boolean().default(false),
+  /** Staff must write a note on every visit */
+  noteRequired: z.boolean().default(false),
+  /** Scans taken late are refused rather than counted late */
+  lateRefused: z.boolean().default(false),
+});
+export type CheckpointOptions = z.infer<typeof zCheckpointOptions>;
+
 export const zCheckpointInput = z.object({
+  options: zCheckpointOptions.optional(),
   name: z.string().trim().min(2).max(120),
   code: z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9-]+$/, 'Letters, numbers and dashes'),
   kind: z.enum(CHECKPOINT_KINDS).default('CHECKLIST'),
@@ -90,7 +122,14 @@ export const zRoomCheckpointsInput = z.object({
   /** Only these rooms; all active rooms when left out */
   roomIds: z.array(z.string().uuid()).max(500).optional(),
 });
-export const zCheckpointPatch = zCheckpointInput.partial();
+/** A patch changes only what it names: Zod 4 keeps `.default()` under `.partial()`, so the defaults are removed first. */
+export const zCheckpointPatch = z
+  .object(
+    Object.fromEntries(
+      Object.entries(zCheckpointInput.shape).map(([k, v]) => [k, (v instanceof z.ZodDefault ? v.unwrap() : v) as z.ZodType]),
+    ) as { [K in keyof typeof zCheckpointInput.shape]: z.ZodType<z.output<(typeof zCheckpointInput.shape)[K]>, z.input<(typeof zCheckpointInput.shape)[K]>> },
+  )
+  .partial();
 
 export const zChecklistTemplateInput = z.object({
   name: z.string().trim().min(2).max(80),
@@ -159,6 +198,7 @@ export interface CheckpointDTO {
   roomId: string | null;
   roomNumber: string | null;
   items: CheckItem[];
+  options: CheckpointOptions;
   schedule: RoundSchedule;
   /** The QR's address (managers only) */
   url: string | null;

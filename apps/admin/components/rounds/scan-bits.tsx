@@ -20,6 +20,7 @@ const FLAG: Record<string, string> = {
   AUTO: 'From House records',
   TAPPED: 'NFC tag tapped',
   PHOTO_DELETED: 'Photo deleted (retention)',
+  TOO_SOON: 'Too soon after the last visit',
 };
 
 export function ScanFlags({ s }: { s: Pick<RoundScanDTO, 'flags' | 'distanceM'> }) {
@@ -27,7 +28,7 @@ export function ScanFlags({ s }: { s: Pick<RoundScanDTO, 'flags' | 'distanceM'> 
   return (
     <div className="flex flex-wrap gap-1">
       {s.flags.map((f) => (
-        <Pill key={f} tone={f === 'ITEM_FAILED' || f === 'OFF_RADIUS' ? 'amber' : 'neutral'}>
+        <Pill key={f} tone={f === 'ITEM_FAILED' || f === 'OFF_RADIUS' || f === 'TOO_SOON' ? 'amber' : 'neutral'}>
           {FLAG[f] ?? f}{f === 'OFF_RADIUS' && s.distanceM != null ? ` · ${s.distanceM} m` : ''}
         </Pill>
       ))}

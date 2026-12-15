@@ -20,6 +20,7 @@ export function windowOf(s: RoundSchedule) {
 /** The due times that belong to one business date. */
 export function dueTimesOn(s: RoundSchedule, ymd: string): Date[] {
   if (s.mode === 'ANY' || !s.days.includes(weekday(ymd))) return [];
+  if ((s.startDate && ymd < s.startDate) || (s.endDate && ymd > s.endDate) || s.skipDates?.includes(ymd)) return [];
   if (s.mode === 'AT') return [...new Set(s.times)].sort().map((t) => at(ymd, t));
   const start = at(ymd, s.from);
   let end = at(ymd, s.to);
@@ -93,11 +94,16 @@ function daysText(days: number[]) {
   return set.map((d) => DAY[d]).join(', ');
 }
 
+function seasonText(s: { startDate?: string; endDate?: string; skipDates?: string[] }) {
+  const r = s.startDate || s.endDate ? ` · ${s.startDate ?? '…'} to ${s.endDate ?? '…'}` : '';
+  return r + (s.skipDates?.length ? ` · skips ${s.skipDates.length} date${s.skipDates.length === 1 ? '' : 's'}` : '');
+}
+
 export function scheduleText(s: RoundSchedule): string {
   if (s.mode === 'ANY') return 'Any time';
-  if (s.mode === 'AT') return `At ${[...s.times].sort().join(', ')} · ${daysText(s.days)}`;
+  if (s.mode === 'AT') return `At ${[...s.times].sort().join(', ')} · ${daysText(s.days)}${seasonText(s)}`;
   const every = s.everyMin % 60 === 0 ? `${s.everyMin / 60 === 1 ? 'Hourly' : `Every ${s.everyMin / 60} h`}` : `Every ${s.everyMin} min`;
-  return `${every}, ${s.from}–${s.to} · ${daysText(s.days)}`;
+  return `${every}, ${s.from}–${s.to} · ${daysText(s.days)}${seasonText(s)}`;
 }
 
 /** Metres between two positions (haversine). */

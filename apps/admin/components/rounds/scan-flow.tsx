@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Camera, CheckCircle2, Clock, MapPin, ShieldCheck, Wrench, XCircle } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Clock, Info, MapPin, ShieldCheck, Star, Wrench, XCircle } from 'lucide-react';
 import type { CheckItem, CheckpointCheckDTO, RoundScanDTO } from '@reberon/contracts';
 import { ApiError, OfflineQueuedError } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -21,7 +21,7 @@ const needsTap = (c: { requireTap: boolean; kind: string } | undefined) => !!c?.
 
 function isAlert(it: CheckItem, value: string) {
   if (!value) return false;
-  if (it.type === 'YES_NO' || it.type === 'CHOICE') return it.alertOn.includes(value);
+  if (it.type === 'YES_NO' || it.type === 'CHOICE' || it.type === 'RATING') return it.alertOn.includes(value);
   if (it.type === 'NUMBER') {
     const n = Number(value);
     return Number.isFinite(n) && ((it.min !== undefined && n < it.min) || (it.max !== undefined && n > it.max));
@@ -57,6 +57,8 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
   });
   const c = q.data?.checkpoint;
   const isDuty = c?.kind === 'DUTY';
+  const opt = c?.options;
+  const photoOff = isDuty || opt?.photo === 'OFF';
   const [scannedAt] = useState(() => new Date().toISOString());
   const [pos, setPos] = useState<Position | null | 'waiting'>('waiting');
   const [photo, setPhoto] = useState<string | undefined | 'waiting'>('waiting');
@@ -77,11 +79,12 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
       return;
     }
     void getPosition().then((p) => live && setPos(p));
-    void takeSelfie().then((p) => live && setPhoto(p));
+    if (photoOff) setPhoto(undefined);
+    else void takeSelfie().then((p) => live && setPhoto(p));
     return () => {
       live = false;
     };
-  }, [c?.id, isDuty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [c?.id, isDuty, photoOff]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (q.data?.canConfirm && q.data.pending.length) setMode('CONFIRM');
@@ -92,6 +95,9 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
   const missing = items.filter((it) => it.required && !(values[it.id] ?? '').trim());
   const reasonMissing = alerts.filter((it) => !(reasons[it.id] ?? '').trim());
   const capturing = pos === 'waiting' || photo === 'waiting';
+  const photoMissing = !photoOff && opt?.photo === 'REQUIRED' && (photo === 'waiting' || !photo);
+  const noteMissing = !!opt?.noteRequired && !note.trim();
+  const retryPhoto = () => { setPhoto('waiting'); void takeSelfie().then((p) => setPhoto(p)); };
   const position = pos === 'waiting' ? null : pos;
 
   const done = (msg: string) => {
@@ -112,7 +118,7 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
         photo: photo === 'waiting' ? undefined : photo,
         answers: items.filter((it) => values[it.id]).map((it) => ({ itemId: it.id, value: values[it.id]!, reason: reasons[it.id]?.trim() || undefined })),
         note: note.trim() || undefined,
-        reportIssue: alerts.length > 0 && report,
+        reportIssue: alerts.length > 0 && (report || !!opt?.autoWorkOrder),
       }),
     onSuccess: (r) =>
       done(
@@ -156,7 +162,7 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
           mode === 'DO' ? (
             <>
               <Button variant="ghost" size="lg" onClick={onClose}>Cancel</Button>
-              <Button variant="primary" size="touch" icon={<CheckCircle2 className="size-5" />} loading={send.isPending} disabled={!!missing.length || !!reasonMissing.length || (needsTap(c) && !tagSerial)} onClick={() => send.mutate()}>
+              <Button variant="primary" size="touch" icon={<CheckCircle2 className="size-5" />} loading={send.isPending} disabled={!!missing.length || !!reasonMissing.length || photoMissing || noteMissing || (needsTap(c) && !tagSerial)} onClick={() => send.mutate()}>
                 {isDuty ? 'Mark done' : 'Send'}
               </Button>
             </>
@@ -194,11 +200,13 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
           )}
 
           <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-muted">
+            {opt?.priority === 'CRITICAL' && <Pill tone="red">Critical point</Pill>}
             {q.data.dueNow ? <Pill tone="amber" dot><Clock className="size-3" /> Due {timeOf(q.data.dueNow.dueAt)}</Pill> : <Pill tone="neutral">No round due right now</Pill>}
             {!isDuty && (
               <>
                 <span className="inline-flex items-center gap-1"><MapPin className="size-3.5" />{pos === 'waiting' ? 'Finding your position…' : position ? `Position ±${position.accuracyM} m` : 'No position (allow Location)'}</span>
-                <span className="inline-flex items-center gap-1"><Camera className="size-3.5" />{photo === 'waiting' ? 'Taking your photo…' : photo ? 'Photo taken' : 'No photo (allow Camera)'}</span>
+                {!photoOff && <span className="inline-flex items-center gap-1"><Camera className="size-3.5" />{photo === 'waiting' ? 'Taking your photo…' : photo ? 'Photo taken' : opt?.photo === 'REQUIRED' ? 'A photo is required (allow Camera)' : 'No photo (allow Camera)'}</span>}
+                {photoMissing && photo !== 'waiting' && <Button size="sm" variant="secondary" icon={<Camera className="size-3.5" />} onClick={retryPhoto}>Take photo</Button>}
               </>
             )}
           </div>
@@ -207,6 +215,13 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
             <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3', tagSerial ? 'border-success/50 bg-success/10' : 'border-warning/60 bg-warning/10')}>
               <p className="text-[13px] font-semibold">{tagSerial ? 'NFC tag read' : nfcAvailable() ? 'This point needs a tap on its NFC tag' : 'This point needs an Android phone with NFC (Chrome)'}</p>
               {!tagSerial && nfcAvailable() && <Button size="sm" variant="primary" loading={tapping} onClick={() => void tap()}>{tapping ? 'Hold phone to the tag…' : 'Tap the tag'}</Button>}
+            </div>
+          )}
+
+          {mode === 'DO' && opt?.instructions && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-info/40 bg-info/10 p-3 text-[13.5px]">
+              <Info className="mt-0.5 size-4 shrink-0 text-info" />
+              <p className="whitespace-pre-line">{opt.instructions}</p>
             </div>
           )}
 
@@ -224,11 +239,11 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
               {alerts.length > 0 && (
                 <div className="grid gap-2 rounded-2xl border border-warning/50 bg-warning/10 p-3">
                   <p className="flex items-center gap-2 text-[13px] font-semibold"><AlertTriangle className="size-4 text-warning" /> {alerts.length} problem{alerts.length === 1 ? '' : 's'} on this round</p>
-                  <Switch label="Report to maintenance (opens a job for them)" checked={report} onChange={setReport} />
+                  {opt?.autoWorkOrder ? <p className="flex items-center gap-1.5 text-[12.5px] text-fg-muted"><Wrench className="size-3.5" /> Maintenance is told automatically</p> : <Switch label="Report to maintenance (opens a job for them)" checked={report} onChange={setReport} />}
                 </div>
               )}
-              <TextArea rows={2} label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the manager should know" />
-              {!isDuty && <p className="text-[11.5px] text-fg-subtle">A photo of you and your position are recorded with each scan, for the manager’s check. They are not kept on this phone.</p>}
+              <TextArea rows={2} label={opt?.noteRequired ? 'Note (required)' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the manager should know" />
+              {!isDuty && <p className="text-[11.5px] text-fg-subtle">{photoOff ? 'Your position is recorded with each scan, for the manager’s check.' : 'A photo of you and your position are recorded with each scan, for the manager’s check. They are not kept on this phone.'}</p>}
               {capturing && <p className="text-[11.5px] text-fg-subtle">You can send now; the photo and position are added if they are ready.</p>}
             </>
           ) : q.data.pending.length === 0 ? (
@@ -268,7 +283,16 @@ function ItemInput({ item, value, onChange, reason, onReason, alert }: { item: C
   return (
     <div className={cn('grid gap-2 rounded-2xl border p-3', alert ? 'border-warning/60 bg-warning/5' : 'border-line')}>
       <p className="text-[14px] font-semibold">{item.label}{!item.required && <span className="font-normal text-fg-subtle"> (optional)</span>}</p>
-      {choices.length ? (
+      {item.hint && <p className="-mt-1 text-[12px] text-fg-muted">{item.hint}</p>}
+      {item.type === 'RATING' ? (
+        <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label={item.label}>
+          {['1', '2', '3', '4', '5'].map((o) => (
+            <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => onChange(value === o ? '' : o)} className={cn('flex min-h-12 flex-col items-center justify-center rounded-xl border text-[15px] font-semibold transition', value === o ? (item.alertOn.includes(o) ? 'border-warning bg-warning text-white' : 'border-success bg-success text-white') : 'border-line-strong')}>
+              <Star className="size-3.5" />{o}
+            </button>
+          ))}
+        </div>
+      ) : choices.length ? (
         <div className={cn('grid gap-1.5', choices.length === 2 ? 'grid-cols-2' : 'grid-cols-3')}>
           {choices.map((o) => (
             <button key={o} type="button" onClick={() => onChange(value === o ? '' : o)} className={cn('min-h-12 rounded-xl border text-[15px] font-semibold transition', value === o ? (item.alertOn.includes(o) ? 'border-warning bg-warning text-white' : 'border-success bg-success text-white') : 'border-line-strong')}>

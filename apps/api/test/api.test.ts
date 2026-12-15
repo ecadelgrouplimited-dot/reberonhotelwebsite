@@ -1426,6 +1426,69 @@ describe('managers by PIN (ADR-100)', () => {
   });
 });
 
+describe('powerful checkpoints (ADR-101)', () => {
+  test('photo rule, required note, rating, too-soon flag, automatic maintenance job, critical priority; seasonal and skipped dates', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const hk = await as('housekeeping@reberonhotel.com');
+    const code = `P${Date.now().toString(36).toUpperCase()}`;
+    const made = await owner.post('/admin/rounds/checkpoints', {
+      name: 'TEST Lobby',
+      code,
+      kind: 'CHECKLIST',
+      items: [{ id: 'tidy', label: 'How tidy', type: 'RATING', alertOn: ['1', '2'], hint: '5 = ready for a VIP' }],
+      schedule: { mode: 'ANY' },
+      options: { instructions: 'Look behind the sofa', photo: 'REQUIRED', priority: 'CRITICAL', minGapMin: 30, autoWorkOrder: true, noteRequired: true },
+    });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const cp = made.body as { id: string; url: string; options: { photo: string; priority: string; instructions: string }; items: { hint?: string }[] };
+    assert.equal(cp.options.photo, 'REQUIRED');
+    assert.equal(cp.options.priority, 'CRITICAL');
+    assert.equal(cp.items[0]!.hint, '5 = ready for a VIP');
+    const token = cp.url.split('/r/')[1]!;
+    const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
+    const photo = `data:image/jpeg;base64,${Buffer.concat([jpeg, Buffer.alloc(400)]).toString('base64')}`;
+    const base = { token, lat: 1.3972, lng: 34.4512, accuracyM: 12 };
+    try {
+      const at = await hk.get(`/admin/rounds/at?t=${encodeURIComponent(token)}`);
+      assert.equal(at.body.checkpoint.options.instructions, 'Look behind the sofa');
+      let r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), photo, answers: [{ itemId: 'tidy', value: '4' }] });
+      assert.equal(r.status, 400, 'a note is required');
+      r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), note: 'ok', answers: [{ itemId: 'tidy', value: '4' }] });
+      assert.equal(r.status, 400, 'a photo is required');
+      r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), photo, note: 'ok', answers: [{ itemId: 'tidy', value: '7' }] });
+      assert.equal(r.status, 400, 'a rating is 1 to 5');
+      r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), photo, note: 'ok', answers: [{ itemId: 'tidy', value: '4' }] });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.ok(!r.body.flags.includes('TOO_SOON'));
+      r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), photo, note: 'dusty', answers: [{ itemId: 'tidy', value: '2', reason: 'Dust on the tables' }] });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.ok(r.body.flags.includes('TOO_SOON'), 'a second visit within 30 minutes is flagged');
+      assert.ok(r.body.workOrderId, 'a problem opens a maintenance job without asking');
+
+      // Photo off: no photo, no NO_PHOTO flag.
+      const off = await owner.patch(`/admin/rounds/checkpoints/${cp.id}`, { options: { photo: 'OFF' } });
+      assert.equal(off.status, 200, JSON.stringify(off.body));
+      r = await hk.post('/admin/rounds/scans', { ...base, scannedAt: new Date().toISOString(), answers: [{ itemId: 'tidy', value: '5' }] });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.ok(!r.body.flags.includes('NO_PHOTO'));
+      assert.equal(r.body.hasPhoto, false);
+
+      // Seasonal / skipped dates: no rounds due on a skipped date.
+      const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+      const sch = await owner.patch(`/admin/rounds/checkpoints/${cp.id}`, { schedule: { mode: 'AT', times: ['00:01', '23:59'], days: [0, 1, 2, 3, 4, 5, 6], onTimeMin: 10, lateMin: 20, skipDates: [today] } });
+      assert.equal(sch.status, 200, JSON.stringify(sch.body));
+      assert.match(sch.body.scheduleText, /skips 1 date/);
+      const list = (await owner.get('/admin/rounds/checkpoints')).body as { id: string; today: { due: number } }[];
+      assert.equal(list.find((c) => c.id === cp.id)!.today.due, 0);
+      const later = await owner.patch(`/admin/rounds/checkpoints/${cp.id}`, { schedule: { mode: 'AT', times: ['00:01'], days: [0, 1, 2, 3, 4, 5, 6], onTimeMin: 10, lateMin: 20, startDate: '2099-01-01' } });
+      assert.equal(later.status, 200);
+      assert.equal(((await owner.get('/admin/rounds/checkpoints')).body as { id: string; today: { due: number } }[]).find((c) => c.id === cp.id)!.today.due, 0, 'not due before its season');
+    } finally {
+      await owner.del(`/admin/rounds/checkpoints/${cp.id}`);
+    }
+  });
+});
+
 describe('videos in the Media library and the gallery (ADR-092)', () => {
   test('resumable upload in pieces, converted to MP4 with poster and preview, shown in the gallery; wrong files refused', async () => {
     const owner = await as('owner@reberonhotel.com');

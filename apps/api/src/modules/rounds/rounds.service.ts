@@ -36,7 +36,7 @@ import { docShell, esc, loadHotel } from '../documents/letterhead.js';
 import { UpkeepService } from '../house/upkeep.service.js';
 import { RackService } from '../house/rack.service.js';
 import { addDays, at, distanceM, duesBetween, kampalaYmd, matchDeadline, matchDue, scheduleText, windowOf } from './schedule.js';
-import { dayBounds, duesFor, scheduleOf } from './day.js';
+import { dayBounds, duesFor, optionsOf, scheduleOf } from './day.js';
 import { loadNotificationRules } from '../../common/notification-rules.js';
 import { receiptCode, roundNumber, scanIdOfCode, seqFromQuery } from './receipt.js';
 
@@ -109,6 +109,7 @@ export class RoundsService {
       roomId: c.roomId,
       roomNumber: extra.roomNumber ?? null,
       items: this.items(c),
+      options: optionsOf(c),
       schedule: s,
       url: extra.showUrl && c.kind !== 'DUTY' ? `${env.ADMIN_URL}/r/${c.token}` : null,
       tokenIssuedAt: c.tokenIssuedAt.toISOString(),
@@ -203,6 +204,7 @@ export class RoundsService {
         roomId: input.roomId ?? null,
         items: input.kind === 'SCAN' || input.kind === 'CLOCK' ? [] : (input.items as unknown as Prisma.InputJsonValue),
         schedule: input.schedule as unknown as Prisma.InputJsonValue,
+        options: (input.options ?? {}) as unknown as Prisma.InputJsonValue,
         token: newToken(),
         radiusM: input.radiusM,
         offRadius: input.offRadius,
@@ -237,6 +239,7 @@ export class RoundsService {
         ...(input.roomId !== undefined ? { roomId: input.roomId ?? null } : {}),
         ...(input.items ? { items: input.items as unknown as Prisma.InputJsonValue } : {}),
         ...(input.schedule ? { schedule: input.schedule as unknown as Prisma.InputJsonValue } : {}),
+        ...(input.options ? { options: input.options as unknown as Prisma.InputJsonValue } : {}),
         ...(input.radiusM !== undefined ? { radiusM: input.radiusM } : {}),
         ...(input.offRadius ? { offRadius: input.offRadius } : {}),
         ...(input.needsConfirm !== undefined ? { needsConfirm: input.needsConfirm } : {}),
@@ -422,7 +425,13 @@ export class RoundsService {
     }
     if (now.getTime() - scannedAt.getTime() > 3 * 86_400_000) throw badRequest('This scan is more than three days old and can no longer be sent');
 
+    const opt = optionsOf(c);
     const tapped = this.checkTap(c, input.tagSerial);
+    if (opt.noteRequired && !input.note?.trim()) throw badRequest('Write a note: this checkpoint needs one on every visit', [{ path: 'note', message: 'Required' }]);
+    if (opt.minGapMin > 0) {
+      const prev = await this.prisma.roundScan.findFirst({ where: { checkpointId: c.id, status: { not: 'REJECTED' }, scannedAt: { gt: new Date(scannedAt.getTime() - opt.minGapMin * 60_000), lte: scannedAt } }, select: { id: true } });
+      if (prev) flags.push('TOO_SOON');
+    }
 
     // Where the phone was.
     let distance: number | null = null;
@@ -461,6 +470,9 @@ export class RoundsService {
       } else if (it.type === 'CHOICE') {
         if (it.options.length && !it.options.includes(value)) throw badRequest(`“${value}” is not a choice for “${it.label}”`);
         alert = it.alertOn.includes(value);
+      } else if (it.type === 'RATING') {
+        if (!['1', '2', '3', '4', '5'].includes(value)) throw badRequest(`Rate “${it.label}” from 1 to 5`);
+        alert = it.alertOn.includes(value);
       } else if (it.type === 'NUMBER') {
         const n = Number(value);
         if (!Number.isFinite(n)) throw badRequest(`“${it.label}” needs a number`);
@@ -483,10 +495,15 @@ export class RoundsService {
       ).map((x) => x.dueAt!.getTime()),
     );
     const { dueAt, timing } = matchDue(this.sched(c), scannedAt, taken);
+    if (opt.lateRefused && timing === 'LATE') throw badRequest(`This round is late and ${c.name} does not accept late scans. Tell a manager.`);
 
     const id = randomUUID();
-    const photoKey = c.kind === 'DUTY' ? null : await this.savePhoto(input.photo, `private/rounds/${id}.jpg`);
-    if (c.kind !== 'DUTY' && !photoKey) flags.push('NO_PHOTO');
+    const wantsPhoto = c.kind !== 'DUTY' && opt.photo !== 'OFF';
+    const photoKey = wantsPhoto ? await this.savePhoto(input.photo, `private/rounds/${id}.jpg`) : null;
+    if (wantsPhoto && !photoKey) {
+      if (opt.photo === 'REQUIRED') throw badRequest('A photo is needed here. Allow the camera and try again.', [{ path: 'photo', message: 'Required' }]);
+      flags.push('NO_PHOTO');
+    }
 
     const auto = !c.needsConfirm;
     const row = await this.prisma.$transaction(async (tx) => {
@@ -519,7 +536,7 @@ export class RoundsService {
 
     // A problem goes to maintenance in one tap.
     let workOrderId: string | null = null;
-    if (issue && input.reportIssue) {
+    if (issue && (input.reportIssue || opt.autoWorkOrder)) {
       const failed = answers.filter((a) => a.alert);
       const wo = await this.upkeep.createWorkOrder(
         {
@@ -772,7 +789,7 @@ export class RoundsService {
         const last = missed[missed.length - 1]!;
         const hm = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(new Date(last.dueAt));
         await this.prisma.checkpoint.update({ where: { id: c.id }, data: { lastMissAlertAt: new Date(last.dueAt) } });
-        await this.audit.record({ actorType: 'SYSTEM', action: 'rounds.missed_alert', entityType: 'Checkpoint', entityId: c.id, summary: `${c.name}: the ${hm} round was not done${missed.length > 1 ? ` (${missed.length} missed since the last alert)` : ''}` });
+        await this.audit.record({ actorType: 'SYSTEM', action: 'rounds.missed_alert', entityType: 'Checkpoint', entityId: c.id, summary: `${optionsOf(c).priority === 'CRITICAL' ? 'CRITICAL · ' : ''}${c.name}: the ${hm} round was not done${missed.length > 1 ? ` (${missed.length} missed since the last alert)` : ''}` });
       }
     } catch (e) {
       this.logger.error(`missed-round alerts: ${(e as Error).message}`);

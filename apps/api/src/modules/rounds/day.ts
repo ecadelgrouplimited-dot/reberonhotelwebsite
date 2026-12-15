@@ -1,4 +1,4 @@
-import { zRoundSchedule, type RoundDueDTO, type RoundSchedule } from '@reberon/contracts';
+import { zCheckpointOptions, zRoundSchedule, type CheckpointOptions, type RoundDueDTO, type RoundSchedule } from '@reberon/contracts';
 import type { PrismaClient } from '@reberon/db';
 import { addDays, at, dueState, duesBetween, kampalaYmd, windowOf } from './schedule.js';
 
@@ -12,6 +12,11 @@ type Db = Pick<PrismaClient, 'checkpoint' | 'roundScan' | 'roundMissNote'>;
 export const scheduleOf = (c: { schedule: unknown }): RoundSchedule => {
   const p = zRoundSchedule.safeParse(c.schedule);
   return p.success ? p.data : { mode: 'ANY' };
+};
+
+export const optionsOf = (c: { options?: unknown }): CheckpointOptions => {
+  const p = zCheckpointOptions.safeParse(c.options ?? {});
+  return p.success ? p.data : zCheckpointOptions.parse({});
 };
 
 export const dayBounds = (ymd: string) => ({ from: at(ymd, '00:00'), to: at(addDays(ymd, 1), '00:00') });
