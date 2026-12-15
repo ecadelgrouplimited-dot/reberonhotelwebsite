@@ -33,7 +33,7 @@ class Client {
     }
     const text = await res.text();
     // Printed documents come back as HTML: the body is then the text.
-    return { status: res.status, body: text ? ((res.headers.get('content-type') ?? '').includes('html') ? text : JSON.parse(text)) : undefined };
+    return { status: res.status, body: text ? ((res.headers.get('content-type') ?? '').match(/html|svg/) ? text : JSON.parse(text)) : undefined };
   }
   get = (p: string) => this.req('GET', p);
   post = (p: string, b?: unknown, h?: Record<string, string>) => this.req('POST', p, b ?? {}, h);
@@ -1526,6 +1526,34 @@ describe('areas and automatic codes (ADR-102)', () => {
       for (const id of made) await owner.del(`/admin/rounds/checkpoints/${id}`);
       // Deleted checkpoints that had no scans are gone, so the area can go too.
       assert.equal((await owner.del(`/admin/rounds/areas/${a.body.id}`)).status, 200);
+    }
+  });
+});
+
+describe('stickers, plaques, thermal labels and plates (ADR-103)', () => {
+  test('every design prints for the checkpoints asked, in colour or black; plates come as SVG; staff cannot print', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const hk = await as('housekeeping@reberonhotel.com');
+    const cp = await owner.post('/admin/rounds/checkpoints', { name: 'TEST Plate point', kind: 'SCAN', schedule: { mode: 'ANY' } });
+    assert.equal(cp.status, 201, JSON.stringify(cp.body));
+    try {
+      for (const q of ['design=SHEET', 'design=SHEET&color=0', 'design=PAGE', 'design=PLAQUE&size=A6&paper=A4', 'design=PLAQUE&size=A5&paper=EXACT&color=0', 'design=THERMAL&width=58', 'design=THERMAL&width=80', 'design=ENGRAVE', 'layout=PAGE']) {
+        const r = await owner.get(`/admin/rounds/stickers?ids=${cp.body.id}&${q}`);
+        assert.equal(r.status, 200, q);
+        const html = String(r.body);
+        assert.match(html, /class="sheet"/, q);
+        assert.ok(html.includes(cp.body.code), q);
+        assert.ok(!/style="/.test(html.replace(/<svg[\s\S]*?<\/svg>/g, '')), `${q}: no inline styles (blocked by the page policy)`);
+      }
+      const bw = String((await owner.get(`/admin/rounds/stickers?ids=${cp.body.id}&design=SHEET&color=0`)).body);
+      assert.ok(!bw.includes('#D76E1B') && !bw.includes('fill="#1A1E43"'), 'black only has no brand colours');
+      const svg = await owner.get(`/admin/rounds/stickers.svg?ids=${cp.body.id}`);
+      assert.equal(svg.status, 200);
+      assert.match(String(svg.body), /^<\?xml[\s\S]*<svg[\s\S]*stroke="#FF0000"/);
+      assert.equal((await hk.get(`/admin/rounds/stickers?ids=${cp.body.id}&design=PLAQUE`)).status, 403);
+      assert.equal((await owner.get(`/admin/rounds/stickers?ids=00000000-0000-0000-0000-000000000000&design=PLAQUE`)).status, 404);
+    } finally {
+      await owner.del(`/admin/rounds/checkpoints/${cp.body.id}`);
     }
   });
 });

@@ -41,6 +41,7 @@ import { UpkeepService } from '../house/upkeep.service.js';
 import { RackService } from '../house/rack.service.js';
 import { addDays, at, distanceM, duesBetween, kampalaYmd, matchDeadline, matchDue, scheduleText, windowOf } from './schedule.js';
 import { dayBounds, duesFor, optionsOf, scheduleOf } from './day.js';
+import { platesSvg, renderStickers, type StickerOptions } from './stickers.js';
 import { loadNotificationRules } from '../../common/notification-rules.js';
 import { receiptCode, roundNumber, scanIdOfCode, seqFromQuery } from './receipt.js';
 
@@ -309,35 +310,23 @@ export class RoundsService {
     return this.toDTO(u, { showUrl: true });
   }
 
-  /** Stickers to print: an A4 sheet of several, or one large per page. */
-  async stickers(ids: string[], layout: 'SHEET' | 'PAGE', autoprint: boolean) {
+  private async stickerPoints(ids: string[]) {
     const rows = await this.prisma.checkpoint.findMany({ where: { id: { in: ids }, kind: { not: 'DUTY' } }, orderBy: [{ zone: 'asc' }, { name: 'asc' }] });
     if (!rows.length) throw notFound('Checkpoints to print');
-    const hotel = await loadHotel(this.prisma);
-    const big = layout === 'PAGE';
+    return rows.map((c) => ({ name: c.name, code: c.code, zone: c.zone, url: `${env.ADMIN_URL}/r/${c.token}`, schedule: scheduleText(this.sched(c)), hasTag: !!c.nfcSerial }));
+  }
+
+  /** Stickers, wall plaques, thermal labels or engraving plates (ADR-103). */
+  async stickers(ids: string[], o: StickerOptions) {
+    const [points, hotel] = await Promise.all([this.stickerPoints(ids), loadHotel(this.prisma)]);
     const nonce = randomBytes(16).toString('base64');
-    const one = (c: CheckpointRow) => `
-      <article class="st">
-        <div class="hd">${esc(hotel.name)} · Duty rounds</div>
-        <div class="qr">${renderQrSvg(`${env.ADMIN_URL}/r/${c.token}`, big ? 420 : 170)}</div>
-        <div class="nm">${esc(c.name)}</div>
-        <div class="cd">${esc(c.code)}${c.zone ? ` · ${esc(c.zone)}` : ''}</div>
-        <div class="sc">${esc(scheduleText(this.sched(c)))}</div>
-        <div class="ft">Scan with the House app</div>
-      </article>`;
-    const css = `
-      @page { size: A4; margin: ${big ? '18mm' : '10mm'}; }
-      .grid { display: grid; grid-template-columns: ${big ? '1fr' : 'repeat(3, 1fr)'}; gap: ${big ? '0' : '6mm'}; }
-      .st { border: 1.5px solid #1A1E43; border-radius: 4mm; padding: ${big ? '12mm' : '4mm'}; text-align: center; break-inside: avoid; ${big ? 'break-after: page; min-height: 240mm; display:flex; flex-direction:column; justify-content:center;' : ''} }
-      .hd { font-size: ${big ? '16px' : '9px'}; font-weight: 700; color: #D76E1B; letter-spacing: .02em; }
-      .qr { display: flex; justify-content: center; margin: ${big ? '10mm 0' : '2mm 0'}; }
-      .qr svg { width: ${big ? '150mm' : '42mm'}; height: auto; }
-      .nm { font-size: ${big ? '30px' : '12.5px'}; font-weight: 800; color: #1A1E43; line-height: 1.15; }
-      .cd { font-size: ${big ? '18px' : '9.5px'}; font-weight: 700; margin-top: 1mm; }
-      .sc { font-size: ${big ? '16px' : '9px'}; color: #333; margin-top: 1mm; }
-      .ft { font-size: ${big ? '14px' : '8px'}; color: #555; margin-top: 2mm; }`;
-    const html = docShell({ title: `Duty rounds stickers (${rows.length})`, nonce, narrow: false, body: `<div class="grid">${rows.map(one).join('')}</div>`, css, autoprint });
-    return { html, nonce };
+    return { html: renderStickers(points, hotel, o, nonce), nonce };
+  }
+
+  /** The plates as one SVG for a laser / CNC / etching shop. */
+  async stickersSvg(ids: string[]) {
+    const [points, hotel] = await Promise.all([this.stickerPoints(ids), loadHotel(this.prisma)]);
+    return platesSvg(points, hotel);
   }
 
   /* ───────── NFC tags ───────── */

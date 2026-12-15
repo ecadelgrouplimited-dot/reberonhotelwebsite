@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
+import { STICKER_DESIGNS, type StickerDesign } from './stickers.js';
 import { zRoundAreaInput, zCheckpointInput, zCheckpointPatch, zCheckpointTagInput, zChecklistTemplateInput, zRoomCheckpointsInput, zRoundConfirmInput, zRoundMissInput, zRoundScanInput } from '@reberon/contracts';
 import { CurrentUser, Requires, type AuthUser } from '../../common/auth.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
@@ -10,6 +11,8 @@ import { RoundsService } from './rounds.service.js';
 const ymd = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
 
 /** Duty Rounds (M23, ADR-095). The API is the wall: scan, confirm and set up are separate rights. */
+const idList = (ids: string | undefined) => (ids ?? '').split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
+
 @Controller('v1/admin/rounds')
 export class RoundsController {
   constructor(private readonly rounds: RoundsService) {}
@@ -179,12 +182,35 @@ export class RoundsController {
     return this.rounds.setTag(id, body.serial, user);
   }
 
-  /** ids=a,b,c · layout=SHEET (A4, several) or PAGE (one large per page) */
+  /**
+   * ids=a,b,c · design=SHEET (A4, six stickers) | PAGE (one A4 poster each) | PLAQUE (size=A6|A5|A4, paper=A4|EXACT)
+   * | THERMAL (width=58|80) | ENGRAVE · color=0 for black only. layout=PAGE (old links) means design=PAGE.
+   */
   @Get('stickers')
   @Requires('rounds:manage')
-  async stickers(@Query('ids') ids: string | undefined, @Query('layout') layout: string | undefined, @Query('autoprint') autoprint: string | undefined, @Res() res: Response) {
-    const list = (ids ?? '').split(',').filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);
-    sendDocument(res, await this.rounds.stickers(list, layout === 'PAGE' ? 'PAGE' : 'SHEET', autoprint === '1'));
+  async stickers(@Query() q: Record<string, string | undefined>, @Res() res: Response) {
+    const design = (STICKER_DESIGNS as readonly string[]).includes(q.design ?? '') ? (q.design as StickerDesign) : q.layout === 'PAGE' ? 'PAGE' : 'SHEET';
+    sendDocument(
+      res,
+      await this.rounds.stickers(idList(q.ids), {
+        design,
+        size: q.size === 'A6' || q.size === 'A4' ? q.size : 'A5',
+        paper: q.paper === 'EXACT' ? 'EXACT' : 'A4',
+        width: q.width === '80' ? '80' : '58',
+        color: q.color !== '0',
+        autoprint: q.autoprint === '1',
+      }),
+    );
+  }
+
+  @Get('stickers.svg')
+  @Requires('rounds:manage')
+  async stickersSvg(@Query('ids') ids: string | undefined, @Res() res: Response) {
+    const svg = await this.rounds.stickersSvg(idList(ids));
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="duty-round-plates-${new Date().toISOString().slice(0, 10)}.svg"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(svg);
   }
 
   @Get('areas')

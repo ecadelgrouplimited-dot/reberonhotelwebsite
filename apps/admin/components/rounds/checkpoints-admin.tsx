@@ -1,14 +1,13 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowUp, BedDouble, Copy, Pause, Play, MapPin, Pencil, Plus, Printer, QrCode, RefreshCw, Share2, Trash2, X } from 'lucide-react';
+import { ArrowUp, BedDouble, Copy, Pause, Play, MapPin, Pencil, Plus, Printer, QrCode, RefreshCw, Trash2, X } from 'lucide-react';
 import { checkpointCodeOf } from '@reberon/contracts';
 import type { CheckItem, CheckpointDTO, CheckpointOptions, ChecklistTemplateDTO, HotelDepartmentDTO, RoundSchedule } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { useCan } from '@/lib/providers';
 import { cn } from '@/lib/cn';
-import { printDoc } from '@/lib/documents';
 import { Button } from '@/components/ui/button';
 import { Empty, Pill, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
@@ -18,6 +17,7 @@ import { PRESETS } from './presets';
 import { nfcAvailable, writeTag } from './nfc';
 import { dayTimeOf } from './scan-bits';
 import { AreaEditor, useAreas } from './areas-admin';
+import { StickerStudio } from './sticker-studio';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -34,7 +34,7 @@ export function CheckpointsAdmin() {
   const [copyOf, setCopyOf] = useState<CheckpointDTO | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [roomsOpen, setRoomsOpen] = useState(false);
-  const [sticker, setSticker] = useState<CheckpointDTO | null>(null);
+  const [studio, setStudio] = useState<CheckpointDTO[] | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['rounds'] });
   const reissue = useMutation({ mutationFn: (id: string) => post<CheckpointDTO>(`/rounds/checkpoints/${id}/reissue`), onSuccess: (c) => { toast.success(`New sticker for ${c.name}: print it and replace the old one`); refresh(); }, onError: (e) => toast.error(errText(e)) });
   const remove = useMutation({ mutationFn: (id: string) => del<{ deleted: boolean }>(`/rounds/checkpoints/${id}`), onSuccess: (r) => { toast.success(r.deleted ? 'Checkpoint deleted' : 'It has scans, so it was switched off instead'); refresh(); }, onError: (e) => toast.error(errText(e)) });
@@ -43,7 +43,6 @@ export function CheckpointsAdmin() {
     onSuccess: (on) => { toast.success(`${picked.size} checkpoint${picked.size === 1 ? '' : 's'} ${on ? 'switched on' : 'paused'}`); setPicked(new Set()); refresh(); },
     onError: (e) => { toast.error(errText(e)); refresh(); },
   });
-  const print = (ids: string[], layout: 'SHEET' | 'PAGE') => void printDoc(`/v1/admin/rounds/stickers?ids=${ids.join(',')}&layout=${layout}`);
   const list = q.data ?? [];
   const stickerIds = [...picked].filter((id) => list.find((c) => c.id === id)?.kind !== 'DUTY');
 
@@ -52,8 +51,7 @@ export function CheckpointsAdmin() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[12.5px] text-fg-muted">{list.length} checkpoint{list.length === 1 ? '' : 's'} · tick several to print their stickers together</p>
         <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={!stickerIds.length} onClick={() => print(stickerIds, 'SHEET')}>Print stickers (A4 sheet)</Button>
-          <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={!stickerIds.length} onClick={() => print(stickerIds, 'PAGE')}>One per page</Button>
+          <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={!stickerIds.length} onClick={() => setStudio(list.filter((c) => stickerIds.includes(c.id)))}>Print {stickerIds.length || ''} sticker{stickerIds.length === 1 ? '' : 's'} / plaques</Button>
           {manage && picked.size > 0 && <Button size="sm" variant="secondary" icon={<Pause className="size-3.5" />} loading={bulk.isPending && bulk.variables === false} onClick={() => bulk.mutate(false)}>Pause {picked.size}</Button>}
           {manage && picked.size > 0 && <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} loading={bulk.isPending && bulk.variables === true} onClick={() => bulk.mutate(true)}>Switch on {picked.size}</Button>}
           {manage && <Button size="sm" variant="secondary" icon={<BedDouble className="size-3.5" />} onClick={() => setRoomsOpen(true)}>A checkpoint for every room</Button>}
@@ -83,7 +81,7 @@ export function CheckpointsAdmin() {
                   <td className="px-3 py-2 tabular text-[12px]">{c.today.due ? `${c.today.done}/${c.today.due} · ${c.today.confirmed} ✓` : '—'}{c.today.missed ? <Pill tone="red" className="ml-1">{c.today.missed} missed</Pill> : null}</td>
                   <td className="px-3 py-2 text-[12px] text-fg-muted">{c.lastScanAt ? dayTimeOf(c.lastScanAt) : '—'}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
-                    {c.kind !== 'DUTY' && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => print([c.id], 'SHEET')}>Sticker</Button>}
+                    {c.kind !== 'DUTY' && <Button size="sm" variant="ghost" icon={<Printer className="size-3" />} onClick={() => setStudio([c])}>Sticker</Button>}
                     {manage && c.kind !== 'DUTY' && (
                       <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3" />} onClick={async () => { if (await confirm({ title: `Re-issue the sticker of ${c.name}?`, body: 'The old sticker stops working at once. Print the new one and put it up.', confirm: 'Re-issue' })) reissue.mutate(c.id); }}>Re-issue</Button>
                     )}
@@ -115,7 +113,7 @@ export function CheckpointsAdmin() {
               <p className="text-[12px] text-fg-subtle">{c.today.due ? `Today ${c.today.done}/${c.today.due} done · ${c.today.confirmed} confirmed` : 'Nothing due today'}{c.lastScanAt ? ` · last scan ${dayTimeOf(c.lastScanAt)}` : ''}{c.hasTag ? ' · NFC tag' : ''}</p>
               <div className="flex flex-wrap gap-1.5">
                 {manage && <Button size="sm" variant="secondary" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(c)}>Edit</Button>}
-                {c.kind !== 'DUTY' && <Button size="sm" variant="secondary" icon={<QrCode className="size-3.5" />} onClick={() => setSticker(c)}>Sticker</Button>}
+                {c.kind !== 'DUTY' && <Button size="sm" variant="secondary" icon={<QrCode className="size-3.5" />} onClick={() => setStudio([c])}>Sticker</Button>}
                 {manage && <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => setCopyOf(c)}>Copy</Button>}
                 {manage && c.kind !== 'DUTY' && <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={async () => { if (await confirm({ title: `Re-issue the sticker of ${c.name}?`, body: 'The old sticker stops working at once. Print the new one and put it up.', confirm: 'Re-issue' })) reissue.mutate(c.id); }}>Re-issue</Button>}
                 {manage && <Button size="sm" variant="ghost" aria-label={`Delete ${c.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={async () => { if (await confirm({ title: `Delete ${c.name}?`, body: 'If it has scans it is switched off instead, so the history stays.', confirm: 'Delete', danger: true })) remove.mutate(c.id); }} />}
@@ -124,48 +122,11 @@ export function CheckpointsAdmin() {
           ))}
         </ul>
       )}
-      {sticker && <StickerSheet cp={sticker} onClose={() => setSticker(null)} />}
+      {studio && <StickerStudio points={studio} onClose={() => setStudio(null)} />}
       {roomsOpen && <RoomsDialog onClose={() => setRoomsOpen(false)} onDone={() => { setRoomsOpen(false); refresh(); }} />}
       {editing && <CheckpointEditor cp={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />}
       {copyOf && <CheckpointEditor cp={null} copy={copyOf} onClose={() => setCopyOf(null)} onSaved={() => { setCopyOf(null); refresh(); }} />}
     </div>
-  );
-}
-
-/** The sticker on screen (to read the QR, print, or send the link to whoever prints) — for phones. */
-function StickerSheet({ cp, onClose }: { cp: CheckpointDTO; onClose: () => void }) {
-  const url = cp.url ?? '';
-  // The sticker page is A4 (794 px wide): shrink it to the screen.
-  const box = useRef<HTMLDivElement>(null);
-  const [k, setK] = useState(0.45);
-  useEffect(() => {
-    const fit = () => box.current && setK(Math.min(1, box.current.clientWidth / 794));
-    fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, []);
-  const share = async () => {
-    try {
-      if (navigator.share) await navigator.share({ title: `Sticker: ${cp.name}`, text: `${cp.name} (${cp.code}) duty-round sticker link`, url });
-      else await navigator.clipboard.writeText(url).then(() => toast.success('Link copied'));
-    } catch (e) {
-      if ((e as Error).name !== 'AbortError') toast.error((e as Error).message);
-    }
-  };
-  return (
-    <Dialog open onClose={onClose} drawer title={cp.name} description={`${cp.code}${cp.zone ? ` · ${cp.zone}` : ''}`}>
-      <div className="grid gap-3">
-        <div ref={box} className="overflow-hidden rounded-xl border border-line bg-white" style={{ height: 1123 * k }}>
-          <iframe title={`Sticker ${cp.code}`} src={`/v1/admin/rounds/stickers?ids=${cp.id}&layout=PAGE`} className="block border-0 bg-white" style={{ width: 794, height: 1123, transform: `scale(${k})`, transformOrigin: 'top left' }} />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <Button variant="primary" size="touch" icon={<Printer className="size-4" />} onClick={() => void printDoc(`/v1/admin/rounds/stickers?ids=${cp.id}&layout=SHEET`)}>Print / PDF</Button>
-          <Button size="touch" icon={<Share2 className="size-4" />} onClick={() => void share()}>Share link</Button>
-        </div>
-        <Button variant="ghost" icon={<Copy className="size-4" />} onClick={() => void navigator.clipboard.writeText(url).then(() => toast.success('Link copied'))}>Copy the sticker link</Button>
-        <p className="text-[11.5px] text-fg-subtle">Print it on any printer and stick it at the place. Anyone who scans it still has to be signed in, so the sticker is safe to put up.</p>
-      </div>
-    </Dialog>
   );
 }
 
