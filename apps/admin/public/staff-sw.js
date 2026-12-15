@@ -57,3 +57,53 @@ self.addEventListener('fetch', (e) => {
     );
   }
 });
+
+/* ───────── Alerts for managers (Web Push) ───────── */
+
+self.addEventListener('push', (event) => {
+  let p = {};
+  try { p = event.data ? event.data.json() : {}; } catch { p = { title: 'Duty Rounds', body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      windows.forEach((c) => c.postMessage({ type: 'push', payload: p }));
+      // Someone is looking at the app: its screens refresh by themselves.
+      if (windows.some((c) => c.visibilityState === 'visible' && c.focused) && p.urgency !== 'CRITICAL') return;
+      await self.registration.showNotification(p.title || 'Duty Rounds', {
+        body: p.body || '',
+        icon: '/staff/icon-192.png',
+        tag: p.tag,
+        renotify: !!p.tag,
+        requireInteraction: p.urgency === 'CRITICAL',
+        vibrate: [120, 60, 120],
+        timestamp: p.ts ? Date.parse(p.ts) : Date.now(),
+        data: { url: '/staff' },
+      });
+    })(),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const mine = windows.find((c) => new URL(c.url).pathname.startsWith('/staff'));
+      if (mine) return mine.focus();
+      return self.clients.openWindow('/staff');
+    })(),
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const key = await fetch('/v1/admin/push/public-key', { credentials: 'include' }).then((r) => r.json()).catch(() => null);
+      if (!key || !key.publicKey) return;
+      const pad = '='.repeat((4 - (key.publicKey.length % 4)) % 4);
+      const raw = atob((key.publicKey + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      const sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+      await fetch('/v1/admin/push/subscribe', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-reberon-client': 'admin' }, body: JSON.stringify(sub.toJSON()) });
+    })(),
+  );
+});

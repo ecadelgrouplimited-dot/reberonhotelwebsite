@@ -100,7 +100,7 @@ export function StaffAccess() {
         {noPin.length > 0 && <Button size="sm" variant="ghost" onClick={() => setPicked(new Set(noPin.map((s) => s.staffId)))}>Select the {noPin.length} without a PIN</Button>}
       </div>
 
-      <div className="card overflow-x-auto">
+      <div className="card hidden overflow-x-auto md:block">
         <table className="w-full min-w-[820px] text-left text-[13px]">
           <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
             <tr><th className="w-8 px-3 py-2" /><th className="px-3 py-2">Staff</th><th className="px-3 py-2">Number</th><th className="px-3 py-2">PIN</th><th className="px-3 py-2">Phones</th><th className="px-3 py-2" /></tr>
@@ -133,6 +133,37 @@ export function StaffAccess() {
           </tbody>
         </table>
       </div>
+
+
+      <ul className="grid gap-2.5 md:hidden">
+        {rows.map((s) => (
+          <li key={s.staffId} className="card grid gap-2 p-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold leading-tight">{s.name}</p>
+                <p className="text-[12px] text-fg-muted">{s.departmentName ?? s.departmentCode} · {s.jobTitle}{s.hasHouseAccount ? ' · House account' : ''}</p>
+              </div>
+              <span className="font-mono text-[12px] font-semibold">{s.employeeNumber}</span>
+            </div>
+            <p className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              {s.hasPin ? <Pill tone="green" dot>PIN set</Pill> : <Pill tone="neutral">No PIN</Pill>}
+              {s.lockedUntil && <Pill tone="red">Locked</Pill>}
+              <span className="text-fg-subtle">{s.lastSignInAt ? `Last in ${dayTimeOf(s.lastSignInAt)}` : s.hasPin ? 'Never signed in' : ''}</span>
+            </p>
+            {s.phones.length > 0 && (
+              <ul className="grid gap-1">
+                {s.phones.map((p) => <PhoneRow key={p.id} p={p} onDecide={(status) => decide.mutate({ id: p.id, status })} onForget={async () => { if (await confirm({ title: 'Forget this phone?', body: 'The next sign-in from it counts as a new phone.', confirm: 'Forget' })) forget.mutate(p.id); }} />)}
+              </ul>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant={s.hasPin ? 'secondary' : 'primary'} loading={gen.isPending && gen.variables?.staffId === s.staffId} onClick={async () => { if (!s.hasPin || (await confirm({ title: `New PIN for ${s.name}?`, body: 'Their old PIN stops working and they are signed out.', confirm: 'New PIN' }))) gen.mutate({ staffId: s.staffId }); }}>{s.hasPin ? 'New PIN' : 'Generate PIN'}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setCustom(s)}>Choose PIN</Button>
+              {s.hasPin && <Button size="sm" variant="ghost" aria-label={`Remove PIN of ${s.name}`} icon={<Trash2 className="size-3.5 text-danger" />} onClick={async () => { if (await confirm({ title: `Remove ${s.name}’s PIN?`, body: 'They can no longer sign in to Rounds until a new one is set.', confirm: 'Remove', danger: true })) remove.mutate(s.staffId); }} />}
+            </div>
+          </li>
+        ))}
+        {!rows.length && <li className="card p-4 text-center text-[13px] text-fg-muted">No staff match.</li>}
+      </ul>
 
       {can('rounds:manage') && (
         <div className="card flex flex-wrap items-end gap-3 p-4">

@@ -1,13 +1,14 @@
 'use client';
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, ClipboardCheck, FileText, Home, LogOut, ScanLine, Search, ShieldCheck, Receipt } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileText, Home, LogOut, ScanLine, Search, Settings2, ShieldCheck, Receipt } from 'lucide-react';
 import type { MeDTO, RoundScanDTO } from '@reberon/contracts';
 import { get } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Empty, Pill, Skeleton } from '@/components/ui/bits';
+import { ConfirmProvider } from '@/components/ui/confirm';
 import { CameraScanDialog } from '@/components/ui/camera-scan';
 import { tokenFrom } from '@/components/rounds/capture';
 import { DayReportSheet } from '@/components/rounds/day-report';
@@ -16,8 +17,10 @@ import { ReceiptSheet } from '@/components/rounds/receipt';
 import { ScanFlow } from '@/components/rounds/scan-flow';
 import { ScanPhoto, StatusPill, dayTimeOf } from '@/components/rounds/scan-bits';
 import { ScanDetail, TodayBoard } from '@/components/rounds/today-board';
+import { MeProvider } from '@/lib/providers';
+import { SetupTab } from './setup';
 
-type Tab = 'approve' | 'today' | 'receipts' | 'scan';
+type Tab = 'approve' | 'today' | 'receipts' | 'scan' | 'setup';
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(d);
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -27,6 +30,14 @@ const ago = (iso: string) => {
 /** Duty Rounds for managers on their phone: confirm at the place, today's board, receipts and reports (ADR-098). */
 export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken: string | null; onSignOut: () => void }) {
   const [tab, setTab] = useState<Tab>(openToken ? 'scan' : 'approve');
+  const qc = useQueryClient();
+  // An alert arriving while the app is open refreshes what is on screen.
+  useEffect(() => {
+    const h = (e: MessageEvent) => e.data?.type === 'push' && void qc.invalidateQueries({ queryKey: ['rounds'] });
+    navigator.serviceWorker?.addEventListener('message', h);
+    return () => navigator.serviceWorker?.removeEventListener('message', h);
+  }, [qc]);
+  const canSetup = me.permissions.includes('rounds:confirm');
   const waiting = useQuery({ queryKey: ['rounds', 'waiting'], queryFn: () => get<RoundScanDTO[]>('/rounds/waiting'), refetchInterval: 60_000 });
   const count = waiting.data?.length ?? 0;
   const tabs: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
@@ -34,8 +45,11 @@ export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken:
     { id: 'today', label: 'Today', icon: <Home className="size-5" /> },
     { id: 'receipts', label: 'Receipts', icon: <Receipt className="size-5" /> },
     { id: 'scan', label: 'Scan', icon: <ScanLine className="size-5" /> },
+    ...(canSetup ? [{ id: 'setup' as Tab, label: 'Set up', icon: <Settings2 className="size-5" /> }] : []),
   ];
   return (
+    <MeProvider me={me}>
+    <ConfirmProvider>
     <div className="pb-24">
       <header className="mb-4 flex items-center gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -51,9 +65,10 @@ export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken:
       {tab === 'today' && <TodayTab />}
       {tab === 'receipts' && <ReceiptsTab />}
       {tab === 'scan' && <MyRounds key={openToken ?? 'mine'} openToken={openToken} />}
+      {tab === 'setup' && <SetupTab />}
 
       <nav aria-label="Duty Rounds manager" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-        <ul className="mx-auto grid max-w-xl grid-cols-4">
+        <ul className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
           {tabs.map((t) => (
             <li key={t.id}>
               <button type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} className={cn('relative flex min-h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium', tab === t.id ? 'text-brand' : 'text-fg-muted')}>
@@ -66,6 +81,8 @@ export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken:
         </ul>
       </nav>
     </div>
+    </ConfirmProvider>
+    </MeProvider>
   );
 }
 
