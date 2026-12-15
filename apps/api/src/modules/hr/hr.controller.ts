@@ -10,6 +10,7 @@ import {
   zCreateStaffDocumentInput,
   zCreateStaffInput,
   zGeneratePayrollInput,
+  zLeaveAllowanceInput,
   zReviewLeaveRequestInput,
   zUpdatePayrollStatusInput,
   zUpdateShiftInput,
@@ -29,6 +30,18 @@ export class HrController {
   @Requires('hr:manage')
   overview() {
     return this.hr.overview();
+  }
+
+  @Get('leave-allowance')
+  @Requires('hr:manage')
+  leaveAllowance() {
+    return this.hr.leaveAllowance();
+  }
+
+  @Patch('leave-allowance')
+  @Requires('hr:manage')
+  setLeaveAllowance(@Body(new ZodPipe(zLeaveAllowanceInput)) body: z.infer<typeof zLeaveAllowanceInput>, @CurrentUser() user: AuthUser) {
+    return this.hr.setLeaveAllowance(body.annualDays, user);
   }
 
   /* ───── Staff Profiles ───── */

@@ -291,6 +291,7 @@ export const zStaffLoginInput = z.object({
 export const zStaffPinInput = z.object({ pin: z.string().regex(/^\d{4,6}$/, '4 to 6 digits').optional() });
 export const zStaffPinBulkInput = z.object({ staffIds: z.array(z.string().uuid()).min(1).max(200) });
 export const zStaffPhoneDecision = z.object({ status: z.enum(['TRUSTED', 'BLOCKED']) });
+export const zLeaveAllowanceInput = z.object({ annualDays: z.number().int().min(1).max(100) });
 export const zRoundsSettingsInput = z.object({ photoDays: z.number().int().min(7).max(365) });
 
 export interface StaffMeDTO {

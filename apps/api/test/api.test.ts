@@ -1302,6 +1302,11 @@ describe('Duty Rounds as the employee companion (ADR-097)', () => {
       const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
       const before = (await phone.get('/staff/leave')).body;
       assert.equal(before.annual.entitled, 21);
+      assert.equal((await owner.get('/admin/hr/leave-allowance')).body.annualDays, 21);
+      assert.equal((await owner.patch('/admin/hr/leave-allowance', { annualDays: 0 })).status, 422);
+      assert.equal((await owner.patch('/admin/hr/leave-allowance', { annualDays: 25 })).status, 200);
+      assert.equal((await phone.get('/staff/leave')).body.annual.entitled, 25, 'the app follows the setting');
+      assert.equal((await owner.patch('/admin/hr/leave-allowance', { annualDays: 21 })).status, 200);
       const req = await phone.post('/staff/leave', { leaveType: 'ANNUAL', startDate: day(10), endDate: day(12), reason: 'Family visit' }, H);
       assert.equal(req.status, 201, JSON.stringify(req.body));
       assert.equal(req.body.daysCount, 3);

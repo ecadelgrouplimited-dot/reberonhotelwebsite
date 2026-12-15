@@ -1345,6 +1345,7 @@ export default function HrPage() {
       {/* ───────────────────────── TAB 3: LEAVE & ABSENCE MANAGEMENT ───────────────────────── */}
       {activeTab === 'LEAVE' && (
         <div className="space-y-4">
+          {canHrManage && <LeaveAllowance />}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-xs">
             <div>
               <h3 className="text-sm font-bold text-fg">Employee Leave & Absence Approval Queue</h3>
@@ -1992,5 +1993,35 @@ function RemoveStaffDialog({ staff, terminating, onTerminate, onClose, onDeleted
         </section>
       </div>
     </Dialog>
+  );
+}
+
+/** How many annual-leave days each employee gets a year; the Duty Rounds app counts down from it. */
+function LeaveAllowance() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['hr', 'leave-allowance'], queryFn: () => get<{ annualDays: number }>('/admin/hr/leave-allowance') });
+  const [v, setV] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (n: number) => patch<{ annualDays: number }>('/admin/hr/leave-allowance', { annualDays: n }),
+    onSuccess: () => {
+      toast.success('Leave allowance saved');
+      setV(null);
+      void qc.invalidateQueries({ queryKey: ['hr', 'leave-allowance'] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not save'),
+  });
+  const shown = v ?? String(q.data?.annualDays ?? '');
+  const n = Number(shown);
+  return (
+    <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-xs">
+      <label className="grid gap-1">
+        <span className="text-xs font-bold text-fg">Annual leave allowance (days a year)</span>
+        <input className="input w-32" inputMode="numeric" value={shown} disabled={q.isLoading} onChange={(e) => setV(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+      </label>
+      {v !== null && (
+        <Button variant="primary" loading={save.isPending} disabled={!Number.isInteger(n) || n < 1 || n > 100} onClick={() => save.mutate(n)}>Save</Button>
+      )}
+      <p className="text-xs text-fg-muted">Same for everyone. Employees see their days left in the Duty Rounds app. 1 to 100.</p>
+    </div>
   );
 }

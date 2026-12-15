@@ -2024,4 +2024,18 @@ export class HrService implements OnApplicationBootstrap {
     if (!match) throw notFound('Staff Profile');
     return match;
   }
+
+  /** Days of annual leave each employee has per year (shown in the Duty Rounds app). */
+  async leaveAllowance(): Promise<{ annualDays: number }> {
+    const row = await this.prisma.setting.findUnique({ where: { key: 'hr.annualLeaveDays' } });
+    const n = Number(row?.value);
+    return { annualDays: Number.isInteger(n) && n > 0 && n <= 100 ? n : 21 };
+  }
+
+  async setLeaveAllowance(annualDays: number, actor: AuthUser) {
+    const before = (await this.leaveAllowance()).annualDays;
+    await this.prisma.setting.upsert({ where: { key: 'hr.annualLeaveDays' }, create: { key: 'hr.annualLeaveDays', value: annualDays, group: 'GENERAL' }, update: { value: annualDays } });
+    await this.audit.record({ actor, action: 'hr.leave_allowance', entityType: 'Setting', entityId: null, summary: `Annual leave allowance changed from ${before} to ${annualDays} days a year` });
+    return { annualDays };
+  }
 }
