@@ -16,15 +16,17 @@ export function ScanLog() {
   const [to, setTo] = useState(() => ymd(new Date()));
   const [status, setStatus] = useState('');
   const [issues, setIssues] = useState(false);
+  const [num, setNum] = useState('');
   const [view, setView] = useState<RoundScanDTO | null>(null);
   const q = useQuery({
-    queryKey: ['rounds', 'log', from, to, status, issues],
-    queryFn: () => get<RoundScanDTO[]>(`/rounds/scans?from=${from}&to=${to}${status ? `&status=${status}` : ''}${issues ? '&issues=1' : ''}`),
+    queryKey: ['rounds', 'log', from, to, status, issues, num.trim()],
+    queryFn: () => get<RoundScanDTO[]>(num.trim() ? `/rounds/scans?q=${encodeURIComponent(num.trim())}` : `/rounds/scans?from=${from}&to=${to}${status ? `&status=${status}` : ''}${issues ? '&issues=1' : ''}`),
   });
   const rows = q.data ?? [];
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-end gap-2">
+        <TextInput label="Round number" placeholder="RND-26-000123" value={num} onChange={(e) => setNum(e.target.value)} />
         <TextInput label="From" type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
         <TextInput label="To" type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
         <SelectInput label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -35,14 +37,15 @@ export function ScanLog() {
       </div>
       {q.isLoading ? <Skeleton className="h-64" /> : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-[13px]">
+          <table className="w-full min-w-[860px] text-left text-[13px]">
             <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-              <tr><th className="px-3 py-2" /><th className="px-3 py-2">When</th><th className="px-3 py-2">Checkpoint</th><th className="px-3 py-2">Who</th><th className="px-3 py-2">Timing</th><th className="px-3 py-2">Flags</th><th className="px-3 py-2">Status</th></tr>
+              <tr><th className="px-3 py-2" /><th className="px-3 py-2">Number</th><th className="px-3 py-2">When</th><th className="px-3 py-2">Checkpoint</th><th className="px-3 py-2">Who</th><th className="px-3 py-2">Timing</th><th className="px-3 py-2">Flags</th><th className="px-3 py-2">Status</th></tr>
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((s) => (
                 <tr key={s.id} className="cursor-pointer align-middle hover:bg-surface-2/40" onClick={() => setView(s)}>
                   <td className="px-3 py-1.5"><ScanPhoto scanId={s.id} className="size-9" /></td>
+                  <td className="whitespace-nowrap px-3 py-1.5 font-mono text-[12px]">{s.number}</td>
                   <td className="whitespace-nowrap px-3 py-1.5">{dayTimeOf(s.scannedAt)}</td>
                   <td className="px-3 py-1.5"><b>{s.checkpointName}</b><span className="block text-[11px] text-fg-muted">{s.checkpointCode}</span></td>
                   <td className="px-3 py-1.5">{s.userName}</td>
@@ -51,7 +54,7 @@ export function ScanLog() {
                   <td className="px-3 py-1.5"><StatusPill status={s.status} /></td>
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={7} className="px-3 py-4 text-center text-fg-muted">No scans in this period.</td></tr>}
+              {!rows.length && <tr><td colSpan={8} className="px-3 py-4 text-center text-fg-muted">No scans in this period.</td></tr>}
             </tbody>
           </table>
         </div>

@@ -1,0 +1,224 @@
+'use client';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { AlertTriangle, CheckCircle2, ClipboardCheck, FileText, Home, LogOut, ScanLine, Search, ShieldCheck, Receipt } from 'lucide-react';
+import type { MeDTO, RoundScanDTO } from '@reberon/contracts';
+import { get } from '@/lib/api';
+import { cn } from '@/lib/cn';
+import { Button } from '@/components/ui/button';
+import { Empty, Pill, Skeleton } from '@/components/ui/bits';
+import { CameraScanDialog } from '@/components/ui/camera-scan';
+import { tokenFrom } from '@/components/rounds/capture';
+import { DayReportSheet } from '@/components/rounds/day-report';
+import { MyRounds } from '@/components/rounds/my-rounds';
+import { ReceiptSheet } from '@/components/rounds/receipt';
+import { ScanFlow } from '@/components/rounds/scan-flow';
+import { ScanPhoto, StatusPill, dayTimeOf } from '@/components/rounds/scan-bits';
+import { ScanDetail, TodayBoard } from '@/components/rounds/today-board';
+
+type Tab = 'approve' | 'today' | 'receipts' | 'scan';
+const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(d);
+const ago = (iso: string) => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
+};
+
+/** Duty Rounds for managers on their phone: confirm at the place, today's board, receipts and reports (ADR-098). */
+export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken: string | null; onSignOut: () => void }) {
+  const [tab, setTab] = useState<Tab>(openToken ? 'scan' : 'approve');
+  const waiting = useQuery({ queryKey: ['rounds', 'waiting'], queryFn: () => get<RoundScanDTO[]>('/rounds/waiting'), refetchInterval: 60_000 });
+  const count = waiting.data?.length ?? 0;
+  const tabs: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: 'approve', label: 'Approve', icon: <CheckCircle2 className="size-5" />, badge: count },
+    { id: 'today', label: 'Today', icon: <Home className="size-5" /> },
+    { id: 'receipts', label: 'Receipts', icon: <Receipt className="size-5" /> },
+    { id: 'scan', label: 'Scan', icon: <ScanLine className="size-5" /> },
+  ];
+  return (
+    <div className="pb-24">
+      <header className="mb-4 flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/staff/icon-192.png" alt="" className="size-10 rounded-xl" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[17px] font-bold leading-tight">Hello, {me.name.split(' ')[0]}</p>
+          <p className="truncate text-[12.5px] text-fg-muted">Manager · Duty Rounds</p>
+        </div>
+        <Button variant="ghost" icon={<LogOut className="size-4" />} onClick={onSignOut}>Sign out</Button>
+      </header>
+
+      {tab === 'approve' && <ApproveTab visits={waiting.data} loading={waiting.isLoading} />}
+      {tab === 'today' && <TodayTab />}
+      {tab === 'receipts' && <ReceiptsTab />}
+      {tab === 'scan' && <MyRounds key={openToken ?? 'mine'} openToken={openToken} />}
+
+      <nav aria-label="Duty Rounds manager" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <ul className="mx-auto grid max-w-xl grid-cols-4">
+          {tabs.map((t) => (
+            <li key={t.id}>
+              <button type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} className={cn('relative flex min-h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium', tab === t.id ? 'text-brand' : 'text-fg-muted')}>
+                {t.icon}
+                {t.label}
+                {!!t.badge && <span className="absolute right-[calc(50%-1.6rem)] top-2 grid min-w-4 place-items-center rounded-full bg-warning px-1 text-[10px] font-bold leading-4 text-white">{t.badge > 99 ? '99+' : t.badge}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  );
+}
+
+/* ───────── approve ───────── */
+
+function ApproveTab({ visits, loading }: { visits?: RoundScanDTO[]; loading: boolean }) {
+  const [camera, setCamera] = useState(false);
+  const [open, setOpen] = useState<{ token?: string; checkpointId?: string } | null>(null);
+  const [view, setView] = useState<RoundScanDTO | null>(null);
+  const groups = new Map<string, RoundScanDTO[]>();
+  for (const v of visits ?? []) groups.set(v.checkpointId, [...(groups.get(v.checkpointId) ?? []), v]);
+  const list = [...groups.values()].sort((a, b) => a[0]!.scannedAt.localeCompare(b[0]!.scannedAt));
+  return (
+    <div className="grid gap-4">
+      <div className="card grid gap-3 p-4">
+        <div>
+          <p className="text-[15px] font-semibold">{visits?.length ? `${visits.length} visit${visits.length === 1 ? '' : 's'} waiting for you` : 'Nothing is waiting'}</p>
+          <p className="text-[12.5px] text-fg-muted">Go to the place and scan its sticker: you confirm or reject there, with your own photo. Confirmation is always made at the place.</p>
+        </div>
+        <Button variant="primary" size="touch" icon={<ScanLine className="size-5" />} onClick={() => setCamera(true)}>Scan a sticker to confirm</Button>
+      </div>
+
+      {loading ? (
+        <Skeleton className="h-48" />
+      ) : !list.length ? (
+        <Empty icon={<ShieldCheck className="size-4" />} title="All caught up" body="Every visit in the last 7 days has been confirmed or rejected." />
+      ) : (
+        list.map((g) => {
+          const c = g[0]!;
+          const problems = g.filter((x) => x.issue).length;
+          return (
+            <section key={c.checkpointId} className="card overflow-hidden">
+              <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-semibold">{c.checkpointName}</p>
+                  <p className="truncate text-[12px] text-fg-muted">{c.zone ? `${c.zone} · ` : ''}{g.length} waiting · oldest {ago(c.scannedAt)}</p>
+                </div>
+                {problems > 0 && <Pill tone="amber"><AlertTriangle className="size-3" /> {problems}</Pill>}
+              </div>
+              <ul className="divide-y divide-line">
+                {g.map((v) => (
+                  <li key={v.id}>
+                    <button type="button" className="flex w-full items-center gap-3 px-4 py-2.5 text-left" onClick={() => setView(v)}>
+                      <ScanPhoto scanId={v.id} className="size-12" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-semibold">{v.userName}</span>
+                        <span className="block truncate text-[12px] text-fg-muted">{dayTimeOf(v.scannedAt)} · {v.timing === 'ON_TIME' ? 'on time' : v.timing === 'LATE' ? 'late' : 'extra'} · {v.number}</span>
+                      </span>
+                      {v.issue && <Pill tone="amber">Problem</Pill>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="border-t border-line p-3">
+                {c.checkpointKind === 'DUTY' ? (
+                  <Button variant="primary" size="touch" className="w-full" onClick={() => setOpen({ checkpointId: c.checkpointId })}>Review and confirm</Button>
+                ) : (
+                  <Button size="touch" className="w-full" icon={<ScanLine className="size-5" />} onClick={() => setCamera(true)}>Scan the sticker at {c.checkpointName}</Button>
+                )}
+              </div>
+            </section>
+          );
+        })
+      )}
+
+      <CameraScanDialog
+        open={camera}
+        raw
+        title="Scan the sticker at the place"
+        hint="Hold the phone 15–25 cm from the sticker"
+        onClose={() => setCamera(false)}
+        onScan={(code) => {
+          const t = tokenFrom(code);
+          if (!t) return toast.error('That is not a duty-round sticker');
+          setCamera(false);
+          setOpen({ token: t });
+        }}
+      />
+      {open && <ScanFlow token={open.token} checkpointId={open.checkpointId} onClose={() => setOpen(null)} />}
+      {view && <ScanDetail s={view} onClose={() => setView(null)} />}
+    </div>
+  );
+}
+
+/* ───────── today ───────── */
+
+function TodayTab() {
+  const [report, setReport] = useState<string | null>(null);
+  return (
+    <div className="grid gap-4">
+      <Button size="touch" icon={<FileText className="size-4" />} onClick={() => setReport(ymd(new Date()))}>Today’s report: print, PDF, share</Button>
+      <TodayBoard />
+      {report && <DayReportSheet date={report} onClose={() => setReport(null)} />}
+    </div>
+  );
+}
+
+/* ───────── receipts ───────── */
+
+function ReceiptsTab() {
+  const [text, setText] = useState('');
+  const [from, setFrom] = useState(() => ymd(new Date(Date.now() - 2 * 86_400_000)));
+  const [to, setTo] = useState(() => ymd(new Date()));
+  const [status, setStatus] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  const [report, setReport] = useState<string | null>(null);
+  const byNumber = text.trim().length > 0;
+  const q = useQuery({
+    queryKey: ['rounds', 'receipts', byNumber ? text.trim() : `${from}|${to}|${status}`],
+    queryFn: () => get<RoundScanDTO[]>(byNumber ? `/rounds/scans?q=${encodeURIComponent(text.trim())}` : `/rounds/scans?from=${from}&to=${to}${status ? `&status=${status}` : ''}`),
+  });
+  const rows = q.data ?? [];
+  return (
+    <div className="grid gap-3">
+      <label className="relative block">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
+        <input className="input !min-h-12 pl-9" placeholder="Find a round by number, e.g. RND-26-000123" value={text} onChange={(e) => setText(e.target.value)} inputMode="search" />
+      </label>
+      {!byNumber && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="grid gap-1"><span className="text-[12px] font-medium">From</span><input type="date" className="input" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+          <label className="grid gap-1"><span className="text-[12px] font-medium">To</span><input type="date" className="input" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+          <label className="col-span-2 grid gap-1"><span className="text-[12px] font-medium">Show</span>
+            <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All visits</option><option value="SUBMITTED">Waiting to be confirmed</option><option value="CONFIRMED">Confirmed</option><option value="REJECTED">Rejected</option></select>
+          </label>
+        </div>
+      )}
+      <div className="flex items-center justify-between">
+        <span className="text-[12.5px] text-fg-muted">{rows.length} receipt{rows.length === 1 ? '' : 's'}</span>
+        <Button size="sm" variant="secondary" icon={<FileText className="size-3.5" />} onClick={() => setReport(byNumber ? ymd(new Date()) : to)}>Day report for {byNumber ? 'today' : to}</Button>
+      </div>
+      {q.isLoading ? (
+        <Skeleton className="h-48" />
+      ) : !rows.length ? (
+        <Empty icon={<Receipt className="size-4" />} title="No receipts found" body={byNumber ? 'Check the number.' : 'Nothing was scanned in this period.'} />
+      ) : (
+        <ul className="card divide-y divide-line overflow-hidden">
+          {rows.slice(0, 200).map((s) => (
+            <li key={s.id}>
+              <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => setOpen(s.id)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-[12px] font-semibold text-brand">{s.number}</span>
+                  <span className="block truncate text-[13.5px] font-semibold">{s.checkpointName}</span>
+                  <span className="block truncate text-[12px] text-fg-muted">{s.userName} · {dayTimeOf(s.scannedAt)}</span>
+                </span>
+                <StatusPill status={s.status} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && <ReceiptSheet scanId={open} onClose={() => setOpen(null)} />}
+      {report && <DayReportSheet date={report} onClose={() => setReport(null)} />}
+    </div>
+  );
+}

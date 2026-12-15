@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ClipboardList, Wrench } from 'lucide-react';
+import { ClipboardList, Receipt, Wrench } from 'lucide-react';
 import type { RoundDueDTO, RoundScanDTO, RoundsTodayDTO } from '@reberon/contracts';
 import { ApiError, get, post } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Empty, Pill, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { TextInput } from '@/components/ui/field';
+import { ReceiptSheet } from './receipt';
 import { ScanAnswers, ScanFlags, ScanPhoto, StatusPill, dayTimeOf, timeOf } from './scan-bits';
 
 const DOT: Record<RoundDueDTO['state'], string> = {
@@ -156,6 +157,7 @@ function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; su
 }
 
 export function ScanDetail({ s, onClose }: { s: RoundScanDTO; onClose: () => void }) {
+  const [receipt, setReceipt] = useState(false);
   return (
     <Dialog open onClose={onClose} drawer title={s.checkpointName} description={<span>{s.userName} · {dayTimeOf(s.scannedAt)}</span>}>
       <div className="grid gap-4">
@@ -168,8 +170,13 @@ export function ScanDetail({ s, onClose }: { s: RoundScanDTO; onClose: () => voi
             {s.receivedAt.slice(0, 16) !== s.scannedAt.slice(0, 16) && <p className="text-fg-muted">Sent {dayTimeOf(s.receivedAt)} (saved offline)</p>}
           </div>
         </div>
+        <p className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+          <span className="font-mono font-semibold text-brand">{s.number}</span>
+          <Button size="sm" variant="secondary" icon={<Receipt className="size-3.5" />} onClick={() => setReceipt(true)}>Receipt</Button>
+        </p>
         <ScanFlags s={s} />
         <ScanAnswers s={s} />
+        {receipt && <ReceiptSheet scanId={s.id} onClose={() => setReceipt(false)} />}
         {s.workOrderId && <p className="flex items-center gap-1.5 text-[12.5px] text-fg-muted"><Wrench className="size-3.5" /> Reported to maintenance</p>}
         {s.confirmedAt && (
           <div className="grid gap-2 rounded-2xl bg-surface-2 p-3 text-[13px]">

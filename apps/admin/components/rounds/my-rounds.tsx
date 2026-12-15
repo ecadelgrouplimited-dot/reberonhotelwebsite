@@ -88,7 +88,7 @@ export function MyRounds({ openToken }: { openToken?: string | null }) {
           <ul className="divide-y divide-line">
             {d.recent.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[12.5px]">
-                <span className="min-w-0"><b>{r.checkpointName}</b> · {dayTimeOf(r.scannedAt)} · {r.timing === 'ON_TIME' ? 'on time' : r.timing === 'LATE' ? 'late' : 'extra'}{r.issue ? ' · problem reported' : ''}</span>
+                <span className="min-w-0"><b>{r.checkpointName}</b> · <span className="font-mono text-[11.5px]">{r.number}</span> · {dayTimeOf(r.scannedAt)} · {r.timing === 'ON_TIME' ? 'on time' : r.timing === 'LATE' ? 'late' : 'extra'}{r.issue ? ' · problem reported' : ''}</span>
                 <StatusPill status={r.status} />
               </li>
             ))}

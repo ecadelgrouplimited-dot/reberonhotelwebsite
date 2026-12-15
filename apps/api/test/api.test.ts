@@ -1098,6 +1098,27 @@ describe('duty rounds (ADR-095)', () => {
       assert.equal(pic.status, 200);
       assert.equal(pic.headers.get('content-type'), 'image/jpeg');
 
+      // Receipts: a number to quote, a signed link anyone can open, a message to share.
+      assert.match(scan.body.number, /^RND-\d\d-\d{6}$/);
+      assert.notEqual(scan.body.number, far.body.number);
+      assert.equal((await hk.get(`/admin/rounds/scans/${scan.body.id}/receipt`)).status, 403, 'staff cannot open receipts');
+      const rc = await owner.get(`/admin/rounds/scans/${scan.body.id}/receipt`);
+      assert.equal(rc.status, 200, JSON.stringify(rc.body));
+      assert.equal(rc.body.scan.number, scan.body.number);
+      assert.match(rc.body.shareText, new RegExp(scan.body.number));
+      assert.match(rc.body.shareText, /Problems: Hand soap refilled: NO/);
+      const rcode = rc.body.link.split('/staff/receipt/')[1] as string;
+      const pub = await new Client().get(`/staff/receipt/${rcode}`);
+      assert.equal(pub.status, 200, JSON.stringify(pub.body));
+      assert.equal(pub.body.status, 'CONFIRMED');
+      assert.equal(pub.body.number, scan.body.number);
+      assert.ok(!/lat|lng|hasPhoto|photo/i.test(JSON.stringify(pub.body)), 'the public receipt carries no photo or position');
+      const forged = rcode.slice(0, -1) + (rcode.endsWith('A') ? 'B' : 'A');
+      assert.equal((await new Client().get(`/staff/receipt/${forged}`)).status, 404, 'a changed link opens nothing');
+      const byNumber = await owner.get(`/admin/rounds/scans?q=${encodeURIComponent(scan.body.number)}`);
+      assert.deepEqual(byNumber.body.map((x: { id: string }) => x.id), [scan.body.id]);
+      assert.equal((await owner.get('/admin/rounds/scans?q=nonsense')).body.length, 0);
+
       // Re-issue: the old sticker stops at once.
       const re = await owner.post(`/admin/rounds/checkpoints/${cp.id}/reissue`);
       assert.equal(re.status, 200);

@@ -83,9 +83,16 @@ export class RoundsController {
     @Query('userId') userId: string | undefined,
     @Query('status') status: string | undefined,
     @Query('issues') issues: string | undefined,
+    @Query('q') q: string | undefined,
   ) {
     const uuid = (v: string | undefined) => (v && /^[0-9a-f-]{36}$/i.test(v) ? v : undefined);
-    return this.rounds.log({ from: ymd(from), to: ymd(to), checkpointId: uuid(checkpointId), userId: uuid(userId), status: ['SUBMITTED', 'CONFIRMED', 'REJECTED'].includes(status ?? '') ? status : undefined, issues: issues === '1' });
+    return this.rounds.log({ from: ymd(from), to: ymd(to), checkpointId: uuid(checkpointId), userId: uuid(userId), status: ['SUBMITTED', 'CONFIRMED', 'REJECTED'].includes(status ?? '') ? status : undefined, issues: issues === '1', number: q?.trim() ? q.trim().slice(0, 40) : undefined });
+  }
+
+  @Get('scans/:id/receipt')
+  @Requires('rounds:confirm')
+  receipt(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.rounds.receipt(id, user);
   }
 
   @Get('scans/:id/photo')

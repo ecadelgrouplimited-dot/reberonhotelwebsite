@@ -21,6 +21,8 @@ import {
   type zRoundScanInput,
   type zRoomCheckpointsInput,
   type RoundsPerformanceDTO,
+  type PublicRoundReceiptDTO,
+  type RoundReceiptDTO,
 } from '@reberon/contracts';
 import type { Prisma } from '@reberon/db';
 import { PrismaService } from '../../common/prisma.service.js';
@@ -34,6 +36,7 @@ import { UpkeepService } from '../house/upkeep.service.js';
 import { RackService } from '../house/rack.service.js';
 import { addDays, at, distanceM, duesBetween, kampalaYmd, matchDeadline, matchDue, scheduleText, windowOf } from './schedule.js';
 import { dayBounds, duesFor, scheduleOf } from './day.js';
+import { receiptCode, roundNumber, scanIdOfCode, seqFromQuery } from './receipt.js';
 
 type CheckpointRow = Prisma.CheckpointGetPayload<object>;
 type ScanRow = Prisma.RoundScanGetPayload<{ include: { checkpoint: true } }>;
@@ -127,6 +130,8 @@ export class RoundsService {
     const answers = (Array.isArray(r.answers) ? r.answers : []) as RoundScanDTO['answers'];
     return {
       id: r.id,
+      number: roundNumber(r.seq, r.receivedAt),
+      checkpointKind: r.checkpoint.kind as RoundScanDTO['checkpointKind'],
       checkpointId: r.checkpointId,
       checkpointName: r.checkpoint.name,
       checkpointCode: r.checkpoint.code,
@@ -990,8 +995,15 @@ export class RoundsService {
     };
   }
 
-  async log(q: { from?: string; to?: string; checkpointId?: string; userId?: string; status?: string; issues?: boolean }): Promise<RoundScanDTO[]> {
+  async log(q: { from?: string; to?: string; checkpointId?: string; userId?: string; status?: string; issues?: boolean; number?: string }): Promise<RoundScanDTO[]> {
     const ymd = kampalaYmd(new Date());
+    // A round number finds that one scan, whatever the dates.
+    const seq = q.number ? seqFromQuery(q.number) : null;
+    if (q.number) {
+      if (seq === null) return [];
+      const one = await this.prisma.roundScan.findMany({ where: { seq }, include: { checkpoint: true } });
+      return one.map((r) => this.scanDTO(r));
+    }
     const from = at(q.from ?? addDays(ymd, -6), '00:00');
     const to = at(addDays(q.to ?? ymd, 1), '00:00');
     const rows = await this.prisma.roundScan.findMany({
@@ -1043,5 +1055,61 @@ export class RoundsService {
     });
     await this.audit.record({ actor, action: 'rounds.missed', entityType: 'Checkpoint', entityId: c.id, summary: `${input.action === 'EXCUSED' ? 'Excused' : 'Followed up'} the ${dueAt.toISOString()} round of ${c.code}: ${input.reason}` });
     return { id: row.id, action: row.action };
+  }
+
+  /* ───────── receipts (ADR-098) ───────── */
+
+  private fmt(d: Date) {
+    return new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kampala', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
+  }
+
+  private verdict(s: { status: string; confirmedByName: string | null; confirmedAt: Date | null }) {
+    return s.status === 'CONFIRMED' ? `Confirmed by ${s.confirmedByName}${s.confirmedAt ? ` · ${this.fmt(s.confirmedAt)}` : ''}` : s.status === 'REJECTED' ? `Rejected by ${s.confirmedByName}` : 'Waiting for a manager to confirm';
+  }
+
+  /** The receipt of one scan, with the link and a message ready for WhatsApp, email or SMS. */
+  async receipt(scanId: string, actor: AuthUser): Promise<RoundReceiptDTO> {
+    const r = await this.prisma.roundScan.findUnique({ where: { id: scanId }, include: { checkpoint: true } });
+    if (!r) throw notFound('Scan');
+    const [hotel] = await Promise.all([loadHotel(this.prisma)]);
+    const scan = this.scanDTO(r);
+    const link = `${env.ADMIN_URL}/staff/receipt/${receiptCode(r.id)}`;
+    const problems = scan.answers.filter((a) => a.alert);
+    const shareText = [
+      `${hotel.name} · Duty round ${scan.number}`,
+      `${scan.checkpointName}${scan.zone ? ` (${scan.zone})` : ''}`,
+      `${scan.userName} · ${this.fmt(r.scannedAt)} · ${scan.timing === 'ON_TIME' ? 'on time' : scan.timing === 'LATE' ? 'late' : 'extra visit'}`,
+      problems.length ? `Problems: ${problems.map((a) => `${a.label}: ${a.value}`).join('; ')}` : null,
+      this.verdict(r),
+      link,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    await this.audit.record({ actor, action: 'rounds.receipt', entityType: 'RoundScan', entityId: r.id, summary: `Opened the receipt ${scan.number} (${r.checkpoint.code})` });
+    return { scan, hotelName: hotel.name, link, shareText };
+  }
+
+  /** The shared link: the code is signed, so it only opens the scan it was made for. */
+  async publicReceipt(code: string): Promise<PublicRoundReceiptDTO> {
+    const id = scanIdOfCode(code);
+    const r = id ? await this.prisma.roundScan.findUnique({ where: { id }, include: { checkpoint: true } }) : null;
+    if (!r) throw notFound('Receipt');
+    const [hotel] = await Promise.all([loadHotel(this.prisma)]);
+    const s = this.scanDTO(r);
+    return {
+      number: s.number,
+      hotelName: hotel.name,
+      checkpointName: s.checkpointName,
+      zone: s.zone,
+      userName: s.userName,
+      scannedAt: s.scannedAt,
+      timing: s.timing,
+      status: s.status,
+      issue: s.issue,
+      confirmedByName: s.confirmedByName,
+      confirmedAt: s.confirmedAt,
+      confirmNote: s.confirmNote,
+      answers: s.answers.map((a) => ({ label: a.label, value: a.value, alert: a.alert })),
+    };
   }
 }

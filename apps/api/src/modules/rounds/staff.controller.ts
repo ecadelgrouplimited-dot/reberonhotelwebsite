@@ -79,6 +79,18 @@ export class StaffRoundsController {
   }
 }
 
+/** A shared receipt link: open to anyone who has it (the code is signed), and shows no photo or position. */
+@Controller('v1/staff/receipt')
+export class RoundReceiptPublicController {
+  constructor(private readonly rounds: RoundsService) {}
+
+  @Get(':code')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  one(@Param('code') code: string) {
+    return this.rounds.publicReceipt(code.slice(0, 80));
+  }
+}
+
 const sid = (req: Request) => (req as Request & { staffId: string }).staffId;
 
 /** The employee's own record on their phone: profile, roster, leave, notices, documents, pay. */

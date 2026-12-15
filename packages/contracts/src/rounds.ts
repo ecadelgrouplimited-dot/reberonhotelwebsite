@@ -181,6 +181,9 @@ export interface CheckpointDTO {
 
 export interface RoundScanDTO {
   id: string;
+  /** RND-26-000123 */
+  number: string;
+  checkpointKind: CheckpointKind;
   checkpointId: string;
   checkpointName: string;
   checkpointCode: string;
@@ -451,4 +454,29 @@ export interface MyPayslipDTO {
   status: string;
   paidAt: string | null;
   paymentReference: string | null;
+}
+
+/** A scan's receipt for a manager: the record, a link anyone can open, and a message ready to share. */
+export interface RoundReceiptDTO {
+  scan: RoundScanDTO;
+  hotelName: string;
+  link: string;
+  shareText: string;
+}
+
+/** What the shared link shows: no photo, no position, no notes. */
+export interface PublicRoundReceiptDTO {
+  number: string;
+  hotelName: string;
+  checkpointName: string;
+  zone: string | null;
+  userName: string;
+  scannedAt: string;
+  timing: RoundTiming;
+  status: RoundScanStatus;
+  issue: boolean;
+  confirmedByName: string | null;
+  confirmedAt: string | null;
+  confirmNote: string | null;
+  answers: { label: string; value: string; alert: boolean }[];
 }

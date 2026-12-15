@@ -3098,6 +3098,8 @@ model ChecklistTemplate {
 /// One visit: who, where, when, the answers and photo; then the manager's confirmation at the place.
 model RoundScan {
   id              String     @id @default(uuid(7)) @db.Uuid
+  /// The number people quote: RND-26-000123 (year + this, see roundNumber)
+  seq             Int        @unique @default(autoincrement())
   checkpointId    String     @db.Uuid
   userId          String     @db.Uuid
   userName        String

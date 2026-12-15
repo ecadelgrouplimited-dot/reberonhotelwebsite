@@ -97,7 +97,10 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/unlock') && !lockState.locked) {
     refreshing ??= refresh().finally(() => (refreshing = null));
     if (await refreshing) res = await run();
-    else if (typeof window !== 'undefined' && !location.pathname.startsWith('/login')) {
+    else if (typeof window !== 'undefined' && location.pathname.startsWith('/staff')) {
+      // The Duty Rounds app has its own sign-in page: tell it, do not leave it.
+      window.dispatchEvent(new Event('rb:house-signed-out'));
+    } else if (typeof window !== 'undefined' && !location.pathname.startsWith('/login')) {
       location.href = `/login?expired=1&next=${encodeURIComponent(location.pathname + location.search)}`;
     }
   }
