@@ -2456,6 +2456,8 @@ model StaffProfile {
   nssfNumber               String?
   tinNumber                String?
   status                   String               @default("ACTIVE")
+  /// Duty Rounds when signing in by PIN: STAFF | MANAGER (ADR-100)
+  roundsRole               String               @default("STAFF")
   avatarUrl                String?
   notes                    String?
   isSeed                   Boolean              @default(false)

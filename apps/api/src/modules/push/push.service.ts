@@ -117,7 +117,12 @@ export class PushService {
         where: { status: 'ACTIVE', deletedAt: null, OR: [{ role: { in: rule.roles as never[] } }, { id: { in: rule.recipientUserIds } }] },
         select: { id: true },
       });
-      const to = users.map((u) => u.id).filter((id) => id !== ev.actorId);
+      const ids = new Set(users.map((u) => u.id));
+      // Managers who use Duty Rounds with a PIN (no House account) are alerted too.
+      if (ruleId === 'DUTY_ROUNDS') {
+        for (const m of await this.prisma.staffProfile.findMany({ where: { status: 'ACTIVE', roundsRole: 'MANAGER' }, select: { id: true, userId: true } })) ids.add(m.userId ?? m.id);
+      }
+      const to = [...ids].filter((id) => id !== ev.actorId);
       await this.sendToUsers(to, {
         title: rule.label,
         body: [ev.summary ?? ev.action, ev.actorName ? `— ${ev.actorName}` : ''].filter(Boolean).join(' '),

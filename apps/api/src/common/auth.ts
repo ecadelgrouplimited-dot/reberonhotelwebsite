@@ -7,6 +7,7 @@ import { env } from '../config.js';
 import { forbidden, unauthorized } from './errors.js';
 import { PrismaService } from './prisma.service.js';
 import { ACCESS_SELECT, accessProblem, permissionsOf } from './access.js';
+import { readStaffSession } from './staff-session.js';
 
 export const ACCESS_COOKIE = 'rb_at';
 export const REFRESH_COOKIE = 'rb_rt';
@@ -14,6 +15,7 @@ export const SESSION_HINT_COOKIE = 'rb_session';
 export const ACCESS_TTL_SECONDS = 15 * 60;
 
 const key = new TextEncoder().encode(env.JWT_SECRET);
+const STAFF_ROUTES = /^\/v1\/admin\/(rounds|push)(\/|$)/;
 
 export interface AuthUser {
   id: string;
@@ -24,6 +26,8 @@ export interface AuthUser {
   perms?: Permission[];
   /** A staff member signed in by employee number and PIN: no House account, so no User row (ADR-096) */
   staffOnly?: boolean;
+  /** Signed in by employee number and PIN (with or without a House account): never the whole House */
+  viaPin?: boolean;
 }
 
 /** Whether this person may do this: their own permissions when known, else their role's preset. */
@@ -84,7 +88,15 @@ export class AdminGuard implements CanActivate {
 
     const token = req.cookies?.[ACCESS_COOKIE] ?? bearer(req);
     const claims = token ? await verifyAccessToken(token) : null;
-    if (!claims) throw unauthorized();
+    if (!claims) {
+      // A PIN session reaches only Duty Rounds (and the push calls its screens make).
+      const staff = STAFF_ROUTES.test(req.path) ? await readStaffSession(req, this.prisma) : null;
+      if (!staff) throw unauthorized();
+      req.user = staff.user;
+      const need = this.reflector.getAllAndOverride<Permission[]>('permissions', [ctx.getHandler(), ctx.getClass()]) ?? [];
+      for (const p of need) if (!staff.perms.includes(p)) throw forbidden();
+      return true;
+    }
     // Re-read every time: disabling someone, ending their hours or changing their access applies at once.
     const user = await this.prisma.user.findUnique({ where: { id: claims.id }, select: ACCESS_SELECT });
     if (!user) throw unauthorized('Your account is not active');

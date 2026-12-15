@@ -191,7 +191,7 @@ function NoticeList({ items }: { items: MyNoticeDTO[] }) {
 
 /* ───────── roster ───────── */
 
-function RosterTab() {
+export function RosterTab() {
   const q = useGet<MyShiftsDTO>('shifts', '/shifts');
   const d = q.data;
   if (q.isLoading) return <Skeleton className="h-64" />;
@@ -232,7 +232,7 @@ function RosterTab() {
 const LEAVE_TYPES = ['ANNUAL', 'SICK', 'COMPASSIONATE', 'STUDY', 'UNPAID', 'MATERNITY', 'PATERNITY'];
 const LEAVE_TONE: Record<string, 'green' | 'amber' | 'red' | 'neutral'> = { APPROVED: 'green', PENDING: 'amber', REJECTED: 'red', CANCELLED: 'neutral' };
 
-function LeaveTab() {
+export function LeaveTab() {
   const qc = useQueryClient();
   const q = useGet<MyLeavePageDTO>('leave', '/leave');
   const [open, setOpen] = useState(false);
@@ -316,7 +316,7 @@ function LeaveTab() {
 
 /* ───────── me ───────── */
 
-function MeTab({ onSignOut }: { onSignOut: () => void }) {
+export function MeTab({ onSignOut }: { onSignOut: () => void }) {
   const p = useGet<MyProfileDTO>('profile', '/profile');
   const docs = useGet<MyDocumentDTO[]>('documents', '/documents');
   const notices = useGet<MyNoticeDTO[]>('notices', '/notices');

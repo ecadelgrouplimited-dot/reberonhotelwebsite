@@ -68,6 +68,26 @@ export class RoundsController {
     return { ok: true };
   }
 
+  /** Whether alerts pop up and chime in the app: the owner's rule for Duty Rounds. */
+  @Get('alert-prefs')
+  @Requires('rounds:confirm')
+  alertPrefs() {
+    return this.rounds.alertPrefs();
+  }
+
+  /** Lookups for the checkpoint editor, so a PIN session needs nothing outside Duty Rounds. */
+  @Get('departments')
+  @Requires('rounds:confirm')
+  departments() {
+    return this.rounds.departments();
+  }
+
+  @Get('rooms')
+  @Requires('rounds:confirm')
+  rooms() {
+    return this.rounds.roomChoices();
+  }
+
   @Get('waiting')
   @Requires('rounds:confirm')
   waiting(@CurrentUser() user: AuthUser) {

@@ -52,7 +52,10 @@ export default function StaffPage() {
           .catch(() => setMe(null)),
       );
     const out = () => setMe(null);
-    const bossOut = () => setBoss(null);
+    const bossOut = () => {
+      setBoss(null);
+      setMe((m) => (m === 'loading' ? m : null));
+    };
     window.addEventListener('rb:house-signed-out', bossOut);
     const online = () => void flush();
     window.addEventListener('rb:staff-signed-out', out);
@@ -77,7 +80,7 @@ export default function StaffPage() {
         <Skeleton className="h-72" />
       ) : boss ? (
         <ManagerApp
-          me={boss}
+          me={{ id: boss.id, name: boss.name, permissions: boss.permissions }}
           openToken={openToken}
           onSignOut={async () => {
             await post('/auth/logout').catch(() => undefined);
@@ -87,6 +90,25 @@ export default function StaffPage() {
         />
       ) : !me ? (
         <SignIn onIn={setMe} onBoss={setBoss} waiting={waiting} />
+      ) : me.permissions.includes('rounds:confirm') ? (
+        <>
+          {waiting > 0 && (
+            <p className="mb-3 flex items-center gap-2 rounded-xl border border-warning/50 bg-warning/10 px-3 py-2 text-[13px]">
+              <WifiOff className="size-4 text-warning" /> {waiting} scan{waiting === 1 ? '' : 's'} saved on this phone, waiting to be sent.
+              <button type="button" className="ml-auto font-semibold underline" onClick={() => void flush()}>Send now</button>
+            </p>
+          )}
+          <ManagerApp
+            me={{ id: me.staffId, name: me.name, permissions: me.permissions }}
+            staff={me}
+            openToken={openToken}
+            onSignOut={async () => {
+              await staffApi.logout();
+              qc.removeQueries();
+              setMe(null);
+            }}
+          />
+        </>
       ) : (
         <RoundsClientProvider value={staffClient}>
           {waiting > 0 && (
@@ -160,7 +182,7 @@ function SignIn({ onIn, onBoss, waiting }: { onIn: (m: StaffMeDTO) => void; onBo
       {problem && <p role="alert" className={`rounded-xl px-3 py-2 text-[13px] ${problem.waiting ? 'border border-warning/50 bg-warning/10' : 'bg-danger/10 text-danger'}`}>{problem.text}</p>}
       <Button type="submit" variant="primary" size="touch" loading={busy} disabled={!number.trim() || pin.length < 4}>Sign in</Button>
       {waiting > 0 && <p className="text-[12.5px] text-fg-muted">{waiting} scan{waiting === 1 ? '' : 's'} waiting on this phone will be sent after you sign in.</p>}
-      <button type="button" className="text-[13px] font-semibold underline" onClick={() => setManager(true)}>I am a manager: sign in with my email</button>
+      <button type="button" className="text-[13px] font-semibold underline" onClick={() => setManager(true)}>Have a House account? Sign in with your email</button>
       <InstallHint />
       <p className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle"><ShieldCheck className="size-3.5" /> Round scans record your position and a photo, and are checked by a manager.</p>
     </form>

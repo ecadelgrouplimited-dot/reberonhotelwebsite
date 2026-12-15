@@ -22,6 +22,7 @@ import {
   type zRoomCheckpointsInput,
   type RoundsPerformanceDTO,
   type PublicRoundReceiptDTO,
+  type RoundsAlertPrefsDTO,
   type RoundReceiptDTO,
 } from '@reberon/contracts';
 import type { Prisma } from '@reberon/db';
@@ -36,6 +37,7 @@ import { UpkeepService } from '../house/upkeep.service.js';
 import { RackService } from '../house/rack.service.js';
 import { addDays, at, distanceM, duesBetween, kampalaYmd, matchDeadline, matchDue, scheduleText, windowOf } from './schedule.js';
 import { dayBounds, duesFor, scheduleOf } from './day.js';
+import { loadNotificationRules } from '../../common/notification-rules.js';
 import { receiptCode, roundNumber, scanIdOfCode, seqFromQuery } from './receipt.js';
 
 type CheckpointRow = Prisma.CheckpointGetPayload<object>;
@@ -1055,6 +1057,19 @@ export class RoundsService {
     });
     await this.audit.record({ actor, action: 'rounds.missed', entityType: 'Checkpoint', entityId: c.id, summary: `${input.action === 'EXCUSED' ? 'Excused' : 'Followed up'} the ${dueAt.toISOString()} round of ${c.code}: ${input.reason}` });
     return { id: row.id, action: row.action };
+  }
+
+  async departments() {
+    return this.prisma.hotelDepartment.findMany({ select: { code: true, name: true, isActive: true }, orderBy: { name: 'asc' } });
+  }
+
+  roomChoices() {
+    return this.rack.roomTypes();
+  }
+
+  async alertPrefs(): Promise<RoundsAlertPrefsDTO> {
+    const rule = (await loadNotificationRules(this.prisma)).find((r) => r.id === 'DUTY_ROUNDS');
+    return { popup: rule?.popupEnabled ?? true, sound: rule?.soundEnabled ?? true, tone: String(rule?.soundTone ?? 'soft') };
   }
 
   /* ───────── receipts (ADR-098) ───────── */

@@ -1,9 +1,9 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, FileText, Home, LogOut, ScanLine, Search, Settings2, ShieldCheck, Receipt } from 'lucide-react';
-import type { MeDTO, RoundScanDTO } from '@reberon/contracts';
+import { AlertTriangle, BellRing, CalendarDays, CheckCircle2, FileText, Home, LogOut, ScanLine, Search, Settings2, ShieldCheck, Receipt, UserRound } from 'lucide-react';
+import type { MeDTO, RoundScanDTO, RoundsAlertPrefsDTO, StaffMeDTO } from '@reberon/contracts';
 import { get } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
@@ -18,9 +18,18 @@ import { ScanFlow } from '@/components/rounds/scan-flow';
 import { ScanPhoto, StatusPill, dayTimeOf } from '@/components/rounds/scan-bits';
 import { ScanDetail, TodayBoard } from '@/components/rounds/today-board';
 import { MeProvider } from '@/lib/providers';
+import { playAlertChime, type SoundTone } from '@/components/shell/live-alerts';
+import { LeaveTab, MeTab, RosterTab } from './companion';
+import { SOUND_MUTED_KEY } from './setup';
 import { SetupTab } from './setup';
 
-type Tab = 'approve' | 'today' | 'receipts' | 'scan' | 'setup';
+type Tab = 'approve' | 'today' | 'receipts' | 'scan' | 'setup' | 'me';
+/** Who is signed in: a House account (email) or a staff member with a manager PIN. */
+export interface ManagerIdentity {
+  id: string;
+  name: string;
+  permissions: string[];
+}
 const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(d);
 const ago = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
@@ -28,27 +37,59 @@ const ago = (iso: string) => {
 };
 
 /** Duty Rounds for managers on their phone: confirm at the place, today's board, receipts and reports (ADR-098). */
-export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken: string | null; onSignOut: () => void }) {
+export function ManagerApp({ me, staff, openToken, onSignOut }: { me: ManagerIdentity; staff?: StaffMeDTO; openToken: string | null; onSignOut: () => void }) {
   const [tab, setTab] = useState<Tab>(openToken ? 'scan' : 'approve');
   const qc = useQueryClient();
-  // An alert arriving while the app is open refreshes what is on screen.
+  const prefs = useQuery({ queryKey: ['rounds', 'alert-prefs'], queryFn: () => get<RoundsAlertPrefsDTO>('/rounds/alert-prefs'), staleTime: 5 * 60_000 });
+  // Alerts: pop-up and chime in the app (the owner's alert rule), and the screens refresh.
+  const alertUser = (title: string, body: string, tone?: string) => {
+    const p = prefs.data ?? { popup: true, sound: true, tone: 'soft' };
+    if (p.popup) toast.warning(title, { description: body, duration: 20_000, action: { label: 'Open', onClick: () => setTab('approve') } });
+    if (p.sound && localStorage.getItem(SOUND_MUTED_KEY) !== '1') {
+      try {
+        playAlertChime((tone ?? p.tone) as SoundTone);
+      } catch {
+        /* the phone may not allow sound before a tap */
+      }
+    }
+  };
+  const alertRef = useRef(alertUser);
+  alertRef.current = alertUser;
   useEffect(() => {
-    const h = (e: MessageEvent) => e.data?.type === 'push' && void qc.invalidateQueries({ queryKey: ['rounds'] });
+    const h = (e: MessageEvent) => {
+      if (e.data?.type !== 'push') return;
+      void qc.invalidateQueries({ queryKey: ['rounds'] });
+      const pl = e.data.payload as { title?: string; body?: string; sound?: string } | undefined;
+      alertRef.current(pl?.title ?? 'Duty Rounds', pl?.body ?? '', pl?.sound);
+    };
     navigator.serviceWorker?.addEventListener('message', h);
     return () => navigator.serviceWorker?.removeEventListener('message', h);
   }, [qc]);
   const canSetup = me.permissions.includes('rounds:confirm');
-  const waiting = useQuery({ queryKey: ['rounds', 'waiting'], queryFn: () => get<RoundScanDTO[]>('/rounds/waiting'), refetchInterval: 60_000 });
+  const asMeDTO = { id: me.id, email: '', name: me.name, role: 'MANAGER', avatarUrl: null, permissions: me.permissions } as unknown as MeDTO;
+  const waiting = useQuery({ queryKey: ['rounds', 'waiting'], queryFn: () => get<RoundScanDTO[]>('/rounds/waiting'), refetchInterval: 45_000 });
   const count = waiting.data?.length ?? 0;
+  // Even without push: a new visit appearing while the app is open still pops up and chimes.
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!waiting.data) return;
+    const ids = new Set(waiting.data.map((v) => v.id));
+    if (seen.current) {
+      const fresh = waiting.data.filter((v) => !seen.current!.has(v.id));
+      if (fresh.length) alertRef.current(`${fresh.length} visit${fresh.length === 1 ? '' : 's'} waiting for you`, fresh.map((v) => `${v.checkpointName} · ${v.userName}`).slice(0, 3).join(', '));
+    }
+    seen.current = ids;
+  }, [waiting.data]);
   const tabs: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'approve', label: 'Approve', icon: <CheckCircle2 className="size-5" />, badge: count },
     { id: 'today', label: 'Today', icon: <Home className="size-5" /> },
     { id: 'receipts', label: 'Receipts', icon: <Receipt className="size-5" /> },
     { id: 'scan', label: 'Scan', icon: <ScanLine className="size-5" /> },
     ...(canSetup ? [{ id: 'setup' as Tab, label: 'Set up', icon: <Settings2 className="size-5" /> }] : []),
+    ...(staff ? [{ id: 'me' as Tab, label: 'Me', icon: <UserRound className="size-5" /> }] : []),
   ];
   return (
-    <MeProvider me={me}>
+    <MeProvider me={asMeDTO}>
     <ConfirmProvider>
     <div className="pb-24">
       <header className="mb-4 flex items-center gap-3">
@@ -56,7 +97,7 @@ export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken:
         <img src="/staff/icon-192.png" alt="" className="size-10 rounded-xl" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[17px] font-bold leading-tight">Hello, {me.name.split(' ')[0]}</p>
-          <p className="truncate text-[12.5px] text-fg-muted">Manager · Duty Rounds</p>
+          <p className="truncate text-[12.5px] text-fg-muted">{staff ? `${staff.employeeNumber} · Manager` : 'Manager'} · Duty Rounds</p>
         </div>
         <Button variant="ghost" icon={<LogOut className="size-4" />} onClick={onSignOut}>Sign out</Button>
       </header>
@@ -66,12 +107,13 @@ export function ManagerApp({ me, openToken, onSignOut }: { me: MeDTO; openToken:
       {tab === 'receipts' && <ReceiptsTab />}
       {tab === 'scan' && <MyRounds key={openToken ?? 'mine'} openToken={openToken} />}
       {tab === 'setup' && <SetupTab />}
+      {tab === 'me' && staff && <MyWork onSignOut={onSignOut} />}
 
       <nav aria-label="Duty Rounds manager" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <ul className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
           {tabs.map((t) => (
             <li key={t.id}>
-              <button type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} className={cn('relative flex min-h-16 w-full flex-col items-center justify-center gap-1 text-[11px] font-medium', tab === t.id ? 'text-brand' : 'text-fg-muted')}>
+              <button type="button" onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined} className={cn('relative flex min-h-16 w-full flex-col items-center justify-center gap-1 text-[10.5px] font-medium', tab === t.id ? 'text-brand' : 'text-fg-muted')}>
                 {t.icon}
                 {t.label}
                 {!!t.badge && <span className="absolute right-[calc(50%-1.6rem)] top-2 grid min-w-4 place-items-center rounded-full bg-warning px-1 text-[10px] font-bold leading-4 text-white">{t.badge > 99 ? '99+' : t.badge}</span>}
@@ -236,6 +278,23 @@ function ReceiptsTab() {
       )}
       {open && <ReceiptSheet scanId={open} onClose={() => setOpen(null)} />}
       {report && <DayReportSheet date={report} onClose={() => setReport(null)} />}
+    </div>
+  );
+}
+
+/** A manager's own work: roster, leave, pay and details (they sign in with the PIN). */
+function MyWork({ onSignOut }: { onSignOut: () => void }) {
+  const [part, setPart] = useState<'roster' | 'leave' | 'me'>('me');
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="grid auto-cols-fr grid-flow-col gap-1.5 rounded-2xl bg-surface-2 p-1">
+        {([['me', 'Details & pay'], ['roster', 'Roster'], ['leave', 'Leave']] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setPart(k)} className={cn('min-h-10 rounded-xl px-2 text-[13px] font-semibold', part === k ? 'bg-surface shadow-xs' : 'text-fg-muted')}>{l}</button>
+        ))}
+      </div>
+      {part === 'roster' && <RosterTab />}
+      {part === 'leave' && <LeaveTab />}
+      {part === 'me' && <MeTab onSignOut={onSignOut} />}
     </div>
   );
 }

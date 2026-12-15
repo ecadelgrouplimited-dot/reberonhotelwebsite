@@ -1241,7 +1241,8 @@ describe('PIN sign-in without a House account, new phones, NFC tags (ADR-096)', 
       assert.equal(first.status, 200, JSON.stringify(first.body));
       assert.equal(first.body.employeeNumber, a.employeeNumber);
       assert.equal((await phone1.get('/staff/me')).status, 200);
-      assert.equal((await phone1.get('/admin/rounds/mine')).status, 401, 'no way into the House');
+      assert.equal((await phone1.get('/admin/rounds/mine')).status, 200, 'a PIN session reaches Duty Rounds routes under /admin');
+      assert.equal((await phone1.get('/admin/dashboard')).status, 401, 'but no other part of the House');
       assert.equal((await phone1.get('/admin/hr/staff')).status, 401);
       assert.equal((await phone1.post('/staff/rounds/scans', { token: 'x', scannedAt: new Date().toISOString() })).status, 403, 'needs the staff client header');
 
@@ -1366,6 +1367,59 @@ describe('Duty Rounds as the employee companion (ADR-097)', () => {
       assert.equal((await phone.post('/staff/pin', { current: cur, next: '482915' }, H)).status, 200);
       assert.equal((await phone.get('/staff/me')).status, 200, 'this phone stays signed in');
       assert.equal((await new Client().post('/staff/login', { employeeNumber: a.employeeNumber, pin: cur }, H)).status, 401, 'the old PIN is dead');
+    } finally {
+      for (const id of [a.id, b.id]) await owner.req('DELETE', `/admin/hr/staff/${id}/permanent`, { confirm: 'DELETE' });
+    }
+  });
+});
+
+describe('managers by PIN (ADR-100)', () => {
+  test('a manager designation lets a PIN confirm and set up rounds, and nothing else; only a House session can grant it', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const tail = Date.now().toString(36).toUpperCase();
+    const mk = async (first: string) => {
+      const r = await owner.post('/admin/hr/staff', { firstName: first, lastName: `MGR${tail}`, phone: '+256700000030', departmentCode: 'HOUSEKEEPING', jobTitle: 'Supervisor', emergencyContactName: 'Kin', emergencyContactPhone: '+256700000031' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body as { id: string; employeeNumber: string };
+    };
+    const a = await mk('Mara');
+    const b = await mk('Nuru');
+    const H = { 'x-reberon-client': 'staff' };
+    try {
+      const pa = (await owner.post(`/admin/rounds/access/${a.id}/pin`, {})).body as { pin: string };
+      await owner.post(`/admin/rounds/access/${b.id}/pin`, {});
+      const phone = new Client();
+      const me = await phone.post('/staff/login', { employeeNumber: a.employeeNumber, pin: pa.pin }, H);
+      assert.equal(me.status, 200, JSON.stringify(me.body));
+      assert.equal(me.body.roundsRole, 'STAFF');
+      assert.deepEqual(me.body.permissions, ['rounds:scan']);
+      assert.equal((await phone.get('/admin/rounds/mine')).status, 200);
+      assert.equal((await phone.get('/admin/rounds/today')).status, 403, 'staff cannot see the manager board');
+      assert.equal((await phone.get('/admin/rounds/access')).status, 403);
+
+      const access = (await owner.get('/admin/rounds/access')).body as { staff: { staffId: string; roundsRole: string }[] };
+      assert.equal(access.staff.find((s) => s.staffId === a.id)!.roundsRole, 'STAFF');
+      assert.equal((await owner.patch(`/admin/rounds/access/${a.id}/role`, { role: 'BOSS' })).status, 422);
+      assert.equal((await owner.patch(`/admin/rounds/access/${a.id}/role`, { role: 'MANAGER' })).status, 200);
+
+      const again = await phone.get('/staff/me');
+      assert.equal(again.body.roundsRole, 'MANAGER');
+      assert.ok(again.body.permissions.includes('rounds:confirm') && again.body.permissions.includes('rounds:manage'));
+      for (const path of ['/admin/rounds/today', '/admin/rounds/waiting', '/admin/rounds/checkpoints', '/admin/rounds/access', '/admin/rounds/alert-prefs', '/admin/rounds/departments', '/admin/rounds/rooms']) {
+        assert.equal((await phone.get(path)).status, 200, path);
+      }
+      const prefs = (await phone.get('/admin/rounds/alert-prefs')).body;
+      assert.equal(typeof prefs.popup, 'boolean');
+      assert.equal(typeof prefs.sound, 'boolean');
+      // Still not the House.
+      for (const path of ['/admin/hr/staff', '/admin/dashboard', '/admin/notification-rules', '/admin/auth/me']) assert.equal((await phone.get(path)).status, 401, path);
+      // A PIN session cannot promote anyone.
+      assert.equal((await phone.patch(`/admin/rounds/access/${b.id}/role`, { role: 'MANAGER' }, { 'x-reberon-client': 'admin' })).status, 403);
+      // Alerts for Duty Rounds reach them: they are a recipient even without a House account.
+      assert.equal((await owner.get('/admin/rounds/access')).body.staff.find((s: { staffId: string }) => s.staffId === a.id).roundsRole, 'MANAGER');
+
+      assert.equal((await owner.patch(`/admin/rounds/access/${a.id}/role`, { role: 'STAFF' })).status, 200);
+      assert.equal((await phone.get('/admin/rounds/today')).status, 403, 'back to scan only at once');
     } finally {
       for (const id of [a.id, b.id]) await owner.req('DELETE', `/admin/hr/staff/${id}/permanent`, { confirm: 'DELETE' });
     }

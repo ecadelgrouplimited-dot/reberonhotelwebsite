@@ -2,7 +2,7 @@ import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, HttpCode,
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { zRoundScanInput, zStaffLeaveInput, zStaffPayUnlock, zStaffPinChange, zRoundsSettingsInput, zStaffLoginInput, zStaffPhoneDecision, zStaffPinBulkInput, zStaffPinInput } from '@reberon/contracts';
+import { zStaffRoundsRoleInput, zRoundScanInput, zStaffLeaveInput, zStaffPayUnlock, zStaffPinChange, zRoundsSettingsInput, zStaffLoginInput, zStaffPhoneDecision, zStaffPinBulkInput, zStaffPinInput } from '@reberon/contracts';
 import { CurrentUser, has, type AuthUser } from '../../common/auth.js';
 import { AppError, forbidden } from '../../common/errors.js';
 import { HttpStatus } from '@nestjs/common';
@@ -193,6 +193,12 @@ export class StaffAccessAdminController {
   setPin(@Param('staffId', ParseUUIDPipe) id: string, @Body(new ZodPipe(zStaffPinInput)) body: z.infer<typeof zStaffPinInput>, @CurrentUser() user: AuthUser) {
     this.allow(user);
     return this.access.setPin(id, body.pin, user);
+  }
+
+  @Patch(':staffId/role')
+  setRole(@Param('staffId', ParseUUIDPipe) id: string, @Body(new ZodPipe(zStaffRoundsRoleInput)) body: z.infer<typeof zStaffRoundsRoleInput>, @CurrentUser() user: AuthUser) {
+    this.allow(user);
+    return this.access.setRoundsRole(id, body.role, user);
   }
 
   @Delete(':staffId/pin')

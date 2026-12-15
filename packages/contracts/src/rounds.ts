@@ -303,6 +303,10 @@ export interface StaffMeDTO {
   name: string;
   firstName: string;
   departmentName: string | null;
+  /** MANAGER: may confirm rounds and set Duty Rounds up from the phone */
+  roundsRole: 'STAFF' | 'MANAGER';
+  /** What this sign-in may do (rounds:scan, and for managers rounds:confirm, rounds:manage) */
+  permissions: string[];
 }
 
 export interface StaffPhoneDTO {
@@ -325,6 +329,10 @@ export interface StaffAccessDTO {
   departmentName: string | null;
   jobTitle: string;
   hasHouseAccount: boolean;
+  /** STAFF | MANAGER, set by HR or the owner */
+  roundsRole: 'STAFF' | 'MANAGER';
+  /** The House account's role already lets them confirm rounds */
+  accountConfirms: boolean;
   hasPin: boolean;
   pinSetAt: string | null;
   lockedUntil: string | null;
@@ -357,6 +365,7 @@ export const zStaffLeaveInput = z.object({
   reason: z.string().trim().min(3).max(500),
   handoverNotes: z.string().trim().max(500).optional().nullable(),
 });
+export const zStaffRoundsRoleInput = z.object({ role: z.enum(['STAFF', 'MANAGER']) });
 export const zStaffPayUnlock = z.object({ pin: z.string().regex(/^\d{4,6}$/) });
 export const zStaffPinChange = z.object({ current: z.string().regex(/^\d{4,6}$/), next: z.string().regex(/^\d{4,6}$/) });
 
@@ -479,4 +488,11 @@ export interface PublicRoundReceiptDTO {
   confirmedAt: string | null;
   confirmNote: string | null;
   answers: { label: string; value: string; alert: boolean }[];
+}
+
+/** How alerts behave in the app: from the owner's alert rule for Duty Rounds. */
+export interface RoundsAlertPrefsDTO {
+  popup: boolean;
+  sound: boolean;
+  tone: string;
 }

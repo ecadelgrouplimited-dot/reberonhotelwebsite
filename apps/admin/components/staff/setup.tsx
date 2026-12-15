@@ -9,11 +9,13 @@ import { useCan } from '@/lib/providers';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Pill, Skeleton } from '@/components/ui/bits';
+import { playAlertChime } from '@/components/shell/live-alerts';
 import type { NotificationRuleDTO } from '@/components/shell/live-alerts';
 import { CheckpointsAdmin } from '@/components/rounds/checkpoints-admin';
 import { StaffAccess } from '@/components/rounds/staff-access';
 
 type Section = 'checkpoints' | 'people' | 'alerts';
+export const SOUND_MUTED_KEY = 'rb.staff.soundMuted';
 const b64ToBytes = (s: string) => {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
   return Uint8Array.from(atob((s + pad).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -53,6 +55,8 @@ export function SetupTab() {
 function PushCard() {
   const [st, setSt] = useState<{ supported: boolean; permission: NotificationPermission | 'unsupported'; subscribed: boolean }>({ supported: false, permission: 'unsupported', subscribed: false });
   const [busy, setBusy] = useState(false);
+  const [muted, setMuted] = useState(false);
+  useEffect(() => setMuted(localStorage.getItem(SOUND_MUTED_KEY) === '1'), []);
   const read = async () => {
     const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     if (!supported) return setSt({ supported: false, permission: 'unsupported', subscribed: false });
@@ -91,6 +95,10 @@ function PushCard() {
     <section className="card grid gap-3 p-4">
       <h2 className="flex items-center gap-2 text-[14px] font-semibold"><BellRing className="size-4" /> Alerts on this phone</h2>
       <p className="text-[13px] text-fg-muted">A notification when a round is missed or staff report a problem, even when the app is closed. It reaches the people chosen below.</p>
+      <label className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-line px-3 text-[13px]">
+        <span><b>Sound in the app</b><span className="block text-[12px] text-fg-muted">A chime when an alert arrives while the app is open</span></span>
+        <input type="checkbox" checked={!muted} onChange={(e) => { localStorage.setItem(SOUND_MUTED_KEY, e.target.checked ? '0' : '1'); setMuted(!e.target.checked); if (e.target.checked) { try { playAlertChime('soft'); } catch { /* needs a tap first */ } } }} />
+      </label>
       {!st.supported ? (
         <p className="text-[12.5px] text-fg-muted">This browser cannot show alerts. On an iPhone, add the app to the Home Screen first.</p>
       ) : (

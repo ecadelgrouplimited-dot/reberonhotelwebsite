@@ -52,6 +52,7 @@ export function StaffAccess() {
   const remove = useMutation({ mutationFn: (id: string) => del(`/rounds/access/${id}/pin`), onSuccess: () => { toast.success('PIN removed: they can no longer sign in'); refresh(); }, onError: oops });
   const decide = useMutation({ mutationFn: (p: { id: string; status: 'TRUSTED' | 'BLOCKED' }) => patch(`/rounds/access/phones/${p.id}`, { status: p.status }), onSuccess: (_d, v) => { toast.success(v.status === 'TRUSTED' ? 'Phone approved' : 'Phone blocked'); refresh(); }, onError: oops });
   const forget = useMutation({ mutationFn: (id: string) => del(`/rounds/access/phones/${id}`), onSuccess: () => { toast.success('Phone forgotten'); refresh(); }, onError: oops });
+  const setRole = useMutation({ mutationFn: (v: { staffId: string; role: 'STAFF' | 'MANAGER' }) => patch(`/rounds/access/${v.staffId}/role`, { role: v.role }), onSuccess: (_d, v) => { toast.success(v.role === 'MANAGER' ? 'Now a Duty Rounds manager' : 'Back to staff'); refresh(); }, onError: oops });
   const saveDays = useMutation({ mutationFn: (n: number) => patch('/rounds/access/settings', { photoDays: n }), onSuccess: () => { toast.success('Saved'); setDays(null); refresh(); }, onError: oops });
 
   const d = q.data;
@@ -101,9 +102,9 @@ export function StaffAccess() {
       </div>
 
       <div className="card hidden overflow-x-auto md:block">
-        <table className="w-full min-w-[820px] text-left text-[13px]">
+        <table className="w-full min-w-[900px] text-left text-[13px]">
           <thead className="border-b border-line bg-surface-2/40 text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-            <tr><th className="w-8 px-3 py-2" /><th className="px-3 py-2">Staff</th><th className="px-3 py-2">Number</th><th className="px-3 py-2">PIN</th><th className="px-3 py-2">Phones</th><th className="px-3 py-2" /></tr>
+            <tr><th className="w-8 px-3 py-2" /><th className="px-3 py-2">Staff</th><th className="px-3 py-2">Number</th><th className="px-3 py-2">Role</th><th className="px-3 py-2">PIN</th><th className="px-3 py-2">Phones</th><th className="px-3 py-2" /></tr>
           </thead>
           <tbody className="divide-y divide-line">
             {rows.map((s) => (
@@ -111,6 +112,7 @@ export function StaffAccess() {
                 <td className="px-3 py-2"><input type="checkbox" aria-label={`Pick ${s.name}`} checked={picked.has(s.staffId)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(s.staffId); else n.delete(s.staffId); setPicked(n); }} /></td>
                 <td className="px-3 py-2"><b>{s.name}</b><span className="block text-[11.5px] text-fg-muted">{s.departmentName ?? s.departmentCode} · {s.jobTitle}{s.hasHouseAccount ? ' · has a House account' : ''}</span></td>
                 <td className="px-3 py-2 font-mono text-[12px] font-semibold">{s.employeeNumber}</td>
+                <td className="px-3 py-2"><RoleSelect s={s} busy={setRole.isPending && setRole.variables?.staffId === s.staffId} onChange={(role) => setRole.mutate({ staffId: s.staffId, role })} /></td>
                 <td className="px-3 py-2 text-[12px]">
                   {s.hasPin ? <Pill tone="green" dot>Set</Pill> : <Pill tone="neutral">None</Pill>}
                   {s.lockedUntil && <Pill tone="red" className="ml-1">Locked</Pill>}
@@ -145,6 +147,7 @@ export function StaffAccess() {
               </div>
               <span className="font-mono text-[12px] font-semibold">{s.employeeNumber}</span>
             </div>
+            <RoleSelect s={s} busy={setRole.isPending && setRole.variables?.staffId === s.staffId} onChange={(role) => setRole.mutate({ staffId: s.staffId, role })} />
             <p className="flex flex-wrap items-center gap-1.5 text-[12px]">
               {s.hasPin ? <Pill tone="green" dot>PIN set</Pill> : <Pill tone="neutral">No PIN</Pill>}
               {s.lockedUntil && <Pill tone="red">Locked</Pill>}
@@ -186,6 +189,19 @@ export function StaffAccess() {
         </Dialog>
       )}
       {custom && <ChoosePin staff={custom} busy={gen.isPending} onClose={() => setCustom(null)} onSave={(pin) => gen.mutate({ staffId: custom.staffId, pin })} />}
+    </div>
+  );
+}
+
+/** Staff scan only; a manager also confirms rounds and sets them up from the phone, signing in with the PIN. */
+function RoleSelect({ s, onChange, busy }: { s: StaffAccessDTO; onChange: (r: 'STAFF' | 'MANAGER') => void; busy: boolean }) {
+  return (
+    <div className="grid gap-0.5">
+      <select aria-label={`Rounds role of ${s.name}`} className="input !min-h-8 !w-32 !py-0.5 text-[12.5px]" disabled={busy} value={s.roundsRole} onChange={(e) => onChange(e.target.value as 'STAFF' | 'MANAGER')}>
+        <option value="STAFF">Staff</option>
+        <option value="MANAGER">Manager</option>
+      </select>
+      {s.roundsRole === 'STAFF' && s.accountConfirms && <span className="text-[11px] text-fg-subtle">Manager through their House account</span>}
     </div>
   );
 }

@@ -156,7 +156,7 @@ function StickerSheet({ cp, onClose }: { cp: CheckpointDTO; onClose: () => void 
 }
 
 function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; onClose: () => void; onSaved: () => void }) {
-  const deps = useQuery({ queryKey: ['departments'], queryFn: () => get<HotelDepartmentDTO[]>('/departments') });
+  const deps = useQuery({ queryKey: ['rounds', 'departments'], queryFn: () => get<Pick<HotelDepartmentDTO, 'code' | 'name' | 'isActive'>[]>('/rounds/departments') });
   const templates = useQuery({ queryKey: ['rounds', 'templates'], queryFn: () => get<ChecklistTemplateDTO[]>('/rounds/templates') });
   const [f, setF] = useState({
     name: cp?.name ?? '',
@@ -173,7 +173,7 @@ function CheckpointEditor({ cp, onClose, onSaved }: { cp: CheckpointDTO | null; 
     autoSource: cp?.autoSource ?? '',
     autoDepartment: cp?.autoDepartment ?? '',
   });
-  const rooms = useQuery({ queryKey: ['room-types-list'], queryFn: () => get<{ name: string; rooms: { id: string; number: string; isActive: boolean }[] }[]>('/room-types-list') });
+  const rooms = useQuery({ queryKey: ['rounds', 'rooms'], queryFn: () => get<{ name: string; rooms: { id: string; number: string; isActive: boolean }[] }[]>('/rounds/rooms') });
   const [items, setItems] = useState<CheckItem[]>(cp?.items ?? []);
   const [sch, setSch] = useState<RoundSchedule>(cp?.schedule ?? { mode: 'EVERY', everyMin: 60, from: '07:00', to: '19:00', days: ALL_DAYS, onTimeMin: 10, lateMin: 20 });
   const [resetPin, setResetPin] = useState(false);
@@ -398,7 +398,7 @@ function ScheduleEditor({ value, onChange }: { value: RoundSchedule; onChange: (
 
 /** One checkpoint per guest room with the guest-room checklist; rooms that already have one are left alone. */
 function RoomsDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const deps = useQuery({ queryKey: ['departments'], queryFn: () => get<HotelDepartmentDTO[]>('/departments') });
+  const deps = useQuery({ queryKey: ['rounds', 'departments'], queryFn: () => get<Pick<HotelDepartmentDTO, 'code' | 'name' | 'isActive'>[]>('/rounds/departments') });
   const preset = PRESETS.find((p) => p.key === 'guest-room')!;
   const [dept, setDept] = useState('');
   const m = useMutation({

@@ -10,6 +10,8 @@ import { AuditService } from '../../common/audit.service.js';
 import type { AuthUser } from '../../common/auth.js';
 import { AppError, badRequest, forbidden, notFound, unauthorized } from '../../common/errors.js';
 import { env } from '../../config.js';
+import { ACCESS_SELECT, accessProblem, permissionsOf } from '../../common/access.js';
+import { STAFF_COOKIE, STAFF_OUT, readStaffSession, staffPermissions } from '../../common/staff-session.js';
 import { HttpStatus } from '@nestjs/common';
 
 /**
@@ -17,7 +19,7 @@ import { HttpStatus } from '@nestjs/common';
  * Duty Rounds only (ADR-096). Nothing here gives access to the House itself.
  */
 
-export const STAFF_COOKIE = 'rb_staff';
+export { STAFF_COOKIE };
 export const PHONE_COOKIE = 'rb_phone';
 export const PAY_COOKIE = 'rb_staff_pay';
 const PAY_MINUTES = 10;
@@ -25,6 +27,8 @@ const SESSION_HOURS = 12;
 const MAX_FAILED = 5;
 const LOCK_MS = 15 * 60_000;
 const PATH = '/v1/staff';
+/** The session cookie also reaches the Duty Rounds routes under /v1/admin */
+const SESSION_PATH = '/v1';
 
 const jwtKey = new TextEncoder().encode(env.JWT_SECRET);
 const pinKey = Buffer.from(hkdfSync('sha256', env.DATA_KEY ?? env.JWT_SECRET, 'reberon', 'staff-pin-v1', 32));
@@ -32,7 +36,7 @@ const digestOf = (staffId: string, pin: string) => createHmac('sha256', pinKey).
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const hashDevice = (id: string) => createHash('sha256').update(id).digest('hex');
 const NOT_RIGHT = 'That employee number or PIN is not right.';
-const OUT = ['TERMINATED', 'SUSPENDED'];
+const OUT = STAFF_OUT;
 
 type Staff = { id: string; userId: string | null; employeeNumber: string; firstName: string; lastName: string; departmentCode: string; status: string; jobTitle: string };
 
@@ -66,8 +70,8 @@ export class StaffAccessService {
 
   /* ───────── signing in ───────── */
 
-  private cookie(maxAgeMs: number) {
-    return { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: 'lax' as const, path: PATH, maxAge: maxAgeMs };
+  private cookie(maxAgeMs: number, path = PATH) {
+    return { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: 'lax' as const, path, maxAge: maxAgeMs };
   }
 
   /** The number as printed, or just its digits ("7", "007"); the number must be unambiguous. */
@@ -127,7 +131,8 @@ export class StaffAccessService {
       .setIssuer('reberon-staff')
       .setExpirationTime(`${SESSION_HOURS}h`)
       .sign(jwtKey);
-    res.cookie(STAFF_COOKIE, token, this.cookie(SESSION_HOURS * 3600_000));
+    res.clearCookie(STAFF_COOKIE, { path: PATH });
+    res.cookie(STAFF_COOKIE, token, this.cookie(SESSION_HOURS * 3600_000, SESSION_PATH));
     await this.prisma.staffPin.update({ where: { staffId: staff.id }, data: { lastSignInAt: new Date() } });
     await this.audit.record({ actorType: 'USER', action: 'staff.sign_in', entityType: 'StaffProfile', entityId: staff.id, summary: `${staff.firstName} ${staff.lastName} (${staff.employeeNumber}) signed in to Rounds`, req });
     return this.meDTO(staff);
@@ -135,42 +140,20 @@ export class StaffAccessService {
 
   logout(res: Response) {
     res.clearCookie(STAFF_COOKIE, { path: PATH });
+    res.clearCookie(STAFF_COOKIE, { path: SESSION_PATH });
   }
 
   async meDTO(staff: Staff): Promise<StaffMeDTO> {
-    return { staffId: staff.id, employeeNumber: staff.employeeNumber, name: `${staff.firstName} ${staff.lastName}`, firstName: staff.firstName, departmentName: await this.nameOfDepartment(staff.departmentCode) };
+    const full = await this.prisma.staffProfile.findUnique({ where: { id: staff.id }, select: { userId: true, roundsRole: true } });
+    const permissions = await staffPermissions(this.prisma, full ?? { userId: null, roundsRole: 'STAFF' });
+    return { staffId: staff.id, employeeNumber: staff.employeeNumber, name: `${staff.firstName} ${staff.lastName}`, firstName: staff.firstName, departmentName: await this.nameOfDepartment(staff.departmentCode), roundsRole: full?.roundsRole === 'MANAGER' ? 'MANAGER' : 'STAFF', permissions };
   }
 
   /** Every staff request: still employed, PIN unchanged, phone still trusted. */
   async session(req: Request): Promise<{ user: AuthUser; staff: Staff }> {
-    const token = req.cookies?.[STAFF_COOKIE] as string | undefined;
-    let sub = '';
-    let ph = '';
-    let pa = 0;
-    try {
-      const { payload } = await jwtVerify(token ?? '', jwtKey, { issuer: 'reberon-staff' });
-      sub = payload.sub!;
-      ph = payload.ph as string;
-      pa = payload.pa as number;
-    } catch {
-      throw unauthorized('Sign in with your employee number and PIN');
-    }
-    const [staff, pin, phone] = await Promise.all([
-      this.prisma.staffProfile.findUnique({ where: { id: sub } }),
-      this.prisma.staffPin.findUnique({ where: { staffId: sub } }),
-      this.prisma.staffPhone.findUnique({ where: { id: ph } }),
-    ]);
-    if (!staff || OUT.includes(staff.status) || !pin || pin.setAt.getTime() !== pa || !phone || phone.status !== 'TRUSTED') throw unauthorized('Sign in again');
-    const account = staff.userId ? await this.prisma.user.findUnique({ where: { id: staff.userId }, select: { id: true } }) : null;
-    const user: AuthUser = {
-      id: account?.id ?? staff.id,
-      email: '',
-      name: `${staff.firstName} ${staff.lastName}`,
-      role: 'HOUSEKEEPING',
-      perms: ['rounds:scan'],
-      staffOnly: !account,
-    };
-    return { user, staff };
+    const ss = await readStaffSession(req, this.prisma);
+    if (!ss) throw unauthorized(req.cookies?.[STAFF_COOKIE] ? 'Sign in again' : 'Sign in with your employee number and PIN');
+    return { user: ss.user, staff: ss.staff };
   }
 
   /* ───────── HR and managers: PINs and phones ───────── */
@@ -183,6 +166,8 @@ export class StaffAccessService {
       this.prisma.hotelDepartment.findMany({ select: { code: true, name: true } }),
       this.photoDays(),
     ]);
+    const accounts = await this.prisma.user.findMany({ where: { id: { in: staff.flatMap((x) => (x.userId ? [x.userId] : [])) } }, select: ACCESS_SELECT });
+    const confirms = new Set(accounts.filter((a) => !accessProblem(a) && permissionsOf(a).includes('rounds:confirm')).map((a) => a.id));
     const dep = new Map(deps.map((d) => [d.code, d.name]));
     const byStaff = new Map(staff.map((s) => [s.id, s]));
     const pinBy = new Map(pins.map((p) => [p.staffId, p]));
@@ -210,6 +195,8 @@ export class StaffAccessService {
         departmentName: dep.get(s.departmentCode) ?? null,
         jobTitle: s.jobTitle,
         hasHouseAccount: !!s.userId,
+        roundsRole: s.roundsRole === 'MANAGER' ? 'MANAGER' : 'STAFF',
+        accountConfirms: !!s.userId && confirms.has(s.userId),
         hasPin: !!pin,
         pinSetAt: pin?.setAt.toISOString() ?? null,
         lockedUntil: pin?.lockedUntil && pin.lockedUntil > new Date() ? pin.lockedUntil.toISOString() : null,
@@ -337,7 +324,8 @@ export class StaffAccessService {
       .setIssuer('reberon-staff')
       .setExpirationTime(`${SESSION_HOURS}h`)
       .sign(jwtKey);
-    res.cookie(STAFF_COOKIE, token, this.cookie(SESSION_HOURS * 3600_000));
+    res.clearCookie(STAFF_COOKIE, { path: PATH });
+    res.cookie(STAFF_COOKIE, token, this.cookie(SESSION_HOURS * 3600_000, SESSION_PATH));
     res.clearCookie(PAY_COOKIE, { path: PATH });
     await this.audit.record({ actorType: 'USER', action: 'staff.pin_changed', entityType: 'StaffProfile', entityId: staffId, summary: `${s.firstName} ${s.lastName} (${s.employeeNumber}) changed their own Rounds PIN`, req });
     void rec;
@@ -347,6 +335,17 @@ export class StaffAccessService {
   private async phoneIdOf(req: Request) {
     const { payload } = await jwtVerify((req.cookies?.[STAFF_COOKIE] as string | undefined) ?? '', jwtKey, { issuer: 'reberon-staff' });
     return payload.ph as string;
+  }
+
+  /** Who may confirm and set up rounds with their PIN. Only someone signed in to the House can change it: a PIN session cannot promote anyone. */
+  async setRoundsRole(staffId: string, role: 'STAFF' | 'MANAGER', actor: AuthUser) {
+    if (actor.viaPin) throw forbidden('Sign in to the House with your email to change who is a manager');
+    const s = await this.prisma.staffProfile.findUnique({ where: { id: staffId } });
+    if (!s) throw notFound('Staff member');
+    if (OUT.includes(s.status)) throw badRequest(`${s.firstName} is ${s.status.toLowerCase()}`);
+    await this.prisma.staffProfile.update({ where: { id: staffId }, data: { roundsRole: role } });
+    await this.audit.record({ actor, action: 'rounds.role', entityType: 'StaffProfile', entityId: staffId, summary: `${s.firstName} ${s.lastName} (${s.employeeNumber}) is ${role === 'MANAGER' ? 'now a Duty Rounds manager: may confirm rounds and set them up with their PIN' : 'a Duty Rounds staff member again: scan only'}` });
+    return { staffId, roundsRole: role };
   }
 
   async photoDays(): Promise<number> {
