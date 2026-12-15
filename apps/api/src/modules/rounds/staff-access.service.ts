@@ -19,6 +19,8 @@ import { HttpStatus } from '@nestjs/common';
 
 export const STAFF_COOKIE = 'rb_staff';
 export const PHONE_COOKIE = 'rb_phone';
+export const PAY_COOKIE = 'rb_staff_pay';
+const PAY_MINUTES = 10;
 const SESSION_HOURS = 12;
 const MAX_FAILED = 5;
 const LOCK_MS = 15 * 60_000;
@@ -83,7 +85,7 @@ export class StaffAccessService {
   }
 
   private async nameOfDepartment(code: string) {
-    return (await this.prisma.hotelDepartment.findUnique({ where: { code }, select: { name: true } }))?.name ?? null;
+    return (await this.prisma.hotelDepartment.findUnique({ where: { code }, select: { name: true } }))?.name ?? (code ? code.toLowerCase().replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase()) : null);
   }
 
   async login(employeeNumber: string, pin: string, req: Request, res: Response): Promise<StaffMeDTO> {
@@ -277,6 +279,75 @@ export class StaffAccessService {
   }
 
   /* ───────── photo retention ───────── */
+
+  /* ───────── the person's own PIN: pay screen unlock, changing it ───────── */
+
+  /** The same lock-out as signing in: five wrong PINs lock it for 15 minutes. */
+  private async checkOwnPin(staffId: string, pin: string, req: Request) {
+    const rec = await this.prisma.staffPin.findUnique({ where: { staffId } });
+    if (!rec) throw unauthorized('Sign in again');
+    if (rec.lockedUntil && rec.lockedUntil > new Date()) throw new AppError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'Too many wrong PINs. Wait 15 minutes, or ask HR for a new PIN.');
+    if (!same(rec.digest, digestOf(staffId, pin))) {
+      const failed = rec.failed + 1;
+      await this.prisma.staffPin.update({ where: { staffId }, data: { failed, lockedUntil: failed % MAX_FAILED === 0 ? new Date(Date.now() + LOCK_MS) : null } });
+      await this.audit.record({ actorType: 'USER', action: 'staff.sign_in_failed', entityType: 'StaffProfile', entityId: staffId, summary: 'Wrong PIN on the pay screen or when changing the PIN', req });
+      throw badRequest('That PIN is not right.', [{ path: 'pin', message: 'Not right' }]);
+    }
+    if (rec.failed) await this.prisma.staffPin.update({ where: { staffId }, data: { failed: 0, lockedUntil: null } });
+    return rec;
+  }
+
+  /** Pay and bank details ask for the PIN again: a phone left unlocked does not show the salary. */
+  async unlockPay(staffId: string, pin: string, req: Request, res: Response) {
+    const rec = await this.checkOwnPin(staffId, pin, req);
+    const token = await new SignJWT({ pa: rec.setAt.getTime() }).setProtectedHeader({ alg: 'HS256' }).setSubject(staffId).setIssuer('reberon-staff-pay').setExpirationTime(`${PAY_MINUTES}m`).sign(jwtKey);
+    res.cookie(PAY_COOKIE, token, this.cookie(PAY_MINUTES * 60_000));
+    return { minutes: PAY_MINUTES };
+  }
+
+  async payUnlocked(req: Request, staffId: string): Promise<boolean> {
+    try {
+      const { payload } = await jwtVerify((req.cookies?.[PAY_COOKIE] as string | undefined) ?? '', jwtKey, { issuer: 'reberon-staff-pay' });
+      if (payload.sub !== staffId) return false;
+      const rec = await this.prisma.staffPin.findUnique({ where: { staffId }, select: { setAt: true } });
+      return !!rec && rec.setAt.getTime() === payload.pa;
+    } catch {
+      return false;
+    }
+  }
+
+  lockPay(res: Response) {
+    res.clearCookie(PAY_COOKIE, { path: PATH });
+  }
+
+  /** Changing one's own PIN signs out every other phone (the PIN stamp changes) and keeps this one signed in. */
+  async changeOwnPin(staffId: string, current: string, next: string, req: Request, res: Response) {
+    const rec = await this.checkOwnPin(staffId, current, req);
+    if (next === current) throw badRequest('Choose a different PIN.');
+    const weak = weakPin(next);
+    if (weak) throw badRequest(`Pick a harder PIN. ${weak}.`, [{ path: 'next', message: weak }]);
+    const s = await this.prisma.staffProfile.findUnique({ where: { id: staffId } });
+    if (!s) throw notFound('Staff member');
+    const setAt = new Date();
+    await this.prisma.staffPin.update({ where: { staffId }, data: { digest: digestOf(staffId, next), setAt, setByName: `${s.firstName} ${s.lastName} (self)`, failed: 0, lockedUntil: null } });
+    const token = await new SignJWT({ ph: await this.phoneIdOf(req), pa: setAt.getTime() })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(staffId)
+      .setIssuedAt()
+      .setIssuer('reberon-staff')
+      .setExpirationTime(`${SESSION_HOURS}h`)
+      .sign(jwtKey);
+    res.cookie(STAFF_COOKIE, token, this.cookie(SESSION_HOURS * 3600_000));
+    res.clearCookie(PAY_COOKIE, { path: PATH });
+    await this.audit.record({ actorType: 'USER', action: 'staff.pin_changed', entityType: 'StaffProfile', entityId: staffId, summary: `${s.firstName} ${s.lastName} (${s.employeeNumber}) changed their own Rounds PIN`, req });
+    void rec;
+    return { ok: true };
+  }
+
+  private async phoneIdOf(req: Request) {
+    const { payload } = await jwtVerify((req.cookies?.[STAFF_COOKIE] as string | undefined) ?? '', jwtKey, { issuer: 'reberon-staff' });
+    return payload.ph as string;
+  }
 
   async photoDays(): Promise<number> {
     const row = await this.prisma.setting.findUnique({ where: { key: 'rounds.photoDays' } });

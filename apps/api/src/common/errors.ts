@@ -5,6 +5,7 @@ export type ErrorCode =
   | 'NOT_FOUND'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
+  | 'PAY_LOCKED'
   | 'CONFLICT'
   | 'CONFLICT_VERSION'
   | 'EDITED_ELSEWHERE'

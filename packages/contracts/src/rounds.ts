@@ -343,3 +343,111 @@ export interface RoundsAccessDTO {
   signInUrl: string;
   photoDays: number;
 }
+
+/* ───────── Duty Rounds as the employee's companion app ───────── */
+
+export const zStaffLeaveInput = z.object({
+  leaveType: z.enum(['ANNUAL', 'SICK', 'COMPASSIONATE', 'UNPAID', 'STUDY', 'MATERNITY', 'PATERNITY']).default('ANNUAL'),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(3).max(500),
+  handoverNotes: z.string().trim().max(500).optional().nullable(),
+});
+export const zStaffPayUnlock = z.object({ pin: z.string().regex(/^\d{4,6}$/) });
+export const zStaffPinChange = z.object({ current: z.string().regex(/^\d{4,6}$/), next: z.string().regex(/^\d{4,6}$/) });
+
+export interface MyProfileDTO {
+  employeeNumber: string;
+  name: string;
+  jobTitle: string;
+  departmentName: string | null;
+  employmentType: string;
+  status: string;
+  dateJoined: string;
+  contractEndDate: string | null;
+  phone: string;
+  alternatePhone: string | null;
+  email: string | null;
+  address: string | null;
+  dateOfBirth: string | null;
+  nationalId: string | null;
+  emergencyContact: { name: string; phone: string; relation: string };
+  paidBy: string;
+  bankName: string | null;
+  account: string | null;
+  nssfNumber: string | null;
+  tinNumber: string | null;
+  avatarUrl: string | null;
+}
+
+export interface MyShiftDTO {
+  id: string;
+  date: string;
+  shiftType: string;
+  start: string | null;
+  end: string | null;
+  status: string;
+  checkIn: string | null;
+  checkOut: string | null;
+  notes: string | null;
+}
+export interface MyShiftsDTO {
+  today: string;
+  upcoming: MyShiftDTO[];
+  recent: MyShiftDTO[];
+  month: { worked: number; late: number; absent: number; off: number };
+}
+
+export interface MyLeaveDTO {
+  id: string;
+  leaveType: string;
+  startDate: string;
+  endDate: string;
+  daysCount: number;
+  reason: string;
+  status: string;
+  reviewedByName: string | null;
+  reviewNotes: string | null;
+  createdAt: string;
+}
+export interface MyLeavePageDTO {
+  year: number;
+  annual: { entitled: number; taken: number; pending: number; left: number };
+  requests: MyLeaveDTO[];
+}
+
+export interface MyNoticeDTO {
+  id: string;
+  title: string;
+  body: string;
+  priority: string;
+  pinned: boolean;
+  authorName: string;
+  createdAt: string;
+}
+
+export interface MyDocumentDTO {
+  id: string;
+  title: string;
+  kind: string;
+  expiryDate: string | null;
+  expired: boolean;
+  url: string | null;
+}
+
+export interface MyPayslipDTO {
+  periodMonth: string;
+  currency: string;
+  baseSalaryMinor: string;
+  overtimeMinor: string;
+  allowancesMinor: string;
+  grossSalaryMinor: string;
+  payeTaxMinor: string;
+  nssfEmployeeMinor: string;
+  advancesDeductionMinor: string;
+  otherDeductionsMinor: string;
+  netSalaryMinor: string;
+  status: string;
+  paidAt: string | null;
+  paymentReference: string | null;
+}

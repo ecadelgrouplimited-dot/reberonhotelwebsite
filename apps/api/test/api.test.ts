@@ -38,7 +38,7 @@ class Client {
   get = (p: string) => this.req('GET', p);
   post = (p: string, b?: unknown, h?: Record<string, string>) => this.req('POST', p, b ?? {}, h);
   patch = (p: string, b: unknown, h?: Record<string, string>) => this.req('PATCH', p, b, h);
-  del = (p: string) => this.req('DELETE', p);
+  del = (p: string, h?: Record<string, string>) => this.req('DELETE', p, undefined, h);
   async login(email: string, password = PASSWORD) {
     return this.post('/admin/auth/login', { email, password });
   }
@@ -1265,6 +1265,82 @@ describe('PIN sign-in without a House account, new phones, NFC tags (ADR-096)', 
       assert.equal((await owner.post('/admin/rounds/access/purge-photos')).status, 200);
     } finally {
       for (const id of cps) await owner.del(`/admin/rounds/checkpoints/${id}`);
+      for (const id of [a.id, b.id]) await owner.req('DELETE', `/admin/hr/staff/${id}/permanent`, { confirm: 'DELETE' });
+    }
+  });
+});
+
+describe('Duty Rounds as the employee companion (ADR-097)', () => {
+  test('own profile, roster, leave, notices, documents; pay behind the PIN; changing the PIN', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const tail = Date.now().toString(36).toUpperCase();
+    const mk = async (first: string) => {
+      const r = await owner.post('/admin/hr/staff', { firstName: first, lastName: `COMP${tail}`, phone: '+256700000010', departmentCode: 'HOUSEKEEPING', jobTitle: 'Cleaner', emergencyContactName: 'Kin', emergencyContactPhone: '+256700000011', nationalIdNumber: 'CM1234567890', baseSalaryMinor: '80000000' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body as { id: string; employeeNumber: string };
+    };
+    const a = await mk('Dina');
+    const b = await mk('Eli');
+    const H = { 'x-reberon-client': 'staff' };
+    try {
+      const pa = (await owner.post(`/admin/rounds/access/${a.id}/pin`, {})).body as { pin: string };
+      const pb = (await owner.post(`/admin/rounds/access/${b.id}/pin`, {})).body as { pin: string };
+      const phone = new Client();
+      assert.equal((await phone.get('/staff/profile')).status, 401, 'signed out: nothing');
+      assert.equal((await phone.post('/staff/login', { employeeNumber: a.employeeNumber, pin: pa.pin }, H)).status, 200);
+
+      const prof = await phone.get('/staff/profile');
+      assert.equal(prof.status, 200);
+      assert.equal(prof.body.employeeNumber, a.employeeNumber);
+      assert.match(prof.body.nationalId, /^•+ 7890$/, 'the ID number is masked');
+      assert.ok(!JSON.stringify(prof.body).includes('CM1234567890'));
+      assert.equal((await phone.get('/staff/shifts')).status, 200);
+      assert.equal((await phone.get('/staff/notices')).status, 200);
+      assert.equal((await phone.get('/staff/documents')).status, 200);
+
+      // Leave: balance, request, overlap refused, withdraw; someone else's request is not theirs to touch.
+      const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+      const before = (await phone.get('/staff/leave')).body;
+      assert.equal(before.annual.entitled, 21);
+      const req = await phone.post('/staff/leave', { leaveType: 'ANNUAL', startDate: day(10), endDate: day(12), reason: 'Family visit' }, H);
+      assert.equal(req.status, 201, JSON.stringify(req.body));
+      assert.equal(req.body.daysCount, 3);
+      assert.equal(req.body.status, 'PENDING');
+      assert.equal((await phone.post('/staff/leave', { leaveType: 'ANNUAL', startDate: day(11), endDate: day(13), reason: 'Clash' }, H)).status, 400);
+      assert.equal((await phone.post('/staff/leave', { leaveType: 'ANNUAL', startDate: day(20), endDate: day(19), reason: 'Backwards' }, H)).status, 400);
+      const after = (await phone.get('/staff/leave')).body;
+      assert.equal(after.annual.pending, 3);
+      assert.equal(after.annual.left, 18);
+      const other = new Client();
+      await other.post('/staff/login', { employeeNumber: b.employeeNumber, pin: pb.pin }, H);
+      assert.equal((await other.del(`/staff/leave/${req.body.id}`, H)).status, 404, 'not theirs');
+      assert.equal((await owner.get('/admin/hr/leaves')).body.some((l: { id: string }) => l.id === req.body.id), true, 'HR sees it');
+      assert.equal((await phone.del(`/staff/leave/${req.body.id}`, H)).status, 200);
+
+      // Pay: needs the PIN again.
+      await owner.post('/admin/hr/payroll/generate', { periodMonth: '2026-11' });
+      assert.equal((await phone.get('/staff/pay')).status, 403);
+      assert.equal((await phone.get('/staff/pay')).body.code, 'PAY_LOCKED');
+      assert.equal((await phone.post('/staff/pay/unlock', { pin: '000000' }, H)).status, 400);
+      assert.equal((await phone.post('/staff/pay/unlock', { pin: pa.pin }, H)).status, 200);
+      const pay = await phone.get('/staff/pay');
+      assert.equal(pay.status, 200, JSON.stringify(pay.body));
+      assert.ok(!JSON.stringify(pay.body).includes('CM1234567890'));
+      assert.ok(Array.isArray(pay.body.payslips));
+      assert.equal((await other.get('/staff/pay')).status, 403, 'unlocking is per person');
+      assert.equal((await phone.post('/staff/pay/lock', {}, H)).status, 200);
+      assert.equal((await phone.get('/staff/pay')).status, 403);
+
+      // Own PIN: wrong current refused, weak refused, change keeps this phone in and signs the others out.
+      const cur = pa.pin;
+      assert.equal((await phone.post('/staff/pin', { current: '000000', next: '482915' }, H)).status, 400);
+      assert.equal((await phone.post('/staff/pin', { current: cur, next: '1234' }, H)).status, 400);
+      const phone2 = new Client();
+      assert.equal((await phone2.post('/staff/login', { employeeNumber: a.employeeNumber, pin: cur }, H)).status, 403, 'a second phone waits');
+      assert.equal((await phone.post('/staff/pin', { current: cur, next: '482915' }, H)).status, 200);
+      assert.equal((await phone.get('/staff/me')).status, 200, 'this phone stays signed in');
+      assert.equal((await new Client().post('/staff/login', { employeeNumber: a.employeeNumber, pin: cur }, H)).status, 401, 'the old PIN is dead');
+    } finally {
       for (const id of [a.id, b.id]) await owner.req('DELETE', `/admin/hr/staff/${id}/permanent`, { confirm: 'DELETE' });
     }
   });

@@ -2,12 +2,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { LogOut, ShieldCheck, WifiOff } from 'lucide-react';
+import { Download, ShieldCheck, WifiOff } from 'lucide-react';
 import type { StaffMeDTO } from '@reberon/contracts';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/bits';
 import { RoundsClientProvider } from '@/components/rounds/client';
-import { MyRounds } from '@/components/rounds/my-rounds';
+import { Companion } from '@/components/staff/companion';
+import { useInstall } from '@/components/staff/shell';
 import { StaffError, flushQueue, queuedCount, staffApi, staffClient } from '@/components/rounds/staff-client';
 
 const LAST = 'rb.staff.number';
@@ -65,30 +66,21 @@ export default function StaffPage() {
         <SignIn onIn={setMe} waiting={waiting} />
       ) : (
         <RoundsClientProvider value={staffClient}>
-          <header className="mb-4 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-[18px] font-bold">Hello, {me.firstName}</p>
-              <p className="truncate text-[12.5px] text-fg-muted">{me.employeeNumber}{me.departmentName ? ` · ${me.departmentName}` : ''}</p>
-            </div>
-            <Button
-              variant="ghost"
-              icon={<LogOut className="size-4" />}
-              onClick={async () => {
-                await staffApi.logout().catch(() => undefined);
-                qc.removeQueries({ queryKey: ['rounds'] });
-                setMe(null);
-              }}
-            >
-              Sign out
-            </Button>
-          </header>
           {waiting > 0 && (
             <p className="mb-3 flex items-center gap-2 rounded-xl border border-warning/50 bg-warning/10 px-3 py-2 text-[13px]">
               <WifiOff className="size-4 text-warning" /> {waiting} scan{waiting === 1 ? '' : 's'} saved on this phone, waiting to be sent.
               <button type="button" className="ml-auto font-semibold underline" onClick={() => void flush()}>Send now</button>
             </p>
           )}
-          <MyRounds key={openToken ?? 'mine'} openToken={openToken} />
+          <Companion
+            me={me}
+            openToken={openToken}
+            onSignOut={async () => {
+              await staffApi.logout();
+              qc.removeQueries();
+              setMe(null);
+            }}
+          />
         </RoundsClientProvider>
       )}
     </main>
@@ -123,9 +115,13 @@ function SignIn({ onIn, waiting }: { onIn: (m: StaffMeDTO) => void; waiting: num
 
   return (
     <form onSubmit={submit} className="card mx-auto mt-8 grid max-w-sm gap-4 p-6">
-      <div>
-        <p className="text-[20px] font-bold">Duty Rounds</p>
-        <p className="text-[13px] text-fg-muted">Sign in with your employee number and PIN.</p>
+      <div className="flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/staff/icon-192.png" alt="" className="size-14 rounded-2xl" />
+        <div>
+          <p className="text-[20px] font-bold leading-tight">Duty Rounds</p>
+          <p className="text-[13px] text-fg-muted">Reberon Hotel · employee sign-in</p>
+        </div>
       </div>
       <label className="grid gap-1.5">
         <span className="text-[12px] font-medium">Employee number</span>
@@ -138,7 +134,16 @@ function SignIn({ onIn, waiting }: { onIn: (m: StaffMeDTO) => void; waiting: num
       {problem && <p role="alert" className={`rounded-xl px-3 py-2 text-[13px] ${problem.waiting ? 'border border-warning/50 bg-warning/10' : 'bg-danger/10 text-danger'}`}>{problem.text}</p>}
       <Button type="submit" variant="primary" size="touch" loading={busy} disabled={!number.trim() || pin.length < 4}>Sign in</Button>
       {waiting > 0 && <p className="text-[12.5px] text-fg-muted">{waiting} scan{waiting === 1 ? '' : 's'} waiting on this phone will be sent after you sign in.</p>}
-      <p className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle"><ShieldCheck className="size-3.5" /> Scans record your position and a photo, and are checked by a manager.</p>
+      <InstallHint />
+      <p className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle"><ShieldCheck className="size-3.5" /> Round scans record your position and a photo, and are checked by a manager.</p>
     </form>
   );
+}
+
+function InstallHint() {
+  const { installed, canPrompt, ios, install } = useInstall();
+  if (installed) return null;
+  if (canPrompt) return <Button icon={<Download className="size-4" />} onClick={() => void install()}>Install the app on this phone</Button>;
+  if (ios) return <p className="text-[12.5px] text-fg-muted">To install: tap Share, then Add to Home Screen.</p>;
+  return null;
 }

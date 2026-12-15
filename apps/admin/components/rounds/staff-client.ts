@@ -41,9 +41,18 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 export const staffApi = {
+  /** Straight to the server, nothing kept on the phone (pay, PIN, leave). */
+  get: <T>(path: string) => call<T>('GET', `/v1/staff${path}`),
+  post: <T>(path: string, body?: unknown) => call<T>('POST', `/v1/staff${path}`, body ?? {}),
+  del: <T>(path: string) => call<T>('DELETE', `/v1/staff${path}`),
   me: <T>() => call<T>('GET', '/v1/staff/me'),
   login: <T>(employeeNumber: string, pin: string) => call<T>('POST', '/v1/staff/login', { employeeNumber, pin }),
-  logout: () => call('POST', '/v1/staff/logout', {}),
+  logout: async () => {
+    await call('POST', '/v1/staff/logout', {}).catch(() => undefined);
+    // The next person to use this phone must not see anything of this one.
+    Object.keys(localStorage).filter((k) => k.startsWith(CACHE)).forEach((k) => localStorage.removeItem(k));
+    navigator.serviceWorker?.controller?.postMessage('clear');
+  },
 };
 
 const readQueue = (): unknown[] => {

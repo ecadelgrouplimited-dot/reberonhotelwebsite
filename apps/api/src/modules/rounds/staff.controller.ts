@@ -2,12 +2,14 @@ import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, HttpCode,
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { z } from 'zod';
-import { zRoundScanInput, zRoundsSettingsInput, zStaffLoginInput, zStaffPhoneDecision, zStaffPinBulkInput, zStaffPinInput } from '@reberon/contracts';
+import { zRoundScanInput, zStaffLeaveInput, zStaffPayUnlock, zStaffPinChange, zRoundsSettingsInput, zStaffLoginInput, zStaffPhoneDecision, zStaffPinBulkInput, zStaffPinInput } from '@reberon/contracts';
 import { CurrentUser, has, type AuthUser } from '../../common/auth.js';
-import { forbidden } from '../../common/errors.js';
+import { AppError, forbidden } from '../../common/errors.js';
+import { HttpStatus } from '@nestjs/common';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { RoundsService } from './rounds.service.js';
 import { StaffAccessService } from './staff-access.service.js';
+import { StaffCompanionService } from './staff-companion.service.js';
 
 /** A custom header forces a CORS preflight, so another site cannot post with the phone's cookie. */
 function staffClient(req: Request) {
@@ -19,9 +21,11 @@ export class StaffGuard implements CanActivate {
   constructor(private readonly access: StaffAccessService) {}
 
   async canActivate(ctx: ExecutionContext) {
-    const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
+    const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser; staffId?: string }>();
     staffClient(req);
-    req.user = (await this.access.session(req)).user;
+    const { user, staff } = await this.access.session(req);
+    req.user = user;
+    (req as Request & { staffId?: string }).staffId = staff.id;
     return true;
   }
 }
@@ -72,6 +76,81 @@ export class StaffRoundsController {
   @Post('scans')
   scan(@Body(new ZodPipe(zRoundScanInput)) body: z.infer<typeof zRoundScanInput>, @CurrentUser() user: AuthUser) {
     return this.rounds.scan(body, user);
+  }
+}
+
+const sid = (req: Request) => (req as Request & { staffId: string }).staffId;
+
+/** The employee's own record on their phone: profile, roster, leave, notices, documents, pay. */
+@Controller('v1/staff')
+@UseGuards(StaffGuard)
+export class StaffCompanionController {
+  constructor(
+    private readonly companion: StaffCompanionService,
+    private readonly access: StaffAccessService,
+  ) {}
+
+  @Get('profile')
+  profile(@Req() req: Request) {
+    return this.companion.profile(sid(req));
+  }
+
+  @Get('shifts')
+  shifts(@Req() req: Request) {
+    return this.companion.shifts(sid(req));
+  }
+
+  @Get('leave')
+  leave(@Req() req: Request) {
+    return this.companion.leave(sid(req));
+  }
+
+  @Post('leave')
+  request(@Body(new ZodPipe(zStaffLeaveInput)) body: z.infer<typeof zStaffLeaveInput>, @Req() req: Request, @CurrentUser() user: AuthUser) {
+    return this.companion.requestLeave(sid(req), body, user);
+  }
+
+  @Delete('leave/:id')
+  withdraw(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request, @CurrentUser() user: AuthUser) {
+    return this.companion.cancelLeave(sid(req), id, user);
+  }
+
+  @Get('notices')
+  notices(@Req() req: Request) {
+    return this.companion.notices(sid(req));
+  }
+
+  @Get('documents')
+  documents(@Req() req: Request) {
+    return this.companion.documents(sid(req));
+  }
+
+  /** Pay asks for the PIN again (10 minutes), so a phone left open does not show the salary. */
+  @Post('pay/unlock')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 15 * 60_000 } })
+  unlock(@Body(new ZodPipe(zStaffPayUnlock)) body: z.infer<typeof zStaffPayUnlock>, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.access.unlockPay(sid(req), body.pin, req, res);
+  }
+
+  @Post('pay/lock')
+  @HttpCode(200)
+  lock(@Res({ passthrough: true }) res: Response) {
+    this.access.lockPay(res);
+    return { ok: true };
+  }
+
+  @Get('pay')
+  async pay(@Req() req: Request) {
+    if (!(await this.access.payUnlocked(req, sid(req)))) throw new AppError(HttpStatus.FORBIDDEN, 'PAY_LOCKED', 'Enter your PIN to see your pay.');
+    return { payslips: await this.companion.payslips(sid(req)), profile: await this.companion.profile(sid(req)) };
+  }
+
+  @Post('pin')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 15 * 60_000 } })
+  changePin(@Body(new ZodPipe(zStaffPinChange)) body: z.infer<typeof zStaffPinChange>, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.access.changeOwnPin(sid(req), body.current, body.next, req, res);
   }
 }
 
