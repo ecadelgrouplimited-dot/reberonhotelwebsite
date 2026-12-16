@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Pill, Skeleton } from '@/components/ui/bits';
 import { Dialog } from '@/components/ui/dialog';
 import { Switch, TextArea, TextInput } from '@/components/ui/field';
-import { getPosition, takeSelfie, type Position } from './capture';
+import { getPosition, type Position } from './capture';
+import { SelfieCamera } from './selfie-camera';
 import { useRoundsClient } from './client';
 import { nfcAvailable, readTag } from './nfc';
 import { StaffQueued } from './staff-client';
@@ -62,6 +63,7 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
   const [scannedAt] = useState(() => new Date().toISOString());
   const [pos, setPos] = useState<Position | null | 'waiting'>('waiting');
   const [photo, setPhoto] = useState<string | undefined | 'waiting'>('waiting');
+  const [camOpen, setCamOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [note, setNote] = useState('');
@@ -79,8 +81,9 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
       return;
     }
     void getPosition().then((p) => live && setPos(p));
-    if (photoOff) setPhoto(undefined);
-    else void takeSelfie().then((p) => live && setPhoto(p));
+    setPhoto(undefined);
+    // The person takes their own photo, guided, before the checklist.
+    if (!photoOff) setCamOpen(true);
     return () => {
       live = false;
     };
@@ -94,10 +97,10 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
   const alerts = items.filter((it) => isAlert(it, values[it.id] ?? ''));
   const missing = items.filter((it) => it.required && !(values[it.id] ?? '').trim());
   const reasonMissing = alerts.filter((it) => !(reasons[it.id] ?? '').trim());
-  const capturing = pos === 'waiting' || photo === 'waiting';
+  const capturing = pos === 'waiting';
   const photoMissing = !photoOff && opt?.photo === 'REQUIRED' && (photo === 'waiting' || !photo);
   const noteMissing = !!opt?.noteRequired && !note.trim();
-  const retryPhoto = () => { setPhoto('waiting'); void takeSelfie().then((p) => setPhoto(p)); };
+  const retryPhoto = () => setCamOpen(true);
   const position = pos === 'waiting' ? null : pos;
 
   const done = (msg: string) => {
@@ -151,6 +154,7 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
   const rejectNoNote = chosen.some((d) => d.decision === 'REJECT' && !d.note.trim());
 
   return (
+    <>
     <Dialog
       open
       onClose={onClose}
@@ -205,11 +209,25 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
             {!isDuty && (
               <>
                 <span className="inline-flex items-center gap-1"><MapPin className="size-3.5" />{pos === 'waiting' ? 'Finding your position…' : position ? `Position ±${position.accuracyM} m` : 'No position (allow Location)'}</span>
-                {!photoOff && <span className="inline-flex items-center gap-1"><Camera className="size-3.5" />{photo === 'waiting' ? 'Taking your photo…' : photo ? 'Photo taken' : opt?.photo === 'REQUIRED' ? 'A photo is required (allow Camera)' : 'No photo (allow Camera)'}</span>}
-                {photoMissing && photo !== 'waiting' && <Button size="sm" variant="secondary" icon={<Camera className="size-3.5" />} onClick={retryPhoto}>Take photo</Button>}
+
               </>
             )}
           </div>
+
+          {!photoOff && (
+            <div className={cn('flex items-center gap-3 rounded-2xl border p-2.5', photo && photo !== 'waiting' ? 'border-line' : photoMissing ? 'border-warning/60 bg-warning/10' : 'border-line')}>
+              {photo && photo !== 'waiting' ? (
+                <img src={photo} alt="Your photo" className="size-14 shrink-0 rounded-xl object-cover" />
+              ) : (
+                <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-surface-2"><Camera className="size-6 text-fg-muted" /></span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-[13.5px] font-semibold">{photo && photo !== 'waiting' ? 'Your photo' : opt?.photo === 'REQUIRED' ? 'A photo is required here' : 'No photo yet'}</p>
+                <p className="text-[12px] text-fg-muted">{photo && photo !== 'waiting' ? 'Sent with this visit for the manager’s check' : 'Take it with your face in the oval'}</p>
+              </div>
+              <Button size="sm" variant={photo && photo !== 'waiting' ? 'ghost' : 'primary'} icon={<Camera className="size-3.5" />} onClick={retryPhoto}>{photo && photo !== 'waiting' ? 'Retake' : 'Take photo'}</Button>
+            </div>
+          )}
 
           {needsTap(c) && (
             <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3', tagSerial ? 'border-success/50 bg-success/10' : 'border-warning/60 bg-warning/10')}>
@@ -275,6 +293,8 @@ export function ScanFlow({ token, checkpointId, tappedSerial, onClose }: { token
         </div>
       ) : null}
     </Dialog>
+    <SelfieCamera open={camOpen} required={opt?.photo === 'REQUIRED'} title={mode === 'CONFIRM' ? 'Your photo (manager)' : 'Your photo'} onDone={(p) => { setPhoto(p); setCamOpen(false); }} onSkip={() => setCamOpen(false)} />
+    </>
   );
 }
 
