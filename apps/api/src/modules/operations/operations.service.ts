@@ -588,10 +588,16 @@ export class OperationsService {
       orderBy: { name: 'asc' },
       select: {
         id: true, sku: true, name: true, category: true, department: true, onHand: true, unit: true,
+        avgCostMinor: true, unitCostMinor: true, currency: true,
         barcodes: { orderBy: { createdAt: 'asc' } },
       },
     });
-    return items.map((i) => ({ ...i, barcodes: i.barcodes.map(barcodeDto) }));
+    // Cost per stock unit helps whoever puts it on the menu set a price (the import picker shows it).
+    return items.map(({ avgCostMinor, unitCostMinor, ...i }) => ({
+      ...i,
+      costMinor: (avgCostMinor > 0n ? avgCostMinor : unitCostMinor).toString(),
+      barcodes: i.barcodes.map(barcodeDto),
+    }));
   }
 
   /**
@@ -1527,6 +1533,7 @@ export class OperationsService {
   async createItem(input: z.infer<typeof zCreatePosItemInput>, actor: AuthUser) {
     const existingSku = await this.prisma.posItem.findUnique({ where: { sku: input.sku.toUpperCase() } });
     if (existingSku && !existingSku.archivedAt) throw badRequest(`Menu SKU "${input.sku}" already exists`);
+    await this.assertNotOnMenu(input.categoryId, input.name, input.inventoryItemId || null);
     // A removed item keeps its row for old bills; it gives up its SKU to the new one.
     if (existingSku) await this.prisma.posItem.update({ where: { id: existingSku.id }, data: { sku: `${existingSku.sku}~${existingSku.id.slice(-6)}` } });
     const item = await this.prisma.$transaction(async (tx) => {
@@ -1563,7 +1570,48 @@ export class OperationsService {
     };
   }
 
+  /**
+   * One outlet's menu holds a dish once: a second live item with the same name, or a second item
+   * deducting the same stock item, would split sales and stock between two buttons. Another outlet
+   * may sell the same stock (a soda at the bar and in the restaurant).
+   */
+  private async assertNotOnMenu(categoryId: string, name: string | null, inventoryItemId: string | null, exceptId?: string) {
+    const cat = await this.prisma.posCategory.findUnique({ where: { id: categoryId }, select: { outletId: true, outlet: { select: { name: true } } } });
+    if (!cat || (!name && !inventoryItemId)) return;
+    const clash = await this.prisma.posItem.findFirst({
+      where: {
+        archivedAt: null,
+        category: { outletId: cat.outletId },
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+        OR: [...(name ? [{ name: { equals: name.trim(), mode: 'insensitive' as const } }] : []), ...(inventoryItemId ? [{ inventoryItemId }] : [])],
+      },
+      select: { name: true, inventoryItemId: true },
+    });
+    if (!clash) return;
+    const sameName = !!name && clash.name.trim().toLowerCase() === name.trim().toLowerCase();
+    throw badRequest(
+      sameName
+        ? `${clash.name} is already on the ${cat.outlet.name} menu`
+        : `That stock item is already sold on the ${cat.outlet.name} menu as ${clash.name}`,
+    );
+  }
+
   async toggleItem(id: string, input: z.infer<typeof zTogglePosItemInput>, actor: AuthUser) {
+    if (input.name || input.categoryId || input.inventoryItemId) {
+      const cur = await this.prisma.posItem.findUnique({ where: { id }, select: { name: true, categoryId: true, inventoryItemId: true } });
+      if (cur) {
+        const name = input.name ?? cur.name;
+        const categoryId = input.categoryId ?? cur.categoryId;
+        const stock = input.inventoryItemId !== undefined ? input.inventoryItemId : cur.inventoryItemId;
+        const moved = categoryId !== cur.categoryId;
+        const renamed = name.trim().toLowerCase() !== cur.name.trim().toLowerCase();
+        const relinked = (stock ?? null) !== cur.inventoryItemId;
+        // Only what changes is checked: an item that already clashes can still be edited.
+        if (moved || renamed || relinked) {
+          await this.assertNotOnMenu(categoryId, moved || renamed ? name : null, moved || relinked ? stock ?? null : null, id);
+        }
+      }
+    }
     const before = input.barcodes
       ? await this.prisma.productBarcode.findMany({ where: { posItemId: id }, select: { code: true } })
       : [];

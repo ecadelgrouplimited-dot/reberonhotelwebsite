@@ -37,6 +37,7 @@ import {
   Archive,
   RotateCcw,
   type LucideIcon,
+  Boxes,
 } from 'lucide-react';
 import { useRouter as useNavRouter } from 'next/navigation';
 import type {
@@ -178,7 +179,7 @@ export default function PosPage() {
 
   // Dialogs
   const [settleOrder, setSettleOrder] = useState<PosOrderDTO | null>(null);
-  const [itemDialog, setItemDialog] = useState<{ item: PosItemDTO | null; barcode?: string } | null>(null);
+  const [itemDialog, setItemDialog] = useState<{ item: PosItemDTO | null; barcode?: string; mode?: 'manual' | 'import' } | null>(null);
   const [catOpen, setCatOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [slipWidth, setSlipWidthState] = useState<SlipWidth>('fit');
@@ -1482,6 +1483,9 @@ export default function PosPage() {
                   <Button size="sm" variant="secondary" icon={<FolderPlus className="size-3.5" />} onClick={() => setCatOpen(true)}>
                     Category
                   </Button>
+                  <Button size="sm" variant="secondary" icon={<Boxes className="size-3.5" />} onClick={() => setItemDialog({ item: null, mode: 'import' })} title="Put a stock item on the menu: search the inventory, then set its price">
+                    From inventory
+                  </Button>
                   <Button size="sm" variant="dark" icon={<Plus className="size-3.5" />} onClick={() => setItemDialog({ item: null })}>
                     Item
                   </Button>
@@ -2200,6 +2204,9 @@ export default function PosPage() {
         onDelete={setDeletingMenuItem}
         initialBarcode={itemDialog?.barcode}
         barcodeOwner={barcodeOwner}
+        outlets={outlets ?? []}
+        initialMode={itemDialog?.mode ?? 'manual'}
+        onOpenExisting={(existing) => setItemDialog({ item: existing })}
       />
       <CategoryDialog open={catOpen} outlet={currentOutlet} onClose={() => setCatOpen(false)} />
 

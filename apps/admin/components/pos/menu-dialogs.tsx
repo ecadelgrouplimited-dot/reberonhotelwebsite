@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Boxes, Check, PenLine, Search } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { PosCategoryDTO, PosItemDTO, PosOutletDTO } from '@reberon/contracts';
 import { ApiError, post, patch } from '@/lib/api';
-import { toMinorStr } from '@/lib/money';
+import { money, toMinorStr } from '@/lib/money';
+import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextInput } from '@/components/ui/field';
@@ -19,8 +21,13 @@ export interface PosStockItem {
   department: string;
   onHand: number;
   unit: string;
+  /** Cost per stock unit (average purchase cost, else the set unit cost), minor units */
+  costMinor?: string;
+  currency?: string;
   barcodes: BarcodeRow[];
 }
+
+const unitLabel = (u: string) => u.toLowerCase().replace(/_/g, ' ');
 
 /** Who already uses a barcode, for the menu item dialog to link or refuse it before saving. */
 export type BarcodeOwner = { kind: 'stock'; id: string; name: string } | { kind: 'menu'; id: string; name: string };
@@ -52,8 +59,17 @@ export function MenuItemDialog({
   onDelete,
   initialBarcode,
   barcodeOwner,
+  outlets = [],
+  initialMode = 'manual',
+  onOpenExisting,
 }: {
   open: boolean;
+  /** Every outlet, to spot an item that is already on a menu */
+  outlets?: PosOutletDTO[];
+  /** A new item typed in, or picked from the inventory and filled from it */
+  initialMode?: 'manual' | 'import';
+  /** Open an item already on this menu instead of adding it twice */
+  onOpenExisting?: (item: PosItemDTO) => void;
   item: PosItemDTO | null;
   /** A new item started from an unknown scan */
   initialBarcode?: string;
@@ -67,10 +83,36 @@ export function MenuItemDialog({
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState(blankForm);
+  const [mode, setMode] = useState<'manual' | 'import'>('manual');
+  const [picked, setPicked] = useState<PosStockItem | null>(null);
+  const [query, setQuery] = useState('');
   const categories: PosCategoryDTO[] = outlet?.categories ?? [];
+
+  // Who already sells each stock item, and this outlet's names: to stop the same dish going on twice.
+  const { onMenuByStock, skuTaken } = useMemo(() => {
+    const byStock = new Map<string, { item: PosItemDTO; outlet: PosOutletDTO }[]>();
+    const skus = new Set<string>();
+    for (const o of outlets) {
+      for (const c of o.categories) {
+        for (const it of c.items) {
+          skus.add(it.sku.toUpperCase());
+          if (!it.inventoryItemId) continue;
+          const list = byStock.get(it.inventoryItemId) ?? [];
+          list.push({ item: it, outlet: o });
+          byStock.set(it.inventoryItemId, list);
+        }
+      }
+    }
+    return { onMenuByStock: byStock, skuTaken: skus };
+  }, [outlets]);
+  const outletItems = useMemo(() => categories.flatMap((c) => c.items), [categories]);
+  const onThisMenu = (stockId: string) => onMenuByStock.get(stockId)?.find((x) => x.outlet.id === outlet?.id)?.item;
 
   useEffect(() => {
     if (!open) return;
+    setPicked(null);
+    setQuery('');
+    setMode(!item && !initialBarcode ? initialMode : 'manual');
     if (item) {
       setForm({
         categoryId: item.categoryId,
@@ -115,6 +157,51 @@ export function MenuItemDialog({
 
   const linkedStock = stockItems.find((s) => s.id === form.inventoryItemId);
 
+  // Fill the form from a stock item: its name, a SKU after it, the stock link (its barcodes sell it).
+  function pickStock(s: PosStockItem) {
+    const existing = onThisMenu(s.id);
+    if (existing) return;
+    const prefix = outlet?.code.slice(0, 3).toUpperCase() ?? 'POS';
+    const sku = `${prefix}-${s.sku}`.toUpperCase();
+    setPicked(s);
+    setForm((f) => ({
+      ...f,
+      name: s.name,
+      inventoryItemId: s.id,
+      sku: skuTaken.has(sku) ? f.sku : sku,
+      // Own barcodes that are the stock item's would clash: its barcodes come with the link.
+      barcodes: f.barcodes.filter((b) => !s.barcodes.some((x) => x.code === b.code)),
+    }));
+  }
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? stockItems.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.sku.toLowerCase().includes(q) ||
+            s.category.toLowerCase().includes(q) ||
+            s.barcodes.some((b) => b.code.toLowerCase() === q),
+        )
+      : stockItems;
+    // Items not yet on this menu first
+    return [...list].sort((a, b) => Number(!!onThisMenu(a.id)) - Number(!!onThisMenu(b.id))).slice(0, 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, stockItems, onMenuByStock, outlet?.id]);
+
+  // Same checks the API makes: one name per menu, one menu item per stock item per menu.
+  const nameKey = form.name.trim().toLowerCase();
+  const nameClash =
+    nameKey && (!item || nameKey !== item.name.trim().toLowerCase() || form.categoryId !== item.categoryId)
+      ? outletItems.find((x) => x.id !== item?.id && x.name.trim().toLowerCase() === nameKey)
+      : undefined;
+  const stockClash =
+    form.inventoryItemId && (!item || form.inventoryItemId !== item.inventoryItemId || form.categoryId !== item.categoryId)
+      ? outletItems.find((x) => x.id !== item?.id && x.inventoryItemId === form.inventoryItemId)
+      : undefined;
+  const costMinor = linkedStock?.costMinor && linkedStock.costMinor !== '0' && (linkedStock.currency ?? 'UGX') === 'UGX' ? BigInt(linkedStock.costMinor) : null;
+
   const ugx = toMinorStr(form.priceUGX, 'UGX');
   const usd = form.priceUSD.trim() ? toMinorStr(form.priceUSD, 'USD') : null;
   const usdInvalid = !!form.priceUSD.trim() && usd === null;
@@ -123,6 +210,12 @@ export function MenuItemDialog({
   const isClub = outlet?.type === 'HEALTH_CLUB';
   const clubDaysN = form.clubDays.trim() ? Number(form.clubDays) : null;
   const clubDaysBad = isClub && !!form.clubDays.trim() && (!Number.isInteger(clubDaysN) || clubDaysN! < 1 || clubDaysN! > 3650);
+
+  const marginHint =
+    costMinor !== null
+      ? `Cost ${money(costMinor, 'UGX')} a ${unitLabel(linkedStock!.unit)}` +
+        (ugx !== null && BigInt(ugx) > 0n ? ` · margin ${Math.round((Number(BigInt(ugx) - costMinor) / Number(ugx)) * 100)}%` : '')
+      : undefined;
 
   const save = useMutation({
     mutationFn: () => {
@@ -165,6 +258,126 @@ export function MenuItemDialog({
           save.mutate();
         }}
       >
+        {!item && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-surface-2/60 p-1" role="tablist">
+            {(
+              [
+                ['manual', 'Type it in', PenLine],
+                ['import', 'Import from inventory', Boxes],
+              ] as const
+            ).map(([m, label, Icon]) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  if (m === 'manual' && picked) setPicked(null);
+                }}
+                className={cn(
+                  'flex h-9 items-center justify-center gap-2 rounded-lg text-[13px] font-semibold transition',
+                  mode === m ? 'bg-surface text-fg shadow-sm ring-1 ring-line' : 'text-fg-muted hover:text-fg',
+                )}
+              >
+                <Icon className="size-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {mode === 'import' && !picked && (
+          <div className="grid gap-2">
+            <label className="relative block">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  const first = results.find((r) => !onThisMenu(r.id));
+                  if (first) pickStock(first);
+                }}
+                placeholder="Search the inventory by name, SKU or scan a barcode"
+                className="h-10 w-full rounded-lg border border-line bg-surface pl-9 pr-3 text-sm outline-none focus:border-accent"
+              />
+            </label>
+            <div className="max-h-[22rem] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+              {results.length === 0 ? (
+                <p className="p-4 text-center text-[13px] text-fg-muted">
+                  {stockItems.length === 0 ? 'Loading the inventory…' : `No stock item matches “${query}”. Type it in instead.`}
+                </p>
+              ) : (
+                results.map((s) => {
+                  const here = onThisMenu(s.id);
+                  const elsewhere = (onMenuByStock.get(s.id) ?? []).filter((x) => x.outlet.id !== outlet?.id);
+                  const cost = s.costMinor && s.costMinor !== '0' ? money(s.costMinor, s.currency ?? 'UGX') : null;
+                  return (
+                    <div key={s.id} className={cn('flex items-center gap-3 px-3 py-2.5', here && 'bg-surface-2/50')}>
+                      <div className="min-w-0 flex-1">
+                        <p className={cn('truncate text-[13px] font-semibold', here && 'text-fg-muted')}>{s.name}</p>
+                        <p className="truncate text-[11.5px] text-fg-muted">
+                          {s.sku} · {s.onHand} {unitLabel(s.unit)} on hand{cost ? ` · cost ${cost}` : ''}
+                          {elsewhere.length > 0 && ` · also on ${[...new Set(elsewhere.map((x) => x.outlet.name))].join(', ')}`}
+                        </p>
+                      </div>
+                      {here ? (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-fg-muted">
+                            <Check className="size-3.5" /> On this menu{here.name !== s.name ? ` as ${here.name}` : ''}
+                          </span>
+                          {onOpenExisting && (
+                            <Button type="button" size="sm" variant="ghost" onClick={() => onOpenExisting(here)}>
+                              Open
+                            </Button>
+                          )}
+                        </div>
+                      ) : (
+                        <Button type="button" size="sm" variant="secondary" onClick={() => pickStock(s)}>
+                          Import
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <p className="text-[11.5px] text-fg-muted">
+              Items already on the {outlet?.name ?? 'this'} menu can’t be added twice. Pick one, then set its name, price and the rest.
+            </p>
+          </div>
+        )}
+
+        {mode === 'import' && picked && (
+          <div className="flex min-w-0 items-center gap-3 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5">
+            <Boxes className="size-4 shrink-0 text-fg-muted" />
+            <p className="min-w-0 flex-1 truncate text-[12.5px]">
+              <span className="text-fg-muted">From inventory: </span>
+              <strong>{picked.name}</strong>
+              <span className="text-fg-muted">
+                {' '}
+                · {picked.sku} · {picked.onHand} {unitLabel(picked.unit)} on hand · sales deduct this stock
+              </span>
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setPicked(null);
+                setForm((f) => ({ ...f, name: '', inventoryItemId: '' }));
+              }}
+            >
+              Change
+            </Button>
+          </div>
+        )}
+
+        {(mode === 'manual' || picked) && (
+        <>
         <TextInput
           label="Name"
           required
@@ -172,6 +385,8 @@ export function MenuItemDialog({
           value={form.name}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
           placeholder="e.g. Mount Elgon Iced Caramel Macchiato"
+          error={nameClash ? `${nameClash.name} is already on this menu` : undefined}
+          hint={picked && !nameClash ? 'Filled from the inventory — rename it for the menu if you like' : undefined}
         />
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectInput
@@ -201,6 +416,7 @@ export function MenuItemDialog({
             value={form.priceUGX}
             onChange={(e) => setForm({ ...form, priceUGX: e.target.value })}
             placeholder="15000"
+            hint={marginHint}
           />
           <TextInput
             label="Price (USD)"
@@ -242,6 +458,7 @@ export function MenuItemDialog({
           label="Deduct from stock item"
           value={form.inventoryItemId}
           onChange={(e) => setForm({ ...form, inventoryItemId: e.target.value })}
+          error={stockClash ? `Already sold on this menu as ${stockClash.name}` : undefined}
         >
           <option value="">— Not linked to stock —</option>
           {stockItems.map((s) => (
@@ -273,6 +490,8 @@ export function MenuItemDialog({
           label="Available to order"
           hint="Turn off to mark it sold out (86) without deleting it."
         />
+        </>
+        )}
         <div className="flex items-center justify-between border-t border-line pt-3">
           {item && canDelete ? (
             <Button type="button" variant="danger" size="sm" onClick={() => onDelete(item)}>
@@ -289,7 +508,7 @@ export function MenuItemDialog({
               type="submit"
               variant="primary"
               loading={save.isPending}
-              disabled={!form.name.trim() || !form.categoryId || ugx === null || usdInvalid || clubDaysBad}
+              disabled={!form.name.trim() || !form.categoryId || ugx === null || usdInvalid || clubDaysBad || !!nameClash || !!stockClash || (mode === 'import' && !picked)}
             >
               {item ? 'Save changes' : 'Add to menu'}
             </Button>

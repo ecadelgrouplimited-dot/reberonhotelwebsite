@@ -790,6 +790,15 @@ describe('POS stock limits, removed items and old tickets (ADR-091)', () => {
     const pos = await owner.post('/admin/pos/items', { categoryId: bar.categories[0]!.id, sku: `${sku}-POS`, name: 'TEST Juice', priceMinorUGX: '4000', inventoryItemId: inv.body.id });
     assert.equal(pos.status, 201, JSON.stringify(pos.body));
     const posId = pos.body.id as string;
+    // The same stock item, or the same name, can't go on one outlet's menu twice (import from inventory)
+    const twiceStock = await owner.post('/admin/pos/items', { categoryId: bar.categories[0]!.id, sku: `${sku}-POS2`, name: 'TEST Juice Large', priceMinorUGX: '6000', inventoryItemId: inv.body.id });
+    assert.equal(twiceStock.status, 400, JSON.stringify(twiceStock.body));
+    assert.match(twiceStock.body.detail, /already sold on the .* menu as TEST Juice/);
+    const twiceName = await owner.post('/admin/pos/items', { categoryId: bar.categories[0]!.id, sku: `${sku}-POS3`, name: 'test juice', priceMinorUGX: '6000' });
+    assert.equal(twiceName.status, 400, JSON.stringify(twiceName.body));
+    assert.match(twiceName.body.detail, /TEST Juice is already on the .* menu/);
+    const stockList = (await owner.get('/admin/pos/stock-items')).body as { id: string; costMinor: string }[];
+    assert.equal(typeof stockList.find((x) => x.id === inv.body.id)?.costMinor, 'string');
     const order = (qty: number) => owner.post('/admin/pos/orders', { outletId: bar.id, paymentMethod: 'CASH', currency: 'UGX', items: [{ itemId: posId, quantity: qty }] });
     const bills: string[] = [];
     try {
