@@ -15,6 +15,8 @@ const schema = z.object({
   /** How the API reaches the website from inside the server (Docker: http://web:3000). Defaults to WEB_URL. */
   WEB_INTERNAL_URL: z.string().url().optional(),
   ADMIN_URL: z.string().url().default('http://localhost:3001'),
+  /** The guest menu guests open from a QR code (ADR-106): menu.reberonhotel.com in production. */
+  MENU_URL: z.string().url().default('http://localhost:3002'),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   REVALIDATE_SECRET: z.string().min(16),
   PREVIEW_SECRET: z.string().min(16),

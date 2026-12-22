@@ -197,6 +197,8 @@ model MediaAsset {
   tourPosters       Tour[]        @relation("TourPoster")
   destinationHeroes Destination[] @relation("DestinationHero")
   galleryItems      GalleryItem[]
+  guestMenuSections GuestMenuSection[] @relation("GuestMenuSectionImage")
+  guestMenuItems    GuestMenuItem[]    @relation("GuestMenuItemImage")
 
   @@index([folder])
   @@index([createdAt])
@@ -3218,4 +3220,100 @@ model StaffPhone {
 
   @@unique([staffId, deviceHash])
   @@index([status])
+}
+
+/// The guest menu at menu.reberonhotel.com (ADR-106): the printed menu, made alive. Not tied to the POS.
+/// A menu is one book of it: Food, Drinks, Coffee & Tea.
+model GuestMenu {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  slug      String   @unique
+  name      String
+  tagline   String?
+  icon      String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sections GuestMenuSection[]
+}
+
+model GuestMenuSection {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  menuId      String   @db.Uuid
+  title       String
+  subtitle    String?
+  icon        String?
+  /// Column names when items carry more than one price ("Bottle", "Glass", "Shot"); empty = one price
+  priceLabels String[] @default([])
+  note        String?
+  imageId     String?  @db.Uuid
+  sortOrder   Int      @default(0)
+  isActive    Boolean  @default(true)
+  isSeed      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  menu  GuestMenu       @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  image MediaAsset?     @relation("GuestMenuSectionImage", fields: [imageId], references: [id], onDelete: SetNull)
+  items GuestMenuItem[]
+
+  @@index([menuId, sortOrder])
+}
+
+model GuestMenuItem {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  sectionId   String   @db.Uuid
+  name        String
+  size        String?
+  description String?
+  /// Minor units as strings, one per price column of the section (null = not served that way)
+  prices      Json     @default("[]")
+  currency    Currency @default(UGX)
+  tags        String[] @default([])
+  imageId     String?  @db.Uuid
+  /// false = "sold out today" (still listed)
+  isAvailable Boolean  @default(true)
+  /// true = not shown to guests at all
+  isHidden    Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  isSeed      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  section GuestMenuSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  image   MediaAsset?      @relation("GuestMenuItemImage", fields: [imageId], references: [id], onDelete: SetNull)
+
+  @@index([sectionId, sortOrder])
+}
+
+/// A printed QR code: where it sits (Table 4, Room 102, the bar) and how often it is scanned.
+model GuestMenuQr {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  code          String    @unique
+  label         String
+  placement     String    @default("TABLE")
+  /// Open this menu first (its slug); null = the first menu
+  menuSlug      String?
+  isActive      Boolean   @default(true)
+  scans         Int       @default(0)
+  lastScannedAt DateTime?
+  isSeed        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  scanLog GuestMenuScan[]
+}
+
+/// One scan (or a visit to the plain menu address, qrId null), for the House's counts by day.
+model GuestMenuScan {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  qrId      String?      @db.Uuid
+  day       String
+  at        DateTime     @default(now())
+  qr        GuestMenuQr? @relation(fields: [qrId], references: [id], onDelete: Cascade)
+
+  @@index([day])
+  @@index([qrId, day])
 }

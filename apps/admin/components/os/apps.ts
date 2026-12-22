@@ -47,6 +47,7 @@ const SHORT: Record<string, string> = {
   '/lost-found': 'Lost & Found',
   '/pos': 'POS',
   '/pos/tables': 'Tables',
+  '/guest-menu': 'Guest Menu',
   '/health-club': 'Health Club',
   '/rounds': 'Rounds',
   '/inventory': 'Inventory',
@@ -106,6 +107,7 @@ const SPECIAL_TINT: Record<string, [string, string]> = {
   '/rack': ['#22C55E', '#15803D'],
   '/health-club': ['#06B6D4', '#0E7490'],
   '/rounds': ['#D76E1B', '#1A1E43'],
+  '/guest-menu': ['#E11D2A', '#3A0C12'],
 };
 
 export const ALL_APPS: HouseApp[] = NAV.flatMap((g) =>

@@ -26,3 +26,4 @@ export * from './stock.js';
 export * from './reviews.js';
 export * from './gallery.js';
 export * from './rounds.js';
+export * from './guest-menu.js';

@@ -59,6 +59,8 @@ export const PERMISSIONS = [
   'rounds:scan',
   'rounds:confirm',
   'rounds:manage',
+  /** The guest menu at menu.reberonhotel.com: its content, QR codes and look (ADR-106) */
+  'menu:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -87,10 +89,10 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'day:close', 'maintenance:report', 'lostfound:manage', 'events:manage',
   ],
   KITCHEN: [
-    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage',
   ],
   BAR: [
-    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage',
   ],
   GYM: [
     'dashboard:view', 'rounds:scan', 'healthclub:operate', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',

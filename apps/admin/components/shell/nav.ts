@@ -60,6 +60,7 @@ import {
   Wrench,
   BriefcaseBusiness,
   CalendarHeart,
+  QrCode,
 } from 'lucide-react';
 
 export type NavBadgeKey =
@@ -164,6 +165,7 @@ export const NAV: NavGroup[] = [
     items: [
       { label: 'POS: Kitchen & Bar', href: '/pos', icon: UtensilsCrossed, perm: 'pos:operate', badge: 'pos' },
       { label: 'Tables & Floor', href: '/pos/tables', icon: Armchair, perm: 'pos:operate' },
+      { label: 'Guest Menu & QR', href: '/guest-menu', icon: QrCode, perm: 'menu:manage' },
       { label: 'Health Club & Spa', href: '/health-club', icon: Dumbbell, perm: 'healthclub:operate', badge: 'healthclub' },
       { label: 'Inventory & Linen', href: '/inventory', icon: Boxes, perm: 'inventory:manage', badge: 'inventory' },
       { label: 'Item Categories', href: '/inventory/categories', icon: Tags, perm: 'inventory:manage' },

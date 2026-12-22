@@ -1793,3 +1793,77 @@ describe('the hotel’s computers, managed from the House (ADR-063)', () => {
     }
   });
 });
+
+describe('the guest menu and its QR codes (ADR-106)', () => {
+  test('public read, editing by kitchen and bar only, price columns checked, codes counted when scanned', async () => {
+    const pub = new Client();
+    let r = await pub.get('/public/guest-menu');
+    assert.equal(r.status, 200);
+    assert.ok(r.body.menus.length >= 1, 'the printed menu is loaded');
+    assert.ok(r.body.settings.welcomeTitle);
+    assert.equal(r.body.settings.announcementUntil, undefined, 'the House’s dates stay in the House');
+
+    const desk = await as('desk@reberonhotel.com');
+    assert.equal((await desk.get('/admin/guest-menu')).status, 403, 'the front desk cannot edit the menu');
+    const kitchen = await as('kitchen@reberonhotel.com');
+    assert.equal((await kitchen.get('/admin/guest-menu')).status, 200, 'the kitchen can');
+
+    const owner = await as('owner@reberonhotel.com');
+    let menuId: string | null = null;
+    let qrId: string | null = null;
+    try {
+      r = await owner.post('/admin/guest-menu/menus', { name: 'TEST Specials', icon: 'sparkles' });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      menuId = r.body.id;
+      const slug = r.body.slug;
+      r = await owner.post('/admin/guest-menu/sections', { menuId, title: 'TEST Wines', priceLabels: ['Bottle', 'Glass'] });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const sectionId = r.body.id;
+      // One price per column: too many is refused.
+      r = await owner.post('/admin/guest-menu/items', { sectionId, name: 'TEST Merlot', prices: ['90000', '20000', '5000'] });
+      assert.equal(r.status, 400, 'more prices than columns');
+      r = await owner.post('/admin/guest-menu/items', { sectionId, name: 'TEST Merlot', size: '750ml', prices: ['90000', null], tags: ['NEW'] });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const itemId = r.body.id;
+      r = await owner.post(`/admin/guest-menu/items/${itemId}/duplicate`);
+      assert.equal(r.status, 201);
+      assert.equal(r.body.isHidden, true, 'a copy starts hidden');
+
+      // Guests see it (the cache is cleared on every change), without the hidden copy.
+      let shown = (await pub.get('/public/guest-menu')).body.menus.find((m: { slug: string }) => m.slug === slug);
+      assert.ok(shown, 'the new menu is on show');
+      assert.deepEqual(shown.sections[0].items.map((i: { name: string }) => i.name), ['TEST Merlot']);
+      assert.deepEqual(shown.sections[0].items[0].prices, ['90000', null]);
+      assert.equal((await owner.patch(`/admin/guest-menu/items/${itemId}`, { isAvailable: false })).status, 200);
+      shown = (await pub.get('/public/guest-menu')).body.menus.find((m: { slug: string }) => m.slug === slug);
+      assert.equal(shown.sections[0].items[0].isAvailable, false, 'sold out shows as such');
+      assert.equal((await owner.patch(`/admin/guest-menu/menus/${menuId}`, { isActive: false })).status, 200);
+      shown = (await pub.get('/public/guest-menu')).body.menus.find((m: { slug: string }) => m.slug === slug);
+      assert.equal(shown, undefined, 'a hidden menu is off the guest menu');
+
+      // A QR code, counted when scanned; unknown codes still open the menu.
+      r = await owner.post('/admin/guest-menu/qr', { label: 'TEST Table 99', placement: 'TABLE', menuSlug: slug });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      qrId = r.body.id;
+      const code = r.body.code;
+      assert.match(code, /^[a-z2-9]{6}$/);
+      assert.ok(r.body.url.endsWith(`/q/${code}`));
+      r = await pub.post(`/public/guest-menu/scan/${code}`);
+      assert.equal(r.status, 200);
+      assert.equal(r.body.label, 'TEST Table 99');
+      assert.equal(r.body.menuSlug, slug);
+      assert.ok(!(await pub.post('/public/guest-menu/scan/nope99')).body, 'unknown code: no label');
+      const after = (await owner.get('/admin/guest-menu/qr')).body.find((q: { id: string }) => q.id === qrId);
+      assert.equal(after.scans, 1);
+      assert.ok(after.lastScannedAt);
+
+      // Settings are checked.
+      const s = (await owner.get('/admin/guest-menu')).body.settings;
+      assert.equal((await owner.patch('/admin/guest-menu/settings', { ...s, fixedTheme: 'disco' })).status, 422);
+      assert.equal((await kitchen.patch('/admin/guest-menu/settings', s)).status, 200);
+    } finally {
+      if (qrId) await owner.del(`/admin/guest-menu/qr/${qrId}`);
+      if (menuId) await owner.del(`/admin/guest-menu/menus/${menuId}`);
+    }
+  });
+});
