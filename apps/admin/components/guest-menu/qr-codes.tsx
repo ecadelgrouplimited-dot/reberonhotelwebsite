@@ -1,8 +1,8 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Copy, Download, ExternalLink, Layers, Pencil, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
+import { Copy, Download, ExternalLink, FileDown, ImageDown, Layers, Pencil, Plus, Printer, QrCode, Trash2 } from 'lucide-react';
 import { GUEST_MENU_PLACEMENTS, type GuestMenuAdminDTO, type GuestMenuPlacement, type GuestMenuQrDTO } from '@reberon/contracts';
 import { ApiError, del, get, patch, post } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Switch, TextInput } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm';
-import { QR_STYLES, downloadPng, downloadSvg, printCards, qrSvg } from './qr-art';
+import { QR_STYLES, downloadPng, downloadSvg, qrSvg } from './qr-art';
+import { PAPERS, cardFileName, cardPng, cardsPdf, cardsZip, drawCard, inDesktop, saveFile, type Card, type CardLook, type Paper } from './card-art';
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : (e as Error).message);
 const PLACEMENT_LABEL: Record<GuestMenuPlacement, string> = {
@@ -33,7 +34,9 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
   const history = useQuery({ queryKey: ['guest-menu', 'scans'], queryFn: () => get<{ day: string; scans: number }[]>('/guest-menu/scans?days=14') });
   const [styleKey, setStyleKey] = useState<keyof typeof QR_STYLES>('classic');
   const style = QR_STYLES[styleKey]!.style;
-  const [look, setLook] = useState<'classic' | 'light'>('classic');
+  const [look, setLook] = useState<CardLook>('classic');
+  const [paper, setPaper] = useState<Paper>('a6');
+  const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [dlg, setDlg] = useState<{ kind: 'one'; qr: GuestMenuQrDTO | null } | { kind: 'bulk' } | null>(null);
   const [filter, setFilter] = useState<GuestMenuPlacement | 'ALL'>('ALL');
@@ -56,10 +59,54 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
     });
   }, [history.data]);
 
-  const print = (qs: GuestMenuQrDTO[]) => {
-    if (!qs.length) return;
-    if (!printCards(qs.map((q) => ({ label: q.label, url: q.url })), look, style, host)) toast.error('Allow pop-ups for the House to open the print sheet');
+  const opts = { look, style, host };
+  const general: Card = { label: 'Welcome', url: data.menuUrl };
+  const asCards = (qs: GuestMenuQrDTO[]) => qs.map((q) => ({ label: q.label, url: q.url }));
+
+  /** Runs an export with a progress toast; one at a time. */
+  const job = async (what: string, fn: (progress: (msg: string) => void) => Promise<string | void>) => {
+    if (busy) return;
+    setBusy(true);
+    const id = toast.loading(what);
+    try {
+      const done = await fn((msg) => toast.loading(msg, { id }));
+      toast.success(done || 'Ready', { id });
+    } catch (e) {
+      toast.error(errText(e), { id });
+    } finally {
+      setBusy(false);
+    }
   };
+  const pngCard = (c: Card) => job(`Drawing the ${c.label} card…`, async () => { saveFile(await cardPng(c, opts), cardFileName(c.label, 'png')); return `${c.label} card saved as PNG`; });
+  const zipCards = (cs: Card[]) => job(`Drawing ${cs.length} cards…`, async () => { saveFile(await cardsZip(cs, opts), `Reberon menu cards (${cs.length}).zip`); return `${cs.length} card PNGs saved in one .zip`; });
+  /** The PDF, to print (opened) or to keep (saved). */
+  const pdfCards = (cs: Card[], open: boolean) => {
+    // A browser tab opened now, while the click still counts, so pop-up blockers allow it.
+    const tab = open && !inDesktop() ? window.open('', '_blank') : null;
+    if (tab) tab.document.write('<p style="font:16px system-ui;padding:24px;color:#555">Preparing the cards…</p>');
+    const name = cs.length === 1 ? `${cardFileName(cs[0]!.label, 'pdf').replace(/\.pdf$/, '')} - ${PAPERS[paper].name}.pdf` : `Reberon menu cards (${cs.length}) - ${PAPERS[paper].name}.pdf`;
+    return job(cs.length > 1 ? `Laying out ${cs.length} cards…` : 'Laying out the card…', async (progress) => {
+      try {
+        const blob = await cardsPdf(cs, opts, paper, (n) => cs.length > 3 && progress(`Drawing card ${n} of ${cs.length}…`));
+        if (tab) tab.location.href = URL.createObjectURL(blob);
+        else saveFile(blob, name, open);
+        return open ? 'Opened: print it at 100% (actual size)' : 'PDF saved';
+      } catch (e) {
+        tab?.close();
+        throw e;
+      }
+    });
+  };
+
+  // What the card looks like, drawn exactly as it exports
+  const sample: Card = chosen[0] ? { label: chosen[0].label, url: chosen[0].url } : list[0] ? { label: list[0].label, url: list[0].url } : { label: 'Table 1', url: data.menuUrl };
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void drawCard(sample, opts).then((c) => live && setPreview(c.toDataURL('image/jpeg', 0.85)));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sample.label, sample.url, look, styleKey, host]);
 
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_20rem]">
@@ -74,7 +121,8 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
             <div className="mt-3 flex flex-wrap gap-1.5">
               <Button size="sm" variant="secondary" icon={<Download className="size-3.5" />} onClick={() => void downloadPng(data.menuUrl, 'menu', style)}>PNG</Button>
               <Button size="sm" variant="secondary" icon={<Download className="size-3.5" />} onClick={() => downloadSvg(data.menuUrl, 'menu', style)}>SVG</Button>
-              <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} onClick={() => printCards([{ label: 'Welcome', url: data.menuUrl }], look, style, host)}>Card</Button>
+              <Button size="sm" variant="secondary" icon={<ImageDown className="size-3.5" />} disabled={busy} onClick={() => void pngCard(general)}>Card PNG</Button>
+              <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} disabled={busy} onClick={() => void pdfCards([general], true)}>Print card</Button>
               <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => { void navigator.clipboard.writeText(data.menuUrl); toast.success('Link copied'); }}>Copy link</Button>
               <a href={data.menuUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-fg-muted hover:bg-surface-2 hover:text-fg"><ExternalLink className="size-3.5" />Open</a>
             </div>
@@ -93,9 +141,17 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
             </div>
             <div className="ml-auto flex gap-1.5">
               {chosen.length > 0 && (
-                <Button size="sm" variant="secondary" icon={<Printer className="size-3.5" />} onClick={() => print(chosen)}>
-                  Print {chosen.length}
-                </Button>
+                <>
+                  <Button size="sm" variant="primary" icon={<Printer className="size-3.5" />} disabled={busy} onClick={() => void pdfCards(asCards(chosen), true)}>
+                    Print {chosen.length}
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<FileDown className="size-3.5" />} disabled={busy} onClick={() => void pdfCards(asCards(chosen), false)}>
+                    PDF
+                  </Button>
+                  <Button size="sm" variant="secondary" icon={<ImageDown className="size-3.5" />} disabled={busy} onClick={() => void (chosen.length === 1 ? pngCard(asCards(chosen)[0]!) : zipCards(asCards(chosen)))}>
+                    {chosen.length === 1 ? 'Card PNG' : 'Card PNGs'}
+                  </Button>
+                </>
               )}
               <Button size="sm" variant="secondary" icon={<Layers className="size-3.5" />} onClick={() => setDlg({ kind: 'bulk' })}>Many at once</Button>
               <Button size="sm" variant="dark" icon={<Plus className="size-3.5" />} onClick={() => setDlg({ kind: 'one', qr: null })}>Code</Button>
@@ -119,7 +175,7 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
                   <th className="hidden px-2 py-2 font-semibold md:table-cell">Opens</th>
                   <th className="px-2 py-2 text-right font-semibold">Scans</th>
                   <th className="hidden px-2 py-2 font-semibold sm:table-cell">Last scan</th>
-                  <th className="w-48" />
+                  <th className="w-56" />
                 </tr>
               </thead>
               <tbody>
@@ -142,9 +198,10 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
                     <td className="hidden px-2 py-2 text-fg-muted sm:table-cell">{ago(q.lastScannedAt)}</td>
                     <td className="px-2 py-2">
                       <div className="flex justify-end gap-0.5">
-                        <Mini label="Download PNG" onClick={() => void downloadPng(q.url, q.label, style)}><Download className="size-3.5" /></Mini>
-                        <Mini label="Download SVG (for a printer or engraver)" onClick={() => downloadSvg(q.url, q.label, style)}><span className="text-[10px] font-bold">SVG</span></Mini>
-                        <Mini label="Print a table card" onClick={() => print([q])}><Printer className="size-3.5" /></Mini>
+                        <Mini label="Card as PNG: share it, or print it as it is" onClick={() => void pngCard({ label: q.label, url: q.url })}><ImageDown className="size-3.5" /></Mini>
+                        <Mini label={`Print the card (${PAPERS[paper].name})`} onClick={() => void pdfCards([{ label: q.label, url: q.url }], true)}><Printer className="size-3.5" /></Mini>
+                        <Mini label="The code alone as PNG" onClick={() => void downloadPng(q.url, q.label, style)}><Download className="size-3.5" /></Mini>
+                        <Mini label="The code alone as SVG (for a print shop or engraver)" onClick={() => downloadSvg(q.url, q.label, style)}><span className="text-[10px] font-bold">SVG</span></Mini>
                         <Mini label="Edit" onClick={() => setDlg({ kind: 'one', qr: q })}><Pencil className="size-3.5" /></Mini>
                         <Mini label="Delete" onClick={async () => { if (await confirm({ title: `Delete the code for ${q.label}?`, body: 'Printed copies of this code stop opening the menu. To pause it, turn it off instead.', confirm: 'Delete', danger: true })) remove.mutate(q.id); }}><Trash2 className="size-3.5" /></Mini>
                       </div>
@@ -169,17 +226,37 @@ export function QrCodes({ data }: { data: GuestMenuAdminDTO }) {
             ))}
           </div>
           <div className="mt-1.5 text-[12px] text-fg-muted">{QR_STYLES[styleKey]!.name}</div>
-          <div className="mt-4 text-[13px] font-semibold">Table cards</div>
-          <div className="mt-2 grid grid-cols-2 gap-1.5">
+        </div>
+
+        <div className="card p-4">
+          <div className="flex items-baseline justify-between">
+            <div className="text-[13px] font-semibold">Table cards</div>
+            <div className="text-[11px] text-fg-subtle">A6 · 300 dpi</div>
+          </div>
+          <div className="mt-2.5 overflow-hidden rounded-lg shadow-md ring-1 ring-line" style={{ aspectRatio: '105 / 148' }}>
+            {preview ? <img src={preview} alt={`The card for ${sample.label}`} className="size-full" /> : <div className="size-full animate-pulse bg-surface-2" />}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-1.5">
             {(['classic', 'light'] as const).map((l) => (
-              <button key={l} onClick={() => setLook(l)} className={cn('rounded-lg border-2 p-2 text-left transition', look === l ? 'border-accent' : 'border-line hover:border-line-strong')}>
-                <div className={cn('mb-1.5 h-10 rounded-md', l === 'classic' ? 'bg-[linear-gradient(90deg,#e11d2a_0_14%,#3a0c12_14%)]' : 'bg-[linear-gradient(90deg,#e11d2a_0_14%,#fffaf2_14%)] ring-1 ring-line')} />
+              <button key={l} onClick={() => setLook(l)} className={cn('rounded-lg border-2 px-2 py-1.5 text-left transition', look === l ? 'border-accent' : 'border-line hover:border-line-strong')}>
                 <div className="text-[12px] font-semibold">{l === 'classic' ? 'Maroon' : 'Light'}</div>
                 <div className="text-[11px] text-fg-muted">{l === 'classic' ? 'Like the menu' : 'Saves ink'}</div>
               </button>
             ))}
           </div>
-          <p className="hint mt-2">Four A6 cards on each A4 sheet. Codes use the highest error correction, so the logo and a little wear don’t stop them scanning.</p>
+          <div className="mt-3 text-[12px] font-semibold">Print on</div>
+          <div className="mt-1.5 grid gap-1">
+            {(Object.keys(PAPERS) as Paper[]).map((p) => (
+              <label key={p} className={cn('flex cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-1.5 transition', paper === p ? 'border-accent bg-accent/5' : 'border-line hover:border-line-strong')}>
+                <input type="radio" name="paper" className="mt-0.5" checked={paper === p} onChange={() => setPaper(p)} />
+                <span>
+                  <span className="block text-[12.5px] font-semibold">{PAPERS[p].name}</span>
+                  <span className="block text-[11px] text-fg-muted">{PAPERS[p].hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="hint mt-2.5">Tick codes in the list to print or save several at once. <b>Card PNG</b> is the finished card: send it on WhatsApp or print it as it is, nothing to crop. Print PDFs at 100% (actual size).</p>
         </div>
 
         <div className="card p-4">

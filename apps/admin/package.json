@@ -24,6 +24,7 @@
     "barcode-detector": "3.2.3",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "fflate": "^0.8.3",
     "html2canvas-pro": "1.5.8",
     "jspdf": "3.0.3",
     "lucide-react": "^1.48.0",
