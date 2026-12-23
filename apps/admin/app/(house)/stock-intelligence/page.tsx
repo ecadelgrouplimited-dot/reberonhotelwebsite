@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Empty, PageHeader, Pill, Skeleton } from '@/components/ui/bits';
 import { SelectInput, TextInput } from '@/components/ui/field';
 import { ExportMenu } from '@/components/ui/export-menu';
+import { StockExportDialog } from '@/components/stock/stock-export';
 import { useScreenActions } from '@/components/os/screen-actions';
 import { DataTable, Kpi, ShareBars, big, compact, fmtDay, mm } from '@/components/reports/finance-ui';
 import { AskPanel, Explain, ItemDrawer, RecipeDialog, STATUS, WasteDialog, pct, printStockReport, qty } from '@/components/stock/stock-ui';
@@ -74,6 +75,7 @@ function StockIntelligence() {
   const [recipe, setRecipe] = useState<MenuRecipeDTO | null>(null);
   const [wasteOpen, setWasteOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [exporting, setExporting] = useState<{ only?: string[] } | null>(null);
   const canStore = can('inventory:manage');
 
   const [from, to] = period === 'custom' ? [custom.from, custom.to] : PERIODS[period].range();
@@ -167,7 +169,15 @@ function StockIntelligence() {
             <Button variant="secondary" size="sm" icon={<RefreshCw className="size-3.5" />} loading={refresh.isPending} onClick={() => refresh.mutate()}>
               Check now
             </Button>
-            <ExportMenu spec={exportSpec} disabled={!r} />
+            <ExportMenu
+              spec={exportSpec}
+              disabled={!r}
+              more={[
+                { label: 'Custom export…', hint: 'Choose reports, columns, grouping and file', icon: SI.SlidersHorizontal, onSelect: () => setExporting({}) },
+                { label: 'Current stock levels', hint: 'What is in the store now, with values', icon: SI.Boxes, onSelect: () => setExporting({ only: ['stock'] }) },
+                { label: 'Reorder list', hint: 'Items at or below their reorder level', icon: SI.ShoppingCart, onSelect: () => setExporting({ only: ['reorder'] }) },
+              ]}
+            />
             <Button variant="primary" size="sm" icon={<Printer className="size-3.5" />} loading={printing} disabled={!r} onClick={() => void print(true)}>
               Print report
             </Button>
@@ -235,6 +245,7 @@ function StockIntelligence() {
       <ItemDrawer itemId={openItem} from={from} to={to} onClose={() => setOpenItem(null)} onAsk={can('reports:read') ? ask : undefined} />
       <RecipeDialog item={recipe} stock={inv?.items ?? []} onClose={() => setRecipe(null)} />
       <WasteDialog open={wasteOpen} stock={inv?.items ?? []} onClose={() => setWasteOpen(false)} />
+      <StockExportDialog open={!!exporting} onClose={() => setExporting(null)} only={exporting?.only} from={from} to={to} dept={dept} canSeeInventory={canStore} />
     </div>
   );
 }

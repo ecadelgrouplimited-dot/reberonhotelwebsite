@@ -141,6 +141,15 @@ export const DOC_CSS = `
   table.rb-table .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   table.rb-table tfoot td { font-weight: 800; border-top: 2px solid ${BRAND_NAVY}; border-bottom: 0; padding-top: 7px; background: #fff; }
   .rb-count { margin: 0 0 6px; font-size: 9px; color: #64748b; }
+  table.rb-table tr.rb-group td { background: #fbf0e6 !important; color: ${BRAND_NAVY}; font-weight: 800; font-size: 10px; padding-top: 8px; border-bottom: 1px solid #f0d9c4; }
+  table.rb-table tr.rb-group td span { margin-left: 4px; font-weight: 600; color: #94a3b8; }
+  /* Totals print once, at the end (not at the foot of every page); headings stay with their rows. */
+  table.rb-table tfoot { display: table-row-group; }
+  table.rb-table tr.rb-group, table.rb-table tr.rb-subtotal { break-inside: avoid; break-after: avoid; }
+  table.rb-table tr.rb-subtotal td { font-weight: 700; background: #f1f5f9 !important; border-top: 1px solid #cbd5e1; }
+  .rb-h2 { margin: 0 0 2px; font-size: 13px; font-weight: 800; color: ${BRAND_NAVY}; }
+  .rb-part { margin-bottom: 14px; }
+  .rb-break { break-before: page; }
 `;
 
 function pageCss(brand: Brand, o: PrintOptions) {

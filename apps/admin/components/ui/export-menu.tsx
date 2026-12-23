@@ -21,9 +21,12 @@ export function ExportMenu({
   disabled,
   label = 'Export',
   size = 'sm',
+  more,
 }: {
   /** Built when chosen, so it always reflects the current filters. */
   spec: () => ExportSpec | null | undefined;
+  /** Extra choices above the formats, e.g. "Custom export…" */
+  more?: { label: string; hint: string; icon: typeof Sheet; onSelect: () => void }[];
   disabled?: boolean;
   label?: string;
   size?: 'sm' | 'md';
@@ -70,7 +73,26 @@ export function ExportMenu({
         <ChevronDown className="size-3 opacity-60" />
       </Button>
       {open && (
-        <div role="menu" className="absolute right-0 z-40 mt-1 w-60 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" className="absolute right-0 z-40 mt-1 w-64 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-lg">
+          {more?.map((o) => (
+            <button
+              key={o.label}
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                o.onSelect();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2"
+            >
+              <o.icon className="size-4 shrink-0 text-accent" />
+              <span>
+                <span className="block text-[12.5px] font-semibold">{o.label}</span>
+                <span className="block text-[11px] text-fg-muted">{o.hint}</span>
+              </span>
+            </button>
+          ))}
+          {more?.length ? <div className="mx-2 my-1 border-t border-line pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-fg-subtle">This view</div> : null}
           {OPTIONS.map((o) => (
             <button
               key={o.f}

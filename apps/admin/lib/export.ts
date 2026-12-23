@@ -20,12 +20,22 @@ export interface Column {
   /** Approximate width in characters (Excel). */
   width?: number;
 }
+/** A group of rows under its own heading, with an optional subtotal row. */
+export interface ExportSection {
+  title: string;
+  rows: Cell[][];
+  totals?: Cell[];
+}
 export interface ExportSpec {
   title: string;
+  /** Excel tab name (defaults to the title). */
+  sheetName?: string;
   subtitle?: string;
   meta?: [string, string][];
   columns: (Column | string)[];
   rows: Cell[][];
+  /** Rows grouped under headings with subtotals; when given, `rows` is ignored. */
+  sections?: ExportSection[];
   /** A final totals row (money cells allowed). */
   totals?: Cell[];
   /** File name without extension; defaults to hotel-title-date. */
@@ -33,6 +43,18 @@ export interface ExportSpec {
   orientation?: 'portrait' | 'landscape';
 }
 export type ExportFormat = 'xlsx' | 'xlsx-open' | 'csv' | 'pdf';
+/** Several reports in one file: an Excel tab each, one PDF with a part each, or a .zip of CSVs. */
+export interface ExportBook {
+  title: string;
+  subtitle?: string;
+  meta?: [string, string][];
+  filename?: string;
+  sheets: ExportSpec[];
+}
+
+/** Every data row, grouped or not. */
+const allRows = (s: ExportSpec) => (s.sections ? s.sections.flatMap((x) => x.rows) : s.rows);
+export const rowCount = (s: ExportSpec) => allRows(s).length;
 
 const isMoney = (v: Cell): v is MoneyCell => !!v && typeof v === 'object' && 'currency' in v;
 const cols = (s: ExportSpec): Column[] => s.columns.map((c) => (typeof c === 'string' ? { label: c } : c));
@@ -71,7 +93,11 @@ function download(blob: Blob, name: string, openNow = false) {
 
 /* ─────────────────────────── CSV ─────────────────────────── */
 
-function toCsv(s: ExportSpec) {
+function toCsv(spec: ExportSpec) {
+  // Grouped rows become plain rows with the group in a first column.
+  const s: ExportSpec = spec.sections
+    ? { ...spec, columns: [{ label: 'Group' }, ...spec.columns], rows: spec.sections.flatMap((x) => x.rows.map((r) => [x.title, ...r])), totals: spec.totals ? ['Total', ...spec.totals] : undefined, sections: undefined }
+    : spec;
   const c = cols(s);
   // A single-currency money column becomes plain numbers with the currency in its header.
   const currencyOf = c.map((_, i) => {
@@ -102,23 +128,24 @@ const colName = (i: number) => {
 };
 
 // Style indexes (see styles.xml below).
-const S = { text: 0, brand: 1, title: 2, muted: 3, head: 4, cell: 5, num: 6, ugx: 7, usd: 8, pct: 9, totText: 10, totNum: 11, totUgx: 12, totUsd: 13, money: 14, totMoney: 15 } as const;
+const S = { text: 0, brand: 1, title: 2, muted: 3, head: 4, cell: 5, num: 6, ugx: 7, usd: 8, pct: 9, totText: 10, totNum: 11, totUgx: 12, totUsd: 13, money: 14, totMoney: 15, section: 16 } as const;
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="4"><numFmt numFmtId="164" formatCode="&quot;UGX&quot; #,##0"/><numFmt numFmtId="165" formatCode="&quot;USD&quot; #,##0.00"/><numFmt numFmtId="166" formatCode="0.0&quot;%&quot;"/><numFmt numFmtId="167" formatCode="#,##0"/></numFmts>
-<fonts count="6">
+<fonts count="7">
 <font><sz val="10"/><name val="Calibri"/></font>
 <font><b/><sz val="15"/><color rgb="FF1A1E43"/><name val="Calibri"/></font>
 <font><b/><sz val="12"/><color rgb="FFD76E1B"/><name val="Calibri"/></font>
 <font><sz val="9"/><color rgb="FF64748B"/><name val="Calibri"/></font>
 <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
 <font><b/><sz val="10"/><name val="Calibri"/></font>
+<font><b/><sz val="11"/><color rgb="FF1A1E43"/><name val="Calibri"/></font>
 </fonts>
-<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1A1E43"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill></fills>
+<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1A1E43"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFBF0E6"/></patternFill></fill></fills>
 <borders count="3"><border/><border><bottom style="thin"><color rgb="FFE2E8F0"/></bottom></border><border><top style="medium"><color rgb="FF1A1E43"/></top></border></borders>
 <cellStyleXfs count="1"><xf/></cellStyleXfs>
-<cellXfs count="16">
+<cellXfs count="17">
 <xf/>
 <xf fontId="1" applyFont="1"/>
 <xf fontId="2" applyFont="1"/>
@@ -135,13 +162,14 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="165" fontId="5" fillId="3" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>
 <xf borderId="1" applyBorder="1"><alignment horizontal="right"/></xf>
 <xf fontId="5" fillId="3" borderId="2" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="right"/></xf>
+<xf fontId="6" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
 function sheetXml(brand: Brand, s: ExportSpec) {
   const c = cols(s);
-  const kinds = c.map((col, i) => kindOf(col, s.rows.map((r) => r[i])));
+  const kinds = c.map((col, i) => kindOf(col, allRows(s).map((r) => r[i])));
   const rows: string[] = [];
   let r = 0;
   const str = (ref: string, v: string, st: number) => `<c r="${ref}" t="inlineStr" s="${st}"><is><t xml:space="preserve">${xml(v)}</t></is></c>`;
@@ -181,13 +209,21 @@ function sheetXml(brand: Brand, s: ExportSpec) {
     });
     line(cells.join(''));
   };
-  s.rows.forEach((row) => write(row, false));
+  if (s.sections) {
+    for (const sec of s.sections) {
+      const at = r + 1;
+      line(c.map((_, i) => str(`${colName(i)}${at}`, i === 0 ? `${sec.title}  (${sec.rows.length})` : '', S.section)).join(''), 19);
+      sec.rows.forEach((row) => write(row, false));
+      if (sec.totals) write(sec.totals, true);
+      line('');
+    }
+  } else s.rows.forEach((row) => write(row, false));
   const lastData = r;
   if (s.totals) write(s.totals, true);
 
   const widths = c.map((col, i) => {
     if (col.width) return col.width;
-    const sample = [col.label, ...s.rows.slice(0, 300).map((row) => display(row[i]))];
+    const sample = [col.label, ...allRows(s).slice(0, 300).map((row) => display(row[i]))];
     return Math.min(48, Math.max(9, ...sample.map((t) => String(t).length + 2)));
   });
   const last = colName(c.length - 1);
@@ -199,7 +235,7 @@ function sheetXml(brand: Brand, s: ExportSpec) {
 <sheetFormatPr defaultRowHeight="15"/>
 <cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>
 <sheetData>${rows.join('')}</sheetData>
-${s.rows.length ? `<autoFilter ref="A${headRow}:${last}${lastData}"/>` : ''}
+${s.rows.length && !s.sections ? `<autoFilter ref="A${headRow}:${last}${lastData}"/>` : ''}
 <pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>
 <pageSetup paperSize="9" orientation="${s.orientation ?? (c.length > 7 ? 'landscape' : 'portrait')}" fitToWidth="1" fitToHeight="0"/>
 <headerFooter><oddFooter>&amp;L${xml(brand.name)} · ${xml(s.title)}&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>
@@ -221,7 +257,7 @@ const crc32 = (b: Uint8Array) => {
   for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]!) & 0xff]! ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 };
-function zip(files: [string, string][]): Blob {
+function zip(files: [string, string][], type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'): Blob {
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -258,17 +294,24 @@ function zip(files: [string, string][]): Blob {
   end.setUint16(10, files.length, true);
   end.setUint32(12, size, true);
   end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type });
 }
 
-function toXlsx(brand: Brand, s: ExportSpec) {
-  const sheet = s.title.replace(/[[\]:*?/\\]/g, ' ').slice(0, 31) || 'Sheet1';
+function toXlsx(brand: Brand, specs: ExportSpec | ExportSpec[], title?: string) {
+  const list = Array.isArray(specs) ? specs : [specs];
+  const used = new Set<string>();
+  const names = list.map((s) => {
+    const base = (s.sheetName ?? s.title).replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Sheet';
+    let n = base;
+    for (let k = 2; used.has(n.toLowerCase()); k++) n = `${base.slice(0, 27)} (${k})`;
+    used.add(n.toLowerCase());
+    return n;
+  });
+  const sheetIds = list.map((_, i) => i + 1);
   return zip([
     [
       '[Content_Types].xml',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetIds.map((n) => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`,
     ],
     [
       '_rels/.rels',
@@ -276,18 +319,18 @@ function toXlsx(brand: Brand, s: ExportSpec) {
     ],
     [
       'docProps/core.xml',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(s.title)}</dc:title><dc:creator>${xml(brand.name)}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString()}</dcterms:created></cp:coreProperties>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(title ?? list[0]!.title)}</dc:title><dc:creator>${xml(brand.name)}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString()}</dcterms:created></cp:coreProperties>`,
     ],
     [
       'xl/workbook.xml',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xml(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${xml(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`,
     ],
     [
       'xl/_rels/workbook.xml.rels',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheetIds.map((n) => `<Relationship Id="rId${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/>`).join('')}<Relationship Id="rId${list.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
     ],
     ['xl/styles.xml', STYLES],
-    ['xl/worksheets/sheet1.xml', sheetXml(brand, s)],
+    ...list.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(brand, s)] as [string, string]),
   ]);
 }
 
@@ -303,7 +346,7 @@ const paperText = (t: string) => {
 
 function toHtmlTable(s: ExportSpec) {
   const c = cols(s);
-  const kinds = c.map((col, i) => kindOf(col, s.rows.map((r) => r[i])));
+  const kinds = c.map((col, i) => kindOf(col, allRows(s).map((r) => r[i])));
   const right = (i: number) => (kinds[i] === 'money' || kinds[i] === 'number' || kinds[i] === 'percent' ? ' class="r"' : '');
   const fmt = (v: Cell, i: number) => (typeof v === 'number' && kinds[i] === 'percent' ? `${v}%` : typeof v === 'string' ? paperText(v) : display(v));
   const td = (v: Cell, i: number) => {
@@ -311,9 +354,16 @@ function toHtmlTable(s: ExportSpec) {
     const cls = right(i) ? ' class="r"' : t.length <= 24 && !/\s/.test(t) ? ' class="nw"' : /^\d{1,2} \w{3} \d{4}/.test(t) ? ' class="nw"' : '';
     return `<td${cls}>${escapeHtml(t)}</td>`;
   };
-  return `<p class="rb-count">${s.rows.length.toLocaleString('en-GB')} ${s.rows.length === 1 ? 'row' : 'rows'}</p>
+  const n = rowCount(s);
+  const row = (r: Cell[], cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${c.map((_, i) => td(r[i], i)).join('')}</tr>`;
+  const body = s.sections
+    ? s.sections
+        .map((x) => `<tr class="rb-group"><td colspan="${c.length}">${escapeHtml(x.title)} <span>${x.rows.length}</span></td></tr>${x.rows.map((r) => row(r)).join('')}${x.totals ? row(x.totals, 'rb-subtotal') : ''}`)
+        .join('')
+    : s.rows.map((r) => row(r)).join('');
+  return `<p class="rb-count">${n.toLocaleString('en-GB')} ${n === 1 ? 'row' : 'rows'}</p>
   <table class="rb-table"><thead><tr>${c.map((x, i) => `<th${right(i)}>${escapeHtml(x.label)}</th>`).join('')}</tr></thead>
-  <tbody>${s.rows.map((r) => `<tr>${c.map((_, i) => td(r[i], i)).join('')}</tr>`).join('')}</tbody>
+  <tbody>${body}</tbody>
   ${s.totals ? `<tfoot><tr>${c.map((_, i) => `<td${right(i)}>${escapeHtml(fmt(s.totals![i], i))}</td>`).join('')}</tr></tfoot>` : ''}</table>`;
 }
 
@@ -329,6 +379,31 @@ export async function exportData(format: ExportFormat, s: ExportSpec) {
     html: toHtmlTable(s),
     filename: name,
     orientation: s.orientation ?? (cols(s).length > 7 ? 'landscape' : 'portrait'),
+  });
+}
+
+/** Several reports in one go (see ExportBook). */
+export async function exportBook(format: ExportFormat, book: ExportBook) {
+  const sheets = book.sheets.filter((s) => rowCount(s) > 0);
+  if (!sheets.length) throw new Error('Nothing to export');
+  if (sheets.length === 1 && !book.meta) return exportData(format, { ...sheets[0]!, filename: book.filename ?? sheets[0]!.filename });
+  const brand = await Promise.race([loadBrand(), new Promise<Brand>((r) => setTimeout(() => r(brandNow()), 1500))]);
+  const name = book.filename ?? `${fileSlug(brand.name)}-${fileSlug(book.title)}-${today()}`;
+  if (format === 'csv') {
+    if (sheets.length === 1) return download(new Blob([toCsv(sheets[0]!)], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
+    return download(zip(sheets.map((s) => [`${fileSlug(s.sheetName ?? s.title)}.csv`, toCsv(s)]), 'application/zip'), `${name}.zip`);
+  }
+  if (format === 'xlsx' || format === 'xlsx-open') return download(toXlsx(brand, sheets.map((s) => ({ ...s, subtitle: s.subtitle ?? book.subtitle, meta: [...(book.meta ?? []), ...(s.meta ?? [])] })), book.title), `${name}.xlsx`, format === 'xlsx-open');
+  const wide = sheets.some((s) => cols(s).length > 7);
+  return printDocument({
+    title: book.title,
+    subtitle: book.subtitle,
+    meta: book.meta,
+    html: sheets
+      .map((s, i) => `<section class="rb-part${i ? ' rb-break' : ''}"><h2 class="rb-h2">${escapeHtml(s.title)}</h2>${s.subtitle ? `<p class="rb-count">${escapeHtml(s.subtitle)}</p>` : ''}${toHtmlTable(s)}</section>`)
+      .join(''),
+    filename: name,
+    orientation: wide ? 'landscape' : 'portrait',
   });
 }
 
