@@ -267,7 +267,7 @@ export type ConciergeCardDTO =
     };
 
 export const zConciergeIdentifyInput = z.object({
-  sessionId: z.string().min(1).max(128),
+  sessionId: z.string().min(16).max(128),
   guestName: z.string().min(1).max(120),
   phone: z.string().max(60).optional(),
   email: z.string().max(160).optional(),
@@ -276,7 +276,7 @@ export const zConciergeIdentifyInput = z.object({
 export type ConciergeIdentifyInput = z.infer<typeof zConciergeIdentifyInput>;
 
 export const zConciergeChatInput = z.object({
-  sessionId: z.string().min(1).max(128),
+  sessionId: z.string().min(16).max(128),
   message: z.string().min(1).max(2500),
   guestName: z.string().optional(),
   phone: z.string().optional(),

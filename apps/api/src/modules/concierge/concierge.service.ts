@@ -9,12 +9,20 @@ import type {
   ConciergeMessageDTO,
 } from '@reberon/contracts';
 import { DeepSeekChatMessage, DeepSeekClient } from './deepseek.client.js';
-import { ConciergeToolsService } from './concierge-tools.service.js';
+import { ConciergeToolsService, type ConciergeAccess } from './concierge-tools.service.js';
+
+/** Wrong code/contact pairs a session may try before it stops checking (the IP throttle still applies). */
+const MAX_FAILED_PROOFS = 6;
+const PHONE_IN_TEXT = /(?:\+|\b)\d[\d\s-]{7,16}\d\b/;
+const EMAIL_IN_TEXT = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 
 interface SessionState {
   id: string;
   identity?: ConciergeGuestIdentityDTO;
   dossier?: ConciergeGuestDossierDTO;
+  /** Bookings proven in this session; held only on the server (ADR-108). */
+  access: ConciergeAccess;
+  failedProofs: number;
   messages: DeepSeekChatMessage[];
   dtoMessages: ConciergeMessageDTO[];
   lastActive: number;
@@ -44,6 +52,8 @@ export class ConciergeService {
     if (!session) {
       session = {
         id: sessionId,
+        access: { codes: [] },
+        failedProofs: 0,
         messages: [],
         dtoMessages: [],
         lastActive: Date.now(),
@@ -54,9 +64,20 @@ export class ConciergeService {
     return session;
   }
 
+  /** Try to prove a booking for this session: its code plus the phone or email on it. */
+  private async prove(session: SessionState, code?: string, phone?: string, email?: string) {
+    const c = (code || '').trim().toUpperCase();
+    if (!c.startsWith('RB-') || session.access.codes.includes(c)) return;
+    if (!phone?.trim() && !email?.trim()) return;
+    if (session.failedProofs >= MAX_FAILED_PROOFS) return;
+    const ok = await this.tools.verifyReservationAccess(c, phone, email);
+    if (ok) this.tools.grant(session.access, ok);
+    else session.failedProofs++;
+  }
+
   async identifyGuest(input: ConciergeIdentifyInput): Promise<ConciergeGuestDossierDTO> {
     const session = this.getOrCreateSession(input.sessionId);
-    const mergedIdentity: ConciergeGuestIdentityDTO = {
+    const identity: ConciergeGuestIdentityDTO = {
       name: input.guestName.trim(),
       phone: input.phone !== undefined ? input.phone.trim() || undefined : session.identity?.phone,
       email: input.email !== undefined ? input.email.trim() || undefined : session.identity?.email,
@@ -64,41 +85,14 @@ export class ConciergeService {
         input.bookingCode !== undefined
           ? input.bookingCode.trim().toUpperCase() || undefined
           : session.identity?.bookingCode,
-      contactId: session.identity?.contactId,
       identifiedAt: new Date().toISOString(),
     };
+    await this.prove(session, identity.bookingCode, identity.phone, identity.email);
 
-    const dossier = await this.tools.buildGuestDossier(mergedIdentity, true);
+    const dossier = await this.tools.buildGuestDossier(identity, session.access);
     session.identity = dossier.identity;
     session.dossier = dossier;
-
     return dossier;
-  }
-
-  async getDossier(
-    sessionId: string,
-    query?: { name?: string; phone?: string; email?: string; code?: string },
-  ): Promise<ConciergeGuestDossierDTO | null> {
-    const session = this.sessions.get(sessionId);
-    if (query?.name || query?.phone || query?.email || query?.code) {
-      const identity: ConciergeGuestIdentityDTO = {
-        name: query.name || session?.identity?.name || 'Guest',
-        phone: query.phone || session?.identity?.phone,
-        email: query.email || session?.identity?.email,
-        bookingCode: query.code || session?.identity?.bookingCode,
-      };
-      const dossier = await this.tools.buildGuestDossier(identity);
-      if (session) {
-        session.identity = dossier.identity;
-        session.dossier = dossier;
-      }
-      return dossier;
-    }
-    if (session?.identity) {
-      session.dossier = await this.tools.buildGuestDossier(session.identity);
-      return session.dossier;
-    }
-    return null;
   }
 
   private buildSystemPrompt(
@@ -109,8 +103,14 @@ export class ConciergeService {
     const today = new Date().toISOString().slice(0, 10);
     const guestName = identity?.name || 'Guest';
 
-    let dossierContext = '';
-    if (dossier) {
+    let dossierContext = [
+      `### Guest privacy (absolute rule):`,
+      `- This chat is public. Nothing about any booking, receipt, balance, room or stay link may be shared until the guest is verified.`,
+      `- Verification = the booking code (RB-XXXXX) AND the phone number or email used when booking. A name is never enough, and neither is a code alone.`,
+      `- Never confirm or deny that a person, booking or document exists, and never guess codes, phones or emails.`,
+      `- The guest is ${identity?.isVerified ? 'VERIFIED for the bookings listed below only' : 'NOT verified'}.`,
+    ].join('\n');
+    if (dossier && dossier.reservations.length) {
       const resLines = dossier.reservations
         .slice(0, 4)
         .map((r) => `${r.code} (${r.status}: ${r.roomName}, ${r.arrival}→${r.departure}, Total ${r.total}, Balance ${r.balance})`)
@@ -119,9 +119,9 @@ export class ConciergeService {
         .slice(0, 5)
         .map((d) => `${d.kind} ${d.number} (${d.amount}, Check: ${d.checkCode})`)
         .join(' | ');
-      dossierContext = [
-        `### Active Guest Identity & Live PMS Dossier:`,
-        `- Speaking with: **${guestName}** (Phone: ${identity?.phone || 'Not provided'}, Email: ${identity?.email || 'Not provided'}, Verified: ${identity?.isVerified ? 'Yes' : 'New Guest'})`,
+      dossierContext += '\n' + [
+        `### Verified bookings in this chat:`,
+        `- Speaking with: **${guestName}**`,
         `- Active Reservations (${dossier.summary.reservationsCount}): ${resLines || 'None yet'}`,
         `- Official Documents (${dossier.summary.documentsCount}): ${docLines || 'None yet'}`,
         `- Recent System Activities Count: ${dossier.summary.activitiesCount}`,
@@ -136,7 +136,7 @@ export class ConciergeService {
       `### STRICT STYLE RULES — ACTION-BASED, ZERO "BLUR-BLUR":`,
       `- NO LONG PARAGRAPHS OR FLUFF: Keep text responses ultra-compact (1 to 3 crisp sentences max, or a clean Markdown table/bullet list).`,
       `- LET CARDS DO THE WORK: When you invoke a tool, the UI renders an interactive Action Card with photos, prices, receipts, and buttons. Do NOT repeat everything already on the card in long prose.`,
-      `- PERSONALIZED: Address ${guestName} by name naturally. Never ask for their name or phone again if already in their Active Guest Identity.`,
+      `- PERSONALIZED: Address ${guestName} by name naturally.`,
       `- IDENTITY: Never name the AI vendor or model behind you. You are Sipi Concierge, powered by Reberon Intelligence, built for Reberon Hotel.`,
       ``,
       `### Deep Links & Tables:`,
@@ -149,11 +149,10 @@ export class ConciergeService {
       `  <!--FOLLOW_UPS: ["🧾 My Receipts & Invoices", "📋 My Recent Activity", "🔒 Hold Elgon View King", "🥾 Sipi Falls Guide"]-->`,
       ``,
       `### Full-System Autonomous Tools (Always call the matching tool immediately):`,
-      `- "get_my_recent_activity": Check the guest's bookings, POS dining orders, gym check-ins, requests, waitlist, and recent actions across Reberon Hotel.`,
-      `- "get_my_receipts_and_invoices": Fetch all official receipts (RCT-...), tax invoices (INV-...), refund notes (RFD-...), and quotations (QUO-...) with printable A4/80mm links.`,
-      `- "verify_hotel_document": Verify any receipt, invoice, or quotation by number (RCT-..., INV-..., QUO-...).`,
-      `- "lookup_reservation": Check any booking by code (RB-XXXXX), phone, email, or active guest identity.`,
-      `- "submit_guest_request": Log a live PMS request for an active stay (LATE_CHECKOUT, GUIDE, TRANSFER, EXTRA, ADD_NIGHT, OTHER).`,
+      `- "lookup_reservation": Open the guest's booking. Pass the booking code plus the phone or email the guest gave; it opens only when they match the booking.`,
+      `- "get_my_receipts_and_invoices" / "get_my_recent_activity": Documents and activity of the verified booking(s) only.`,
+      `- "verify_hotel_document": Check a receipt, invoice or quotation by its number AND the check code printed on it.`,
+      `- "submit_guest_request": Log a request on a verified booking (LATE_CHECKOUT, GUIDE, TRANSFER, EXTRA, ADD_NIGHT, OTHER).`,
       `- "check_room_availability": Check live suite availability & rates for dates.`,
       `- "get_room_details": Inspect a specific suite's floor plan, photos, and specs.`,
       `- "calculate_quote": Calculate exact stay total & 30% deposit.`,
@@ -173,15 +172,20 @@ export class ConciergeService {
     const codeMatch = input.message.match(/\b(RB-[A-Z0-9]{4,8}|(?:RCT|INV|RFD|QUO)-\d{4}-\d{4,6})\b/i);
     const detectedCode = codeMatch ? codeMatch[1]!.toUpperCase() : undefined;
 
-    if (input.guestName || input.phone || input.email || input.bookingCode || detectedCode) {
+    const typedPhone = input.message.match(PHONE_IN_TEXT)?.[0];
+    const typedEmail = input.message.match(EMAIL_IN_TEXT)?.[0];
+    const rbCode = detectedCode?.startsWith('RB-') ? detectedCode : undefined;
+
+    if (input.guestName || input.phone || input.email || input.bookingCode || rbCode || typedPhone || typedEmail) {
       session.identity = {
         name: input.guestName || session.identity?.name || 'Guest',
-        phone: input.phone || session.identity?.phone,
-        email: input.email || session.identity?.email,
-        bookingCode: input.bookingCode || detectedCode || session.identity?.bookingCode,
+        phone: typedPhone || input.phone || session.identity?.phone,
+        email: typedEmail || input.email || session.identity?.email,
+        bookingCode: (rbCode || input.bookingCode || session.identity?.bookingCode)?.toUpperCase(),
         identifiedAt: session.identity?.identifiedAt || new Date().toISOString(),
       };
-      session.dossier = await this.tools.buildGuestDossier(session.identity);
+      await this.prove(session, session.identity.bookingCode, session.identity.phone, session.identity.email);
+      session.dossier = await this.tools.buildGuestDossier(session.identity, session.access);
       session.identity = session.dossier.identity;
     }
 
@@ -208,7 +212,7 @@ export class ConciergeService {
 
     if (!isConfigured) {
       // Smart deterministic tool execution when LLM key is not configured
-      const auto = await this.executeDeterministicIntent(input.message, session.identity);
+      const auto = await this.executeDeterministicIntent(input.message, session.identity, session.access);
       if (auto.card) cards.push(auto.card);
       finalAssistantReply = auto.reply;
     } else {
@@ -244,6 +248,7 @@ export class ConciergeService {
                 args,
               },
               session.identity,
+              session.access,
             );
 
             if (result.card) {
@@ -277,7 +282,8 @@ export class ConciergeService {
       session.identity &&
       cards.some((c) => c.type === 'reservation' || c.type === 'guest_request' || c.type === 'waitlist')
     ) {
-      session.dossier = await this.tools.buildGuestDossier(session.identity);
+      session.dossier = await this.tools.buildGuestDossier(session.identity, session.access);
+      session.identity = session.dossier.identity;
     }
 
     // Extract dynamic follow-up choices if provided in HTML comment tag
@@ -321,26 +327,31 @@ export class ConciergeService {
   /** Fast deterministic tool router when LLM key is absent or for direct commands */
   private async executeDeterministicIntent(
     msg: string,
-    identity?: ConciergeGuestIdentityDTO,
+    identity: ConciergeGuestIdentityDTO | undefined,
+    access: ConciergeAccess,
   ): Promise<{ reply: string; card?: ConciergeCardDTO }> {
     const lower = msg.toLowerCase();
     const name = identity?.name || 'Guest';
 
     if (lower.includes('receipt') || lower.includes('invoice') || lower.includes('document') || lower.includes('bill')) {
-      const res = await this.tools.executeTool({ id: 'det-doc', name: 'get_my_receipts_and_invoices', args: {} }, identity);
+      const res = await this.tools.executeTool({ id: 'det-doc', name: 'get_my_receipts_and_invoices', args: {} }, identity, access);
       const count = res.card && res.card.type === 'documents' ? res.card.documents.length : 0;
       return {
         reply: count
           ? `${name}, I found **${count} official document(s)** (receipts, invoices, or quotations) linked to your profile. Click any document below to view or print in A4 or 80mm thermal format.`
-          : `${name}, no issued receipts or invoices were found under your current profile yet. Provide a booking code (\`RB-XXXXX\`) or document number (\`RCT-...\`) to pull it up immediately.`,
+          : access.codes.length
+            ? `${name}, no receipts or invoices have been issued on your booking yet.`
+            : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
 
     if (lower.includes('recent') || lower.includes('activity') || lower.includes('activities') || lower.includes('history') || lower.includes('dossier')) {
-      const res = await this.tools.executeTool({ id: 'det-act', name: 'get_my_recent_activity', args: {} }, identity);
+      const res = await this.tools.executeTool({ id: 'det-act', name: 'get_my_recent_activity', args: {} }, identity, access);
       return {
-        reply: `Here is your live Reberon Hotel activity ledger, **${name}** — covering your reservations, official documents, POS orders, and concierge requests.`,
+        reply: res.card
+          ? `Here is the activity on your booking, **${name}**: your stay, documents, orders and requests.`
+          : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
@@ -348,11 +359,18 @@ export class ConciergeService {
     if (lower.includes('verify') || /(?:rct|inv|rfd|quo)-\d{4}-\d+/i.test(msg)) {
       const numMatch = msg.match(/((?:RCT|INV|RFD|QUO)-\d{4}-\d+)/i);
       const res = await this.tools.executeTool(
-        { id: 'det-ver', name: 'verify_hotel_document', args: { number: numMatch?.[1] || '' } },
+        {
+          id: 'det-ver',
+          name: 'verify_hotel_document',
+          args: { number: numMatch?.[1] || '', checkCode: msg.match(/\b([A-Z0-9]{4}-?[A-Z0-9]{4})\b/i)?.[1] || '' },
+        },
         identity,
+        access,
       );
       return {
-        reply: `Document verification result for **${numMatch?.[1]?.toUpperCase() || 'requested document'}**:`,
+        reply: res.card
+          ? `Document verification result for **${numMatch?.[1]?.toUpperCase() || 'requested document'}**:`
+          : `To verify a document I need its number and the 8-character check code printed on it (e.g. \`AB12-CD34\`).`,
         card: res.card,
       };
     }
@@ -362,17 +380,18 @@ export class ConciergeService {
       const res = await this.tools.executeTool(
         { id: 'det-lkp', name: 'lookup_reservation', args: { code: codeMatch?.[1] || identity?.bookingCode } },
         identity,
+        access,
       );
       return {
         reply: res.card
           ? `${name}, here is your live reservation status and financial summary from the Reberon PMS.`
-          : `I could not locate a booking under that reference, ${name}. Share your \`RB-XXXXX\` code or phone number to look it up.`,
+          : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
 
     if (lower.includes('dining') || lower.includes('trout') || lower.includes('menu') || lower.includes('food') || lower.includes('coffee')) {
-      const res = await this.tools.executeTool({ id: 'det-din', name: 'get_dining_and_dietary', args: {} }, identity);
+      const res = await this.tools.executeTool({ id: 'det-din', name: 'get_dining_and_dietary', args: {} }, identity, access);
       return {
         reply: `${name}, here are the live Highland Restaurant & Coffee Terrace specials and POS menu highlights:`,
         card: res.card,
@@ -383,6 +402,7 @@ export class ConciergeService {
       const res = await this.tools.executeTool(
         { id: 'det-trn', name: 'request_airport_transfer', args: { pickupLocation: 'Entebbe Airport (EBB)' } },
         identity,
+        access,
       );
       return {
         reply: `${name}, I have prepared your private 4x4 sanctuary transfer details and logged the request for the Front Desk.`,
@@ -394,6 +414,7 @@ export class ConciergeService {
       const res = await this.tools.executeTool(
         { id: 'det-actv', name: 'get_local_activities', args: { activity: 'sipi_falls' } },
         identity,
+        access,
       );
       return {
         reply: `${name}, here is the Sipi Falls & Mount Elgon trail guide arranged from our 1,900 m ridge:`,
@@ -402,7 +423,7 @@ export class ConciergeService {
     }
 
     if (lower.includes('weather') || lower.includes('pack') || lower.includes('direction') || lower.includes('drive')) {
-      const res = await this.tools.executeTool({ id: 'det-wth', name: 'get_weather_and_packing_guide', args: {} }, identity);
+      const res = await this.tools.executeTool({ id: 'det-wth', name: 'get_weather_and_packing_guide', args: {} }, identity, access);
       return {
         reply: `${name}, here is the 1,900 m altitude weather forecast, packing checklist, and highway status:`,
         card: res.card,
@@ -415,6 +436,7 @@ export class ConciergeService {
     const res = await this.tools.executeTool(
       { id: 'det-avl', name: 'check_room_availability', args: { arrival: d1, departure: d2 } },
       identity,
+      access,
     );
     return {
       reply: `${name}, all 4 mountain-facing suites are available for instant 48-hour hold (${d1} → ${d2}). Select a suite or action below:`,
@@ -488,19 +510,6 @@ export class ConciergeService {
     actions.add('Check suite availability');
 
     return Array.from(actions).slice(0, 4);
-  }
-
-  getSessionHistory(sessionId: string): {
-    messages: ConciergeMessageDTO[];
-    identity?: ConciergeGuestIdentityDTO;
-    dossier?: ConciergeGuestDossierDTO;
-  } {
-    const s = this.sessions.get(sessionId);
-    return {
-      messages: s?.dtoMessages ?? [],
-      identity: s?.identity,
-      dossier: s?.dossier,
-    };
   }
 
   clearSession(sessionId: string): boolean {

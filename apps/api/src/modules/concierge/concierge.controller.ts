@@ -6,7 +6,6 @@ import {
   HttpCode,
   Param,
   Post,
-  Query,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import {
@@ -49,19 +48,6 @@ export class ConciergeController {
     return this.concierge.identifyGuest(body);
   }
 
-  @Get('dossier/:sessionId')
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async getDossier(
-    @Param('sessionId') sessionId: string,
-    @Query('name') name?: string,
-    @Query('phone') phone?: string,
-    @Query('email') email?: string,
-    @Query('code') code?: string,
-  ) {
-    const dossier = await this.concierge.getDossier(sessionId, { name, phone, email, code });
-    return { sessionId, dossier };
-  }
-
   @Post('chat')
   @HttpCode(200)
   @Throttle({ default: { limit: 25, ttl: 60_000 } })
@@ -69,17 +55,6 @@ export class ConciergeController {
     @Body(new ZodPipe(zConciergeChatInput)) body: ConciergeChatInput,
   ): Promise<ConciergeChatResponseDTO> {
     return this.concierge.chat(body);
-  }
-
-  @Get('session/:sessionId')
-  async getSession(@Param('sessionId') sessionId: string) {
-    const state = this.concierge.getSessionHistory(sessionId);
-    return {
-      sessionId,
-      messages: state.messages,
-      identity: state.identity,
-      dossier: state.dossier,
-    };
   }
 
   @Delete('session/:sessionId')

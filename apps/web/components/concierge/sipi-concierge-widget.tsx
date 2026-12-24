@@ -59,6 +59,12 @@ import { preferenceStore } from '@/lib/consent';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const IDENTITY_STORAGE_KEY = 'reberon_concierge_identity_v2';
+/** Unguessable: a session holds the bookings its visitor has proven. */
+const newSessionId = () => {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return 'cs_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
 
 const QUICK_ACTIONS = [
   { id: 'activity', label: 'My Activity', icon: Activity, prompt: 'Check my most recent actions, bookings, and activities with Reberon Hotel.' },
@@ -290,7 +296,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
       sid = sessionStorage.getItem('reberon_concierge_sid') || '';
     } catch {}
     if (!sid) {
-      sid = 'cs_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now().toString(36);
+      sid = newSessionId();
       try {
         sessionStorage.setItem('reberon_concierge_sid', sid);
       } catch {}
@@ -560,7 +566,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
   };
 
   const resetChat = () => {
-    const newSid = 'cs_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now().toString(36);
+    const newSid = newSessionId();
     try {
       sessionStorage.setItem('reberon_concierge_sid', newSid);
     } catch {}
@@ -882,13 +888,13 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-fg-muted mb-1">
-                        Booking / Receipt Code <span className="text-[10px]">(optional)</span>
+                        Booking Code <span className="text-[10px]">(with your phone or email, opens your booking)</span>
                       </label>
                       <input
                         type="text"
                         value={idForm.bookingCode}
                         onChange={(e) => setIdForm({ ...idForm, bookingCode: e.target.value.toUpperCase() })}
-                        placeholder="RB-XXXXX or RCT-..."
+                        placeholder="RB-XXXXX"
                         className="w-full rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs uppercase text-fg placeholder:text-fg-muted/60 focus:border-amber-500 focus:outline-none"
                       />
                     </div>
@@ -1126,13 +1132,14 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                           <span className="font-serif text-sm font-bold text-fg">{identity.name}</span>
                           {identity.isVerified && (
                             <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.2 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400">
-                              Verified Profile
+                              Booking verified
                             </span>
                           )}
                         </div>
                         <p className="text-[11px] text-fg-muted">
-                          {[identity.phone, identity.email, identity.bookingCode].filter(Boolean).join(' · ') ||
-                            'Add your phone or booking code to link more hotel records'}
+                          {identity.isVerified
+                            ? [identity.phone, identity.email, identity.bookingCode].filter(Boolean).join(' · ')
+                            : 'To see your booking and receipts, add your booking code (RB-XXXXX) and the phone or email you booked with.'}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">

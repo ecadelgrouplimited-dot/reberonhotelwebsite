@@ -1867,3 +1867,52 @@ describe('the guest menu and its QR codes (ADR-106)', () => {
     }
   });
 });
+
+describe('the public concierge shows a booking only to whoever proves it (ADR-108)', () => {
+  test('a name opens nothing; code plus the booking phone or email opens that booking only', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    const list = (await owner.get('/admin/reservations')).body.data as { code: string; guest: { name: string; phone: string | null } }[];
+    const r = list.find((x) => x.guest.phone && x.guest.phone.replace(/\D/g, '').length >= 9 && !x.guest.phone.endsWith('760512691'));
+    assert.ok(r, 'a seeded booking with a phone');
+    const pub = new Client();
+    const sid = (n: string) => `cs_test_${n}_${Date.now().toString(36)}_padpad`;
+    const empty = (d: { reservations: unknown[]; documents: unknown[]; recentActivities: unknown[]; identity: { isVerified?: boolean } }) =>
+      d.reservations.length === 0 && d.documents.length === 0 && d.recentActivities.length === 0 && !d.identity.isVerified;
+    const firstName = r.guest.name.split(' ')[0]!;
+
+    // A name, or part of one, opens nothing
+    let res = await pub.post('/public/concierge/identify', { sessionId: sid('a'), guestName: firstName.slice(0, 4) });
+    assert.equal(res.status, 200);
+    assert.ok(empty(res.body), 'part of a name returns no booking, receipt or activity');
+    res = await pub.post('/public/concierge/identify', { sessionId: sid('b'), guestName: r.guest.name, phone: r.guest.phone });
+    assert.ok(empty(res.body), 'name and phone without the code open nothing');
+    res = await pub.post('/public/concierge/identify', { sessionId: sid('c'), guestName: 'x', bookingCode: r.code, phone: '0700000001' });
+    assert.ok(empty(res.body), 'the code with the wrong phone opens nothing');
+
+    // The code alone in chat gets the privacy answer, no card, no stay link
+    res = await pub.post('/public/concierge/chat', { sessionId: sid('d'), message: `check my booking ${r.code}` });
+    assert.equal(res.status, 200);
+    assert.ok(!res.body.cards?.length, 'no card for a bare code');
+    assert.ok(!JSON.stringify(res.body).includes('/stay?code='), 'no stay link');
+
+    // Code plus the phone on the booking opens it, and only it
+    const digits = r.guest.phone!.replace(/\D/g, '');
+    const local = `0${digits.slice(-9)}`;
+    const s = sid('e');
+    res = await pub.post('/public/concierge/identify', { sessionId: s, guestName: 'Someone Else', bookingCode: r.code.toLowerCase(), phone: local });
+    assert.equal(res.body.identity.isVerified, true);
+    assert.deepEqual(res.body.reservations.map((x: { code: string }) => x.code), [r.code]);
+    res = await pub.post('/public/concierge/chat', { sessionId: s, message: 'my booking' });
+    assert.equal(res.body.cards?.[0]?.code, r.code, 'the verified session can open its booking');
+
+    // The concierge never rewrites the guest's contact
+    const after = (await owner.get('/admin/reservations')).body.data.find((x: { code: string }) => x.code === r.code);
+    assert.equal(after.guest.name, r.guest.name, 'contact name untouched');
+
+    // The old lookups are gone, and a document needs its check code
+    assert.equal((await pub.get(`/public/concierge/dossier/${s}?name=${encodeURIComponent(firstName)}`)).status, 404);
+    assert.equal((await pub.get(`/public/concierge/session/${s}`)).status, 404);
+    res = await pub.post('/public/concierge/chat', { sessionId: sid('f'), message: 'verify RCT-2026-00001' });
+    assert.ok(!res.body.cards?.length, 'no document card without the check code');
+  });
+});

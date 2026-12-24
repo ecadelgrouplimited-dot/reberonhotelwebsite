@@ -9,7 +9,7 @@ import type {
   ConciergeGuestIdentityDTO,
   LText,
 } from '@reberon/contracts';
-import { normalizePhone, referenceCode } from '@reberon/utils';
+import { referenceCode } from '@reberon/utils';
 import { PrismaService } from '../../common/prisma.service.js';
 import { PricingService } from '../booking/pricing.service.js';
 import { BookingService } from '../booking/booking.service.js';
@@ -40,6 +40,31 @@ function roomTypeWhere(raw: string) {
   };
 }
 
+/** Booking codes this concierge session has proven (code + the phone or email on the booking). */
+export interface ConciergeAccess {
+  codes: string[];
+}
+
+/** The hotel's own line, used as a stand-in phone on concierge holds made without one: never proof. */
+const HOTEL_LINE_DIGITS = '760512691';
+const lastDigits = (v: string | null | undefined) => (v || '').replace(/\D/g, '').slice(-9);
+
+/** True when the visitor's phone or email is the one held on the booking's contact. */
+export function contactMatches(
+  contact: { phone: string | null; email: string | null },
+  phone?: string,
+  email?: string,
+): boolean {
+  const claimed = lastDigits(phone);
+  const held = lastDigits(contact.phone);
+  if (claimed.length === 9 && held.length === 9 && claimed === held && held !== HOTEL_LINE_DIGITS) return true;
+  const e = (email || '').trim().toLowerCase();
+  const heldEmail = (contact.email || '').trim().toLowerCase();
+  // Placeholder addresses (guest@…, …@guest.reberonhotel.com) are made up from the name, so they prove nothing.
+  const placeholder = (s: string) => s.startsWith('guest@') || s.endsWith('@guest.reberonhotel.com');
+  return !!e && e.includes('@') && e === heldEmail && !placeholder(heldEmail);
+}
+
 export interface ToolExecutionResult {
   toolCallId: string;
   name: string;
@@ -59,141 +84,46 @@ export class ConciergeToolsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  /* ── Build Complete Real-Time Guest Dossier Across Entire System ── */
-  async buildGuestDossier(identity: ConciergeGuestIdentityDTO, syncContact = false): Promise<ConciergeGuestDossierDTO> {
-    const cleanName = (identity.name || '').trim();
-    const cleanPhone = (identity.phone || '').trim();
-    const cleanEmail = (identity.email || '').trim().toLowerCase();
-    const cleanCode = (identity.bookingCode || '').trim().toUpperCase();
+  /* ── Guest verification ──
+   * The concierge is public, so nothing a visitor merely states (a name, a phone, an email)
+   * opens any record. A booking is opened only by its code together with the phone or email
+   * held on that booking; the proven codes live on the server-side session (ADR-108). */
+  async verifyReservationAccess(rawCode: string, phone?: string, email?: string): Promise<string | null> {
+    const code = (rawCode || '').trim().toUpperCase();
+    if (!/^RB-[A-Z0-9]{4,8}$/.test(code)) return null;
+    const r = await this.prisma.reservation.findUnique({
+      where: { code },
+      select: { code: true, contact: { select: { phone: true, email: true } } },
+    });
+    if (!r) return null;
+    return contactMatches(r.contact, phone, email) ? r.code : null;
+  }
 
+  /** Records the codes this session has proven, in place. */
+  grant(access: ConciergeAccess, code: string) {
+    if (!access.codes.includes(code)) access.codes.push(code);
+  }
+
+  /* ── Dossier: only bookings this session has proven ── */
+  async buildGuestDossier(identity: ConciergeGuestIdentityDTO, access?: ConciergeAccess): Promise<ConciergeGuestDossierDTO> {
+    const codes = access?.codes ?? [];
     const webBase = env.WEB_URL || 'https://reberonhotel.com';
-    const apiBase = env.API_URL || 'https://reberonhotel.com/api';
 
-    // 1. Find matching Contacts
-    const contactOr: Record<string, unknown>[] = [];
-    if (identity.contactId && isUuid(identity.contactId)) {
-      contactOr.push({ id: identity.contactId });
-    }
-    if (cleanPhone && cleanPhone.length >= 6) {
-      const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-8);
-      if (phoneDigits.length >= 6) {
-        contactOr.push({ phone: { contains: phoneDigits } });
-      }
-    }
-    if (cleanEmail && cleanEmail.includes('@') && !cleanEmail.startsWith('guest@')) {
-      contactOr.push({ email: { equals: cleanEmail, mode: 'insensitive' } });
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      contactOr.push({ name: { equals: cleanName, mode: 'insensitive' } });
-    }
-
-    const contacts = contactOr.length
-      ? await this.prisma.contact.findMany({
-          where: { OR: contactOr },
-          orderBy: { updatedAt: 'desc' },
-          take: 10,
-        })
-      : [];
-
-    const contactIds = contacts.map((c) => c.id);
-
-    // 2. Find Reservations
-    const resOr: Record<string, unknown>[] = [];
-    if (contactIds.length) resOr.push({ contactId: { in: contactIds } });
-    if (cleanCode && cleanCode.startsWith('RB-')) resOr.push({ code: cleanCode });
-    if (cleanPhone && cleanPhone.length >= 6) {
-      const phoneDigits = cleanPhone.replace(/\D/g, '').slice(-8);
-      if (phoneDigits.length >= 6) {
-        resOr.push({ contact: { phone: { contains: phoneDigits } } });
-      }
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      resOr.push({ contact: { name: { contains: cleanName, mode: 'insensitive' } } });
-    }
-
-    const dbReservations = resOr.length
+    const dbReservations = codes.length
       ? await this.prisma.reservation.findMany({
-          where: { OR: resOr },
+          where: { code: { in: codes } },
           include: { contact: true, rooms: true, requests: true },
           orderBy: { createdAt: 'desc' },
-          take: 15,
         })
       : [];
-
-    // Resolve primaryContact from explicit contactId, matching reservation code, or top matched contact
-    const codeReservation = cleanCode ? dbReservations.find((r) => r.code === cleanCode) : undefined;
-    let primaryContact =
-      (identity.contactId ? contacts.find((c) => c.id === identity.contactId) : undefined) ||
-      codeReservation?.contact ||
-      contacts[0] ||
-      dbReservations[0]?.contact;
-
-    if (primaryContact && !contactIds.includes(primaryContact.id)) {
-      contactIds.push(primaryContact.id);
-    }
-
-    // 2b. Synchronize / Update Guest Contact in Database when user updates profile or replaces placeholder "Guest"
-    const isRealUserName = Boolean(cleanName && cleanName.length >= 2 && cleanName.toLowerCase() !== 'guest');
-    const isRealUserEmail = Boolean(cleanEmail && cleanEmail.includes('@') && !cleanEmail.startsWith('guest@'));
-    const normPhone = cleanPhone && cleanPhone.length >= 6 ? normalizePhone(cleanPhone) || cleanPhone : undefined;
-
-    if (primaryContact) {
-      const dbIsPlaceholderName = !primaryContact.name || primaryContact.name.trim().toLowerCase() === 'guest';
-      const dbIsPlaceholderEmail = !primaryContact.email || primaryContact.email.toLowerCase().startsWith('guest@');
-
-      if (syncContact || dbIsPlaceholderName || dbIsPlaceholderEmail) {
-        const contactPatch: { name?: string; phone?: string; email?: string } = {};
-        if (isRealUserName && (syncContact || dbIsPlaceholderName) && cleanName !== primaryContact.name) {
-          contactPatch.name = cleanName;
-        }
-        if (normPhone && (syncContact || !primaryContact.phone) && normPhone !== primaryContact.phone) {
-          contactPatch.phone = normPhone;
-        }
-        if (isRealUserEmail && (syncContact || dbIsPlaceholderEmail) && cleanEmail !== primaryContact.email) {
-          contactPatch.email = cleanEmail;
-        }
-
-        if (Object.keys(contactPatch).length > 0) {
-          try {
-            primaryContact = await this.prisma.contact.update({
-              where: { id: primaryContact.id },
-              data: contactPatch,
-            });
-            for (const r of dbReservations) {
-              if (r.contactId === primaryContact.id) {
-                r.contact = primaryContact;
-              }
-            }
-          } catch (err) {
-            this.log.warn(
-              `Could not update contact ${primaryContact.id}: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
-        }
-      }
-    } else if (syncContact && isRealUserName && (normPhone || isRealUserEmail)) {
-      try {
-        primaryContact = await this.prisma.contact.create({
-          data: {
-            name: cleanName,
-            phone: normPhone ?? null,
-            email: isRealUserEmail ? cleanEmail : null,
-          },
-        });
-        contactIds.push(primaryContact.id);
-      } catch (err) {
-        this.log.warn(`Could not create contact for ${cleanName}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
 
     const roomTypeIds = Array.from(new Set(dbReservations.flatMap((r) => r.rooms.map((rm) => rm.roomTypeId))));
     const roomTypesMap = new Map(
-      (
-        await this.prisma.roomType.findMany({
-          where: { id: { in: roomTypeIds } },
-          select: { id: true, name: true },
-        })
-      ).map((rt) => [rt.id, tr(rt.name)]),
+      roomTypeIds.length
+        ? (
+            await this.prisma.roomType.findMany({ where: { id: { in: roomTypeIds } }, select: { id: true, name: true } })
+          ).map((rt) => [rt.id, tr(rt.name)])
+        : [],
     );
 
     const reservations = dbReservations.map((r) => {
@@ -226,86 +156,33 @@ export class ConciergeToolsService {
     const reservationIds = dbReservations.map((r) => r.id);
     const resCodeById = new Map(dbReservations.map((r) => [r.id, r.code]));
 
-    // 3. Find Issued Documents (Receipts, Invoices, Refund Notes)
-    const docOr: Record<string, unknown>[] = [];
-    if (reservationIds.length) docOr.push({ reservationId: { in: reservationIds } });
-    if (cleanCode && (cleanCode.startsWith('RCT-') || cleanCode.startsWith('INV-') || cleanCode.startsWith('RFD-'))) {
-      docOr.push({ number: cleanCode });
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      docOr.push({ issuedTo: { path: ['name'], string_contains: cleanName } });
-    }
-    if (cleanPhone && cleanPhone.length >= 6) {
-      docOr.push({ issuedTo: { path: ['phone'], string_contains: cleanPhone.slice(-8) } });
-    }
-
-    const dbDocs = docOr.length
+    const dbDocs = reservationIds.length
       ? await this.prisma.issuedDocument.findMany({
-          where: { OR: docOr },
+          where: { reservationId: { in: reservationIds } },
           orderBy: { issuedAt: 'desc' },
           take: 25,
         })
       : [];
 
-    // Also find Quotations
-    const quoOr: Record<string, unknown>[] = [];
-    if (cleanCode && cleanCode.startsWith('QUO-')) quoOr.push({ number: cleanCode });
-    if (cleanPhone && cleanPhone.length >= 6) {
-      quoOr.push({ clientPhone: { contains: cleanPhone.replace(/\D/g, '').slice(-8) } });
-    }
-    if (cleanEmail && cleanEmail.includes('@')) {
-      quoOr.push({ clientEmail: { equals: cleanEmail, mode: 'insensitive' } });
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      quoOr.push({ clientName: { contains: cleanName, mode: 'insensitive' } });
-    }
+    const documents: ConciergeDocumentItemDTO[] = dbDocs.map((d) => {
+      const check = this.documents.checkCode(d.number);
+      const resCode = resCodeById.get(d.reservationId!)!;
+      return {
+        id: d.id,
+        kind: d.kind as 'RECEIPT' | 'INVOICE' | 'REFUND',
+        number: d.number,
+        amount: `${Number(d.amountMinor).toLocaleString()} ${d.currency}`,
+        currency: d.currency,
+        issuedAt: d.issuedAt.toISOString(),
+        checkCode: check,
+        reservationCode: resCode,
+        status: d.voidedAt ? 'VOIDED' : 'VALID',
+        printUrl: this.documents.publicUrl(d, resCode),
+        verifyUrl: `${webBase}/verify?number=${encodeURIComponent(d.number)}&check=${encodeURIComponent(check)}`,
+      };
+    });
 
-    const dbQuotations = quoOr.length
-      ? await this.prisma.quotation.findMany({
-          where: { OR: quoOr },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        })
-      : [];
-
-    const documents: ConciergeDocumentItemDTO[] = [
-      ...dbDocs.map((d) => {
-        const check = this.documents.checkCode(d.number);
-        const resCode = d.reservationId ? resCodeById.get(d.reservationId) : undefined;
-        const printUrl = resCode
-          ? this.documents.publicUrl(d, resCode)
-          : `${apiBase}/v1/public/documents/${d.id}?check=${encodeURIComponent(check)}`;
-        return {
-          id: d.id,
-          kind: d.kind as 'RECEIPT' | 'INVOICE' | 'REFUND',
-          number: d.number,
-          amount: `${Number(d.amountMinor).toLocaleString()} ${d.currency}`,
-          currency: d.currency,
-          issuedAt: d.issuedAt.toISOString(),
-          checkCode: check,
-          reservationCode: resCode,
-          status: d.voidedAt ? 'VOIDED' : 'VALID',
-          printUrl,
-          verifyUrl: `${webBase}/verify?number=${encodeURIComponent(d.number)}&check=${encodeURIComponent(check)}`,
-        };
-      }),
-      ...dbQuotations.map((q) => ({
-        id: q.id,
-        kind: 'QUOTATION' as const,
-        number: q.number,
-        amount: `${Number(q.totalMinor).toLocaleString()} ${q.currency}`,
-        currency: q.currency,
-        issuedAt: q.createdAt.toISOString(),
-        checkCode: q.checkCode,
-        status: q.status,
-        printUrl: `${apiBase}/v1/public/documents/quotation/${q.id}?check=${encodeURIComponent(q.checkCode)}`,
-        verifyUrl: `${webBase}/verify?number=${encodeURIComponent(q.number)}&check=${encodeURIComponent(q.checkCode)}`,
-      })),
-    ];
-
-    // 4. Find Recent Activities across POS, Health Club, Waitlist, Inquiries, and Guest Requests
     const activities: ConciergeActivityItemDTO[] = [];
-
     for (const r of reservations) {
       activities.push({
         id: `res-${r.code}`,
@@ -319,7 +196,6 @@ export class ConciergeToolsService {
         actionUrl: r.stayUrl,
         actionLabel: 'Open Stay Voucher',
       });
-
       for (const req of r.requests || []) {
         activities.push({
           id: `req-${req.id}`,
@@ -334,13 +210,12 @@ export class ConciergeToolsService {
         });
       }
     }
-
     for (const doc of documents) {
       activities.push({
         id: `doc-${doc.id}`,
-        kind: doc.kind === 'QUOTATION' ? 'QUOTATION' : 'DOCUMENT',
-        title: `${doc.kind === 'RECEIPT' ? 'Official Receipt' : doc.kind === 'INVOICE' ? 'Tax Invoice' : doc.kind === 'QUOTATION' ? 'Event Quotation' : 'Refund Note'}`,
-        subtitle: `Check Code: ${doc.checkCode}${doc.reservationCode ? ` · Stay ${doc.reservationCode}` : ''}`,
+        kind: 'DOCUMENT',
+        title: doc.kind === 'RECEIPT' ? 'Official Receipt' : doc.kind === 'INVOICE' ? 'Tax Invoice' : 'Refund Note',
+        subtitle: `Check Code: ${doc.checkCode} · Stay ${doc.reservationCode}`,
         reference: doc.number,
         status: doc.status,
         amount: doc.amount,
@@ -349,20 +224,9 @@ export class ConciergeToolsService {
         actionLabel: 'View & Print',
       });
     }
-
-    // POS Orders (Dining / Bar / Health Club)
-    const posOr: Record<string, unknown>[] = [];
-    if (reservationIds.length) posOr.push({ reservationId: { in: reservationIds } });
-    if (cleanPhone && cleanPhone.length >= 6) {
-      posOr.push({ customerPhone: { contains: cleanPhone.replace(/\D/g, '').slice(-8) } });
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      posOr.push({ customerName: { contains: cleanName, mode: 'insensitive' } });
-    }
-
-    if (posOr.length) {
+    if (reservationIds.length) {
       const posOrders = await this.prisma.posOrder.findMany({
-        where: { OR: posOr },
+        where: { reservationId: { in: reservationIds } },
         include: { outlet: true, items: true },
         orderBy: { createdAt: 'desc' },
         take: 10,
@@ -381,113 +245,16 @@ export class ConciergeToolsService {
         });
       }
     }
-
-    // Health Club Memberships & Access Logs
-    const hcOr: Record<string, unknown>[] = [];
-    if (cleanPhone && cleanPhone.length >= 6) {
-      hcOr.push({ memberPhone: { contains: cleanPhone.replace(/\D/g, '').slice(-8) } });
-    }
-    if (cleanName && cleanName.length >= 3 && cleanName.toLowerCase() !== 'guest') {
-      hcOr.push({ memberName: { contains: cleanName, mode: 'insensitive' } });
-    }
-    if (hcOr.length) {
-      const memberships = await this.prisma.healthClubMembership.findMany({
-        where: { OR: hcOr },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      });
-      for (const m of memberships) {
-        activities.push({
-          id: `hc-${m.id}`,
-          kind: 'HEALTH_CLUB',
-          title: `Athletic Club · ${m.tier.replace(/_/g, ' ')} (${m.service.replace(/_/g, ' ')})`,
-          subtitle: `Valid until ${m.endDate.toISOString().slice(0, 10)}`,
-          reference: m.membershipNo,
-          status: m.isActive ? 'ACTIVE' : 'EXPIRED',
-          amount: `${Number(m.amountMinor).toLocaleString()} ${m.currency}`,
-          timestamp: m.createdAt.toISOString(),
-        });
-      }
-    }
-
-    // Priority Waitlist & Inquiries
-    if (contactIds.length) {
-      const waitlists = await this.prisma.waitlistEntry.findMany({
-        where: { contactId: { in: contactIds } },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      });
-      for (const w of waitlists) {
-        activities.push({
-          id: `wl-${w.id}`,
-          kind: 'WAITLIST',
-          title: `Priority Waitlist Registration`,
-          subtitle: w.note || 'First-stay priority claim',
-          reference: w.reference,
-          status: w.status,
-          timestamp: w.createdAt.toISOString(),
-        });
-      }
-
-      const convos = await this.prisma.conversation.findMany({
-        where: { contactId: { in: contactIds } },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      });
-      for (const c of convos) {
-        activities.push({
-          id: `cn-${c.id}`,
-          kind: 'INQUIRY',
-          title: c.subject || `Concierge Desk Inquiry (${c.intent})`,
-          subtitle: `Channel: ${c.channel}`,
-          reference: c.reference,
-          status: c.status,
-          timestamp: c.createdAt.toISOString(),
-        });
-      }
-    }
-
-    // Sort activities newest first
     activities.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
-    const isRealDbName = Boolean(primaryContact?.name && primaryContact.name.trim().toLowerCase() !== 'guest');
-    const resolvedName = syncContact
-      ? isRealUserName
-        ? cleanName
-        : isRealDbName
-          ? primaryContact!.name
-          : cleanName || 'Guest'
-      : isRealUserName
-        ? cleanName
-        : isRealDbName
-          ? primaryContact!.name
-          : primaryContact?.name || cleanName || 'Guest';
-
-    const isRealDbEmail = Boolean(primaryContact?.email && !primaryContact.email.toLowerCase().startsWith('guest@'));
-    const resolvedEmail = syncContact
-      ? isRealUserEmail
-        ? cleanEmail
-        : isRealDbEmail
-          ? primaryContact!.email!
-          : undefined
-      : isRealUserEmail
-        ? cleanEmail
-        : isRealDbEmail
-          ? primaryContact!.email!
-          : undefined;
-
-    const resolvedPhone = syncContact
-      ? normPhone || cleanPhone || primaryContact?.phone || undefined
-      : primaryContact?.phone || normPhone || cleanPhone || undefined;
-
+    // The identity echoes only what the visitor told us; nothing is read back from the CRM.
+    const verified = reservations.length > 0;
     const enrichedIdentity: ConciergeGuestIdentityDTO = {
-      name: resolvedName,
-      phone: resolvedPhone,
-      email: resolvedEmail,
-      bookingCode: cleanCode || reservations[0]?.code || undefined,
-      contactId: primaryContact?.id || identity.contactId,
-      isVip: primaryContact?.isVip || reservations.length >= 2,
-      isVerified: Boolean(primaryContact || reservations.length > 0 || documents.length > 0),
+      name: (identity.name || '').trim() || 'Guest',
+      phone: identity.phone?.trim() || undefined,
+      email: identity.email?.trim() || undefined,
+      bookingCode: identity.bookingCode?.trim().toUpperCase() || undefined,
+      isVerified: verified,
       identifiedAt: identity.identifiedAt || new Date().toISOString(),
     };
 
@@ -593,14 +360,13 @@ export class ConciergeToolsService {
         function: {
           name: 'lookup_reservation',
           description:
-            'Look up an existing reservation by booking code (e.g. RB-XXXXX), phone, email, or the active guest session identity to check live status, room assignment, balance, and printable receipts.',
+            'Open the guest\'s own reservation: status, dates, balance and receipts. Privacy rule: it only opens when the guest gives the booking code (RB-XXXXX) AND the phone number or email on that booking. A name alone never opens a booking. Never guess or invent these values.',
           parameters: {
             type: 'object',
             properties: {
               code: { type: 'string', description: 'Reservation reference code, e.g. "RB-JKHD5".' },
-              phone: { type: 'string', description: 'Guest phone number.' },
-              email: { type: 'string', description: 'Guest email address.' },
-              guestName: { type: 'string', description: 'Guest name.' },
+              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
+              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
             },
           },
         },
@@ -610,14 +376,13 @@ export class ConciergeToolsService {
         function: {
           name: 'get_my_receipts_and_invoices',
           description:
-            'Fetch all official Reberon Hotel receipts (RCT-...), tax invoices (INV-...), refund notes (RFD-...), and event quotations (QUO-...) for the guest, with direct printable A4/80mm links and verification codes.',
+            'Fetch the receipts, invoices and refund notes of the guest\'s verified booking(s), with printable links. Needs a verified booking: booking code (RB-XXXXX) plus the phone or email on it.',
           parameters: {
             type: 'object',
             properties: {
-              code: { type: 'string', description: 'Optional booking code (RB-...) or document number (RCT-..., INV-..., QUO-...).' },
-              phone: { type: 'string', description: 'Optional guest phone number.' },
-              email: { type: 'string', description: 'Optional guest email.' },
-              guestName: { type: 'string', description: 'Optional guest name.' },
+              code: { type: 'string', description: 'Booking code (RB-...), if the guest has given it.' },
+              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
+              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
             },
           },
         },
@@ -627,14 +392,13 @@ export class ConciergeToolsService {
         function: {
           name: 'get_my_recent_activity',
           description:
-            'Check the guest\'s most recent actions, bookings, POS restaurant orders, athletic gym visits, guest requests, waitlist entries, and documents across the entire Reberon Hotel system.',
+            'Recent activity on the guest\'s verified booking(s): the stay, requests, documents and restaurant/bar orders charged to it. Needs a verified booking: booking code (RB-XXXXX) plus the phone or email on it.',
           parameters: {
             type: 'object',
             properties: {
-              guestName: { type: 'string', description: 'Guest name (optional if already identified).' },
-              phone: { type: 'string', description: 'Guest phone number.' },
-              email: { type: 'string', description: 'Guest email.' },
-              bookingCode: { type: 'string', description: 'Optional booking or document code.' },
+              bookingCode: { type: 'string', description: 'Booking code (RB-...), if the guest has given it.' },
+              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
+              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
             },
           },
         },
@@ -649,9 +413,9 @@ export class ConciergeToolsService {
             type: 'object',
             properties: {
               number: { type: 'string', description: 'Document number, e.g. "RCT-2026-00001", "INV-2026-00001", or "QUO-2026-00001".' },
-              checkCode: { type: 'string', description: '8-character check code printed on the document, e.g. "AB12-CD34" (optional if looking up from system).' },
+              checkCode: { type: 'string', description: '8-character check code printed on the document, e.g. "AB12-CD34". Required: ask the guest for it.' },
             },
-            required: ['number'],
+            required: ['number', 'checkCode'],
           },
         },
       },
@@ -664,7 +428,7 @@ export class ConciergeToolsService {
           parameters: {
             type: 'object',
             properties: {
-              reservationCode: { type: 'string', description: 'Reservation code (e.g. RB-XXXXX). Optional if guest has an active reservation in session.' },
+              reservationCode: { type: 'string', description: 'Reservation code (e.g. RB-XXXXX). The booking must be verified in this chat (code plus the phone or email on it).' },
               kind: {
                 type: 'string',
                 enum: ['LATE_CHECKOUT', 'GUIDE', 'TRANSFER', 'EXTRA', 'ADD_NIGHT', 'OTHER'],
@@ -818,6 +582,7 @@ export class ConciergeToolsService {
   async executeTool(
     toolCall: { id: string; name: string; args: Record<string, unknown> },
     identity?: ConciergeGuestIdentityDTO,
+    access: ConciergeAccess = { codes: [] },
   ): Promise<ToolExecutionResult> {
     const mergedArgs: Record<string, unknown> = {
       ...toolCall.args,
@@ -836,17 +601,17 @@ export class ConciergeToolsService {
         case 'calculate_quote':
           return await this.handleCalculateQuote(toolCall.id, mergedArgs);
         case 'create_booking_hold':
-          return await this.handleCreateBookingHold(toolCall.id, mergedArgs);
+          return await this.handleCreateBookingHold(toolCall.id, mergedArgs, access);
         case 'lookup_reservation':
-          return await this.handleLookupReservation(toolCall.id, mergedArgs, identity);
+          return await this.handleLookupReservation(toolCall.id, mergedArgs, access);
         case 'get_my_receipts_and_invoices':
-          return await this.handleGetReceiptsAndInvoices(toolCall.id, mergedArgs, identity);
+          return await this.handleGetReceiptsAndInvoices(toolCall.id, mergedArgs, access);
         case 'get_my_recent_activity':
-          return await this.handleGetRecentActivity(toolCall.id, mergedArgs, identity);
+          return await this.handleGetRecentActivity(toolCall.id, mergedArgs, access);
         case 'verify_hotel_document':
           return await this.handleVerifyDocument(toolCall.id, mergedArgs);
         case 'submit_guest_request':
-          return await this.handleSubmitGuestRequest(toolCall.id, mergedArgs, identity);
+          return await this.handleSubmitGuestRequest(toolCall.id, mergedArgs, access);
         case 'request_airport_transfer':
           return await this.handleRequestTransfer(toolCall.id, mergedArgs);
         case 'get_dining_and_dietary':
@@ -1098,7 +863,11 @@ export class ConciergeToolsService {
   }
 
   /* ── 4. Create Booking Hold ── */
-  private async handleCreateBookingHold(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+  private async handleCreateBookingHold(
+    id: string,
+    args: Record<string, unknown>,
+    access: ConciergeAccess,
+  ): Promise<ToolExecutionResult> {
     const slug = String(args.roomSlug || '').trim();
     const arrivalStr = String(args.arrival || '').trim();
     const departureStr = String(args.departure || '').trim();
@@ -1182,6 +951,8 @@ export class ConciergeToolsService {
         consent: true,
       });
 
+      // The visitor who made this hold may see it in this chat.
+      this.grant(access, bookingResult.code);
       const token = bookingResult.accessToken || this.booking.accessToken(bookingResult.code);
       const webBase = env.WEB_URL || 'https://reberonhotel.com';
       const stayUrl = `${webBase}/stay?code=${bookingResult.code}&t=${encodeURIComponent(token)}`;
@@ -1301,57 +1072,44 @@ export class ConciergeToolsService {
     }
   }
 
-  /* ── 5. Lookup Reservation (By Code, Phone, Email, or Guest Identity) ── */
+  /** If the tool call carries a booking code plus a phone or email, try to prove it for this session. */
+  private async proveFromArgs(args: Record<string, unknown>, access: ConciergeAccess): Promise<string | undefined> {
+    const code = String(args.code || args.bookingCode || args.reservationCode || '').trim().toUpperCase();
+    if (!code.startsWith('RB-')) return undefined;
+    if (access.codes.includes(code)) return code;
+    const ok = await this.verifyReservationAccess(code, String(args.phone || ''), String(args.email || ''));
+    if (ok) this.grant(access, ok);
+    return code;
+  }
+
+  /** The same answer whether or not the code exists, so codes cannot be probed. */
+  private needsProof(id: string, name: string): ToolExecutionResult {
+    return {
+      toolCallId: id,
+      name,
+      output: JSON.stringify({
+        verified: false,
+        message:
+          "For the guest's privacy, booking details are shared only after verification. Ask the guest for their booking code (RB-XXXXX) and the phone number or email used when booking. Do not reveal or guess anything about any booking.",
+      }),
+    };
+  }
+
+  /* ── 5. Lookup Reservation (verified bookings only) ── */
   private async handleLookupReservation(
     id: string,
     args: Record<string, unknown>,
-    identity?: ConciergeGuestIdentityDTO,
+    access: ConciergeAccess,
   ): Promise<ToolExecutionResult> {
-    const rawCode = String(args.code || args.bookingCode || '').trim().toUpperCase();
-    const phone = String(args.phone || identity?.phone || '').trim();
-    const email = String(args.email || identity?.email || '').trim().toLowerCase();
-    const guestName = String(args.guestName || identity?.name || '').trim();
+    const asked = await this.proveFromArgs(args, access);
+    const target = asked ? (access.codes.includes(asked) ? asked : undefined) : access.codes[0];
+    if (!target) return this.needsProof(id, 'lookup_reservation');
 
-    let reservation = null;
-    if (rawCode && rawCode.startsWith('RB-')) {
-      reservation = await this.prisma.reservation.findFirst({
-        where: { code: rawCode },
-        include: { contact: true, rooms: true, ratePlan: true },
-      });
-    }
-    if (!reservation && phone && phone.length >= 6) {
-      const digits = phone.replace(/\D/g, '').slice(-8);
-      reservation = await this.prisma.reservation.findFirst({
-        where: { contact: { phone: { contains: digits } } },
-        include: { contact: true, rooms: true, ratePlan: true },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (!reservation && email && email.includes('@')) {
-      reservation = await this.prisma.reservation.findFirst({
-        where: { contact: { email: { equals: email, mode: 'insensitive' } } },
-        include: { contact: true, rooms: true, ratePlan: true },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (!reservation && guestName && guestName.length >= 3 && guestName.toLowerCase() !== 'guest') {
-      reservation = await this.prisma.reservation.findFirst({
-        where: { contact: { name: { contains: guestName, mode: 'insensitive' } } },
-        include: { contact: true, rooms: true, ratePlan: true },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-
-    if (!reservation) {
-      return {
-        toolCallId: id,
-        name: 'lookup_reservation',
-        output: JSON.stringify({
-          found: false,
-          message: `No reservation found matching "${rawCode || phone || guestName}". Provide a booking code (RB-XXXXX) or phone number.`,
-        }),
-      };
-    }
+    const reservation = await this.prisma.reservation.findUnique({
+      where: { code: target },
+      include: { contact: true, rooms: true, ratePlan: true },
+    });
+    if (!reservation) return this.needsProof(id, 'lookup_reservation');
 
     const r = reservation;
     const token = this.booking.accessToken(r.code);
@@ -1395,12 +1153,7 @@ export class ConciergeToolsService {
       };
     });
 
-    const resolvedGuestName =
-      r.contact.name && r.contact.name.trim().toLowerCase() !== 'guest'
-        ? r.contact.name
-        : guestName && guestName.toLowerCase() !== 'guest'
-          ? guestName
-          : r.contact.name || 'Guest';
+    const resolvedGuestName = r.contact.name || 'Guest';
 
     const card: ConciergeCardDTO = {
       type: 'lookup',
@@ -1449,14 +1202,11 @@ export class ConciergeToolsService {
   private async handleGetReceiptsAndInvoices(
     id: string,
     args: Record<string, unknown>,
-    identity?: ConciergeGuestIdentityDTO,
+    access: ConciergeAccess,
   ): Promise<ToolExecutionResult> {
-    const dossier = await this.buildGuestDossier({
-      name: String(args.guestName || identity?.name || 'Guest'),
-      phone: String(args.phone || identity?.phone || ''),
-      email: String(args.email || identity?.email || ''),
-      bookingCode: String(args.code || args.bookingCode || identity?.bookingCode || ''),
-    });
+    await this.proveFromArgs(args, access);
+    if (!access.codes.length) return this.needsProof(id, 'get_my_receipts_and_invoices');
+    const dossier = await this.buildGuestDossier({ name: String(args.guestName || 'Guest') }, access);
 
     const card: ConciergeCardDTO = {
       type: 'documents',
@@ -1498,14 +1248,11 @@ export class ConciergeToolsService {
   private async handleGetRecentActivity(
     id: string,
     args: Record<string, unknown>,
-    identity?: ConciergeGuestIdentityDTO,
+    access: ConciergeAccess,
   ): Promise<ToolExecutionResult> {
-    const dossier = await this.buildGuestDossier({
-      name: String(args.guestName || identity?.name || 'Guest'),
-      phone: String(args.phone || identity?.phone || ''),
-      email: String(args.email || identity?.email || ''),
-      bookingCode: String(args.bookingCode || args.code || identity?.bookingCode || ''),
-    });
+    await this.proveFromArgs(args, access);
+    if (!access.codes.length) return this.needsProof(id, 'get_my_recent_activity');
+    const dossier = await this.buildGuestDossier({ name: String(args.guestName || 'Guest') }, access);
 
     const card: ConciergeCardDTO = {
       type: 'activity_log',
@@ -1536,7 +1283,7 @@ export class ConciergeToolsService {
   /* ── 8. Verify Any Official Hotel Document (Receipt, Invoice, Quotation) ── */
   private async handleVerifyDocument(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const number = String(args.number || '').trim().toUpperCase();
-    let checkCode = String(args.checkCode || '').trim().toUpperCase();
+    const checkCode = String(args.checkCode || '').trim().toUpperCase();
     const webBase = env.WEB_URL || 'https://reberonhotel.com';
 
     if (!number) {
@@ -1547,15 +1294,15 @@ export class ConciergeToolsService {
       };
     }
 
-    // If user didn't provide checkCode, look up the document in DB to verify its existence
+    // The check code printed on the document is the proof; it is never looked up for the visitor.
     if (!checkCode) {
-      if (number.startsWith('QUO-')) {
-        const q = await this.prisma.quotation.findUnique({ where: { number } });
-        if (q) checkCode = q.checkCode;
-      } else {
-        const d = await this.prisma.issuedDocument.findUnique({ where: { number } });
-        if (d) checkCode = this.documents.checkCode(d.number);
-      }
+      return {
+        toolCallId: id,
+        name: 'verify_hotel_document',
+        output: JSON.stringify({
+          error: 'Ask the guest for the 8-character check code printed on the document (e.g. AB12-CD34).',
+        }),
+      };
     }
 
     const res = checkCode ? await this.documents.verify(number, checkCode) : { valid: false as const };
@@ -1592,9 +1339,14 @@ export class ConciergeToolsService {
   private async handleSubmitGuestRequest(
     id: string,
     args: Record<string, unknown>,
-    identity?: ConciergeGuestIdentityDTO,
+    access: ConciergeAccess,
   ): Promise<ToolExecutionResult> {
-    const rawCode = String(args.reservationCode || args.bookingCode || identity?.bookingCode || '').trim().toUpperCase();
+    const asked = await this.proveFromArgs(
+      { ...args, code: args.reservationCode || args.bookingCode || args.code },
+      access,
+    );
+    const rawCode = asked ? (access.codes.includes(asked) ? asked : '') : access.codes[0] || '';
+    if (!rawCode) return this.needsProof(id, 'submit_guest_request');
     const kindRaw = String(args.kind || 'OTHER').toUpperCase();
     const validKinds: GuestRequestKind[] = ['EXTRA', 'LATE_CHECKOUT', 'GUIDE', 'TRANSFER', 'ADD_NIGHT', 'OTHER'];
     const kind: GuestRequestKind = validKinds.includes(kindRaw as GuestRequestKind)
@@ -1602,28 +1354,10 @@ export class ConciergeToolsService {
       : 'OTHER';
     const note = String(args.note || 'Guest service request via Sipi Concierge').trim();
 
-    let reservation = null;
-    if (rawCode && rawCode.startsWith('RB-')) {
-      reservation = await this.prisma.reservation.findUnique({
-        where: { code: rawCode },
-        include: { contact: true },
-      });
-    }
-    if (!reservation && identity?.phone) {
-      const digits = identity.phone.replace(/\D/g, '').slice(-8);
-      reservation = await this.prisma.reservation.findFirst({
-        where: { contact: { phone: { contains: digits } } },
-        include: { contact: true },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (!reservation && identity?.name && identity.name.toLowerCase() !== 'guest') {
-      reservation = await this.prisma.reservation.findFirst({
-        where: { contact: { name: { contains: identity.name, mode: 'insensitive' } } },
-        include: { contact: true },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
+    const reservation = await this.prisma.reservation.findUnique({
+      where: { code: rawCode },
+      include: { contact: true },
+    });
 
     if (!reservation) {
       return {
