@@ -18,6 +18,7 @@ import {
   Search,
   Trash2,
   UtensilsCrossed,
+  Wine,
   X,
 } from 'lucide-react';
 import type { PosOrderDTO, PosOrderStatus, PosOutletDTO, PosTicketDTO } from '@reberon/contracts';
@@ -57,6 +58,15 @@ const COLUMNS: { status: PosOrderStatus; title: string; icon: typeof Flame; head
   { status: 'READY', title: 'Ready to serve', icon: CircleCheckBig, head: 'border-t-emerald-500' },
 ];
 
+/** The kitchen and the bar share one board; each has its own words, order and defaults. */
+export type Station = 'KITCHEN' | 'BAR';
+const STATION: Record<Station, { code: string; making: string; calm: string; maker: typeof Flame; makingIcon: typeof Flame }> = {
+  KITCHEN: { code: 'KOT', making: 'Cooking', calm: 'No new tickets — kitchen is calm.', maker: ChefHat, makingIcon: Flame },
+  BAR: { code: 'BOT', making: 'Making', calm: 'No new orders — the bar is clear.', maker: Wine, makingIcon: Wine },
+};
+/** A shift, not a calendar day: an order from 23:50 is still in line at 00:10. */
+const RECENT_MS = 12 * 3_600_000;
+
 /** One kitchen/bar ticket on the board, with the bill it belongs to. */
 export interface KitchenCard {
   order: PosOrderDTO;
@@ -78,15 +88,17 @@ export const stamp = (iso: string | null) =>
       }).format(new Date(iso))
     : '';
 
-type DayFilter = 'ALL' | 'TODAY' | 'YESTERDAY' | 'OLDER';
+type DayFilter = 'RECENT' | 'ALL' | 'TODAY' | 'YESTERDAY' | 'OLDER';
 
 const clock = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Kampala' }).format(new Date(iso)) : '');
 
 /**
  * Kitchen display: one card per ticket (KOT) — each round a table orders is its own ticket, cooked
- * and signed off on its own — one column per stage, oldest first, one tap moves a ticket on.
+ * and signed off on its own — one column per stage, one tap moves a ticket on. The bar's board is a line: oldest first, each
+ * waiting order numbered, the next one marked, and only this shift's orders in it (ADR-110).
  */
 export function KitchenBoard({
+  station = 'KITCHEN',
   cards,
   outlets,
   now,
@@ -97,6 +109,7 @@ export function KitchenBoard({
   onClear,
   clearing = false,
 }: {
+  station?: Station;
   cards: KitchenCard[];
   outlets: PosOutletDTO[];
   now: number;
@@ -110,24 +123,41 @@ export function KitchenBoard({
   clearing?: boolean;
 }) {
   const [outletId, setOutletId] = useState('ALL');
-  const [day, setDay] = useState<DayFilter>('ALL');
+  const [day, setDay] = useState<DayFilter>(station === 'BAR' ? 'RECENT' : 'ALL');
   const [q, setQ] = useState('');
   const [item, setItem] = useState<string | null>(null);
-  // Newest first by default, so the ticket just sent is at the top; the kitchen can flip to oldest first.
-  const [newestFirst, setNewestFirst] = useState(true);
+  // The kitchen opens newest first, so the ticket just sent is at the top. The bar opens oldest first:
+  // whoever ordered first is served first. Either can be flipped.
+  const [newestFirst, setNewestFirst] = useState(station !== 'BAR');
+  const words = STATION[station];
+  const Maker = words.maker;
   const today = kampalaDay(now);
   const yesterday = kampalaDay(now - 86_400_000);
-  const dayOf = (c: KitchenCard): Exclude<DayFilter, 'ALL'> => {
+  const dayOf = (c: KitchenCard): Exclude<DayFilter, 'ALL' | 'RECENT'> => {
     const d = kampalaDay(c.ticket.createdAt);
     return d === today ? 'TODAY' : d === yesterday ? 'YESTERDAY' : 'OLDER';
   };
   const linesOf = (c: KitchenCard) => c.order.items.filter((it) => c.ticket.itemIds.includes(it.id));
   const byStation = cards.filter((c) => outletId === 'ALL' || c.ticket.outletId === outletId);
-  const byDay = byStation.filter((c) => day === 'ALL' || dayOf(c) === day);
+  const isRecent = (c: KitchenCard) => now - Date.parse(c.ticket.createdAt) < RECENT_MS;
+  const inDay = (c: KitchenCard, d: DayFilter) => d === 'ALL' || (d === 'RECENT' ? isRecent(c) : dayOf(c) === d);
+  const byDay = byStation.filter((c) => inDay(c, day));
+  // Place in line at each bar: this shift's orders nobody has started, oldest first. Filters don't change it.
+  const place = useMemo(() => {
+    const map = new Map<string, number>();
+    if (station !== 'BAR') return map;
+    const seen = new Map<string, number>();
+    for (const c of cards.filter((x) => x.ticket.status === 'PENDING' && isRecent(x)).sort((a, b) => Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt))) {
+      const n = (seen.get(c.ticket.outletId) ?? 0) + 1;
+      seen.set(c.ticket.outletId, n);
+      map.set(c.ticket.id, n);
+    }
+    return map;
+  }, [cards, station, now]); // eslint-disable-line react-hooks/exhaustive-deps
   const needle = q.trim().toLowerCase();
   const bySearch = needle
     ? byDay.filter((c) =>
-        [c.order.tableOrRoom, c.order.orderNumber, c.order.servedByName, c.order.customerName, `kot ${c.ticket.seq}`, ...linesOf(c).map((l) => l.itemName)]
+        [c.order.tableOrRoom, c.order.orderNumber, c.order.servedByName, c.order.customerName, `${words.code} ${c.ticket.seq}`, ...linesOf(c).map((l) => l.itemName)]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(needle)),
       )
@@ -141,8 +171,8 @@ export function KitchenBoard({
   const shown = bySearch
     .filter((c) => !item || linesOf(c).some((l) => l.itemName === item))
     .sort((a, b) => (Date.parse(a.ticket.createdAt) - Date.parse(b.ticket.createdAt)) * (newestFirst ? -1 : 1));
-  const dayCount = (d: DayFilter) => byStation.filter((c) => d === 'ALL' || dayOf(c) === d).length;
-  const stale = byStation.filter((c) => dayOf(c) !== 'TODAY');
+  const dayCount = (d: DayFilter) => byStation.filter((c) => inDay(c, d)).length;
+  const stale = byStation.filter((c) => dayOf(c) !== 'TODAY' && !isRecent(c));
 
   return (
     <div className="space-y-3">
@@ -184,9 +214,10 @@ export function KitchenBoard({
             </button>
           )}
         </div>
-        <div className="inline-flex rounded-lg border border-line bg-surface p-0.5 text-[12px] font-semibold">
+        <div className="inline-flex max-w-full overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-surface p-0.5 text-[12px] font-semibold">
           {(
             [
+              ['RECENT', 'Last 12 h'],
               ['ALL', 'All'],
               ['TODAY', 'Today'],
               ['YESTERDAY', 'Yesterday'],
@@ -251,35 +282,46 @@ export function KitchenBoard({
         </div>
       )}
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-3">
         {COLUMNS.map((col) => {
           const list = shown.filter((c) => c.ticket.status === col.status);
-          const Icon = col.icon;
+          const Icon = col.status === 'PREPARING' ? words.makingIcon : col.icon;
           return (
             <section key={col.status} className={cn('min-w-0 rounded-2xl border border-line border-t-4 bg-surface-2/40 p-2.5', col.head)}>
               <header className="mb-2 flex items-center justify-between px-1">
                 <h3 className="flex items-center gap-1.5 text-[12.5px] font-bold">
-                  <Icon className="size-4" /> {col.title}
+                  <Icon className="size-4" /> {col.status === 'PREPARING' ? words.making : col.title}
                 </h3>
                 <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold tabular">{list.length}</span>
               </header>
               {list.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-line px-3 py-8 text-center text-[12px] text-fg-subtle">
-                  {needle || item || day !== 'ALL' ? 'No tickets match.' : col.status === 'PENDING' ? 'No new tickets — kitchen is calm.' : 'Nothing here.'}
+                  {needle || item || (day !== 'ALL' && day !== 'RECENT') ? 'No tickets match.' : col.status === 'PENDING' ? words.calm : 'Nothing here.'}
                 </p>
               ) : (
-                <div className="grid gap-2">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
                   {list.map(({ order: o, ticket: t }) => {
                     const next = NEXT_STATUS[t.status];
                     const lines = o.items.filter((it) => t.itemIds.includes(it.id));
                     const many = o.tickets.length > 1;
+                    const n = place.get(t.id);
+                    const code = (id: string) => (outlets.some((x) => x.id === id) ? words.code : station === 'BAR' ? 'KOT' : 'BOT');
                     return (
-                      <article key={t.id} className="fade-in rounded-xl border border-line bg-surface p-2.5 shadow-2xs">
+                      <article
+                        key={t.id}
+                        className={cn('fade-in rounded-xl border bg-surface p-2.5 shadow-2xs', n === 1 ? 'border-amber-500 ring-2 ring-amber-500/40' : 'border-line')}
+                      >
+                        {n !== undefined && (
+                          <p className={cn('mb-1.5 text-[11.5px] font-bold', n === 1 ? 'text-warning' : 'text-fg-muted')}>
+                            {n === 1 ? 'Next to serve' : `${n - 1} order${n === 2 ? '' : 's'} before this one`}
+                          </p>
+                        )}
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="flex items-center gap-1.5 truncate text-[15px] font-extrabold leading-tight">
                               {o.tableOrRoom || 'Counter'}
-                              <span className="rounded-md bg-fg px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-bg">KOT {t.seq}</span>
+                              <span className="rounded-md bg-fg px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-bg">{words.code} {t.seq}</span>
+                              {o.isSettled && <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10.5px] font-bold text-success">Paid</span>}
                               {t.round > 1 && <span className="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10.5px] font-bold text-accent">Round {t.round}</span>}
                             </p>
                             <p
@@ -316,26 +358,31 @@ export function KitchenBoard({
                         )}
                         {(t.startedByName || t.readyByName) && (
                           <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-fg-muted">
-                            <ChefHat className="size-3.5" />
-                            {t.startedByName && `Cooking: ${t.startedByName} · ${clock(t.startedAt)}`}
+                            <Maker className="size-3.5" />
+                            {t.startedByName && `${words.making}: ${t.startedByName} · ${clock(t.startedAt)}`}
                             {t.readyByName && ` · Ready: ${t.readyByName} · ${clock(t.readyAt)}`}
                           </p>
                         )}
                         {many && (
                           <p className="mt-1 text-[10.5px] text-fg-subtle">
-                            Same table, other tickets: {o.tickets.filter((x) => x.id !== t.id).map((x) => `KOT ${x.seq} ${STATUS_LABEL[x.status].toLowerCase()}`).join(' · ')}
+                            Same table, other tickets: {o.tickets.filter((x) => x.id !== t.id).map((x) => `${code(x.outletId)} ${x.seq} ${x.status === 'PREPARING' && code(x.outletId) === 'BOT' ? 'making' : STATUS_LABEL[x.status].toLowerCase()}`).join(' · ')}
                           </p>
                         )}
-                        <div className="mt-2.5 flex items-center gap-1.5">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                           {next && (
                             <Button
                               size="touch"
-                              variant={t.status === 'READY' ? 'dark' : 'primary'}
+                              variant={t.status === 'READY' ? 'dark' : n !== undefined && n > 1 ? 'secondary' : 'primary'}
                               className="flex-1"
                               loading={busyId === t.id}
                               onClick={() => onAdvance(t.id, next.to)}
                             >
                               {next.label}
+                            </Button>
+                          )}
+                          {station === 'BAR' && t.status !== 'READY' && (
+                            <Button size="touch" variant="secondary" disabled={busyId === t.id} onClick={() => onAdvance(t.id, 'COMPLETED')} title="Poured and handed over: take it off the list in one tap">
+                              Served
                             </Button>
                           )}
                           <Button size="touch" variant="secondary" icon={<PlusCircle className="size-3.5" />} onClick={() => onAddItems(o)} title="Add a drink or another item to this bill (a new ticket)">
@@ -346,9 +393,9 @@ export function KitchenBoard({
                             variant="secondary"
                             icon={<Printer className="size-3.5" />}
                             onClick={() => printPosSlip(o.id, 'KOT', t.id)}
-                            title={`Print KOT ${t.seq}`}
+                            title={`Print ${words.code} ${t.seq}`}
                           >
-                            KOT
+                            {words.code}
                           </Button>
                         </div>
                       </article>

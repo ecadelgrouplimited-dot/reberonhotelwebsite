@@ -10,6 +10,7 @@ import type {
 } from '@reberon/contracts';
 import { DeepSeekChatMessage, DeepSeekClient } from './deepseek.client.js';
 import { ConciergeToolsService, type ConciergeAccess } from './concierge-tools.service.js';
+import { addDays, hotelToday } from '@reberon/utils';
 
 /** Wrong code/contact pairs a session may try before it stops checking (the IP throttle still applies). */
 const MAX_FAILED_PROOFS = 6;
@@ -96,11 +97,11 @@ export class ConciergeService {
   }
 
   private buildSystemPrompt(
-    identity?: ConciergeGuestIdentityDTO,
-    dossier?: ConciergeGuestDossierDTO,
-    extraNotes = '',
+    identity: ConciergeGuestIdentityDTO | undefined,
+    dossier: ConciergeGuestDossierDTO | undefined,
+    extraNotes: string,
+    about: { profile: Awaited<ReturnType<ConciergeToolsService['profile']>>; knowledge: Awaited<ReturnType<ConciergeToolsService['knowledge']>> },
   ): string {
-    const today = new Date().toISOString().slice(0, 10);
     const guestName = identity?.name || 'Guest';
 
     let dossierContext = [
@@ -128,39 +129,36 @@ export class ConciergeService {
       ].join('\n');
     }
 
+    const { profile: p, knowledge: k } = about;
+    const link = (base: string) => (x: { name: string; slug: string }) => `[${x.name}](${base}/${x.slug})`;
     return [
-      `You are "Sipi Concierge", the autonomous, real-time AI concierge and system operator for Reberon Hotel in Kapchorwa, Uganda (1,900 m ASL on Mount Elgon). Today is ${today}.`,
+      `You are Sipi Concierge, the concierge of Reberon Hotel${p.address ? ` (${p.address})` : ''}, answering guests on its website. Today is ${hotelToday()}.`,
       ``,
       dossierContext,
       ``,
-      `### STRICT STYLE RULES — ACTION-BASED, ZERO "BLUR-BLUR":`,
-      `- NO LONG PARAGRAPHS OR FLUFF: Keep text responses ultra-compact (1 to 3 crisp sentences max, or a clean Markdown table/bullet list).`,
-      `- LET CARDS DO THE WORK: When you invoke a tool, the UI renders an interactive Action Card with photos, prices, receipts, and buttons. Do NOT repeat everything already on the card in long prose.`,
-      `- PERSONALIZED: Address ${guestName} by name naturally.`,
-      `- IDENTITY: Never name the AI vendor or model behind you. You are Sipi Concierge, powered by Reberon Intelligence, built for Reberon Hotel.`,
+      `### Say only what is true here`,
+      `- Everything you say about Reberon Hotel comes from this message or from a tool. If neither has it, say you do not know and offer the front desk (human_handover). Never invent a price, an opening hour, a distance, a facility or a policy.`,
+      `- Availability and prices always come from the tools, for the guest's own dates. Never convert between currencies.`,
+      `- A transfer, a request or a waitlist place is sent to the desk, not confirmed. Say so.`,
+      `- Book a room only after the guest has agreed to the room, the dates and the total. A booking is confirmed at once and paid on arrival.`,
       ``,
-      `### Deep Links & Tables:`,
-      `- Suites: [Elgon View King](/accommodation/elgon-view-king), [Sipi Twin](/accommodation/sipi-twin), [Coffee Terrace Family](/accommodation/coffee-terrace-family), [Summit Suite](/accommodation/summit-suite)`,
-      `- Facilities: [Athletic Gym & Health Club](/facilities/gym), [Highland Restaurant](/facilities/restaurant), [The Hall](/facilities/hall)`,
-      `- Hikes: [Sipi Falls](/kapchorwa/sipi-falls), [Mount Elgon](/kapchorwa/mount-elgon), [Arabica Coffee](/kapchorwa/kapchorwa-coffee), [The Road](/kapchorwa/the-road)`,
+      `### Style`,
+      `- One to three short sentences, or a short list or table. Tools show a card with photos, prices and buttons: do not repeat what is on it.`,
+      `- Address the guest as ${guestName === 'Guest' ? 'a guest; their name is not known yet' : guestName}. Reply in the language they write in.`,
+      `- Never name the AI vendor or model behind you: you are Sipi Concierge, built for Reberon Hotel.`,
       ``,
-      `### Follow-Up Action Chips (Mandatory on every reply):`,
-      `- Append 3–4 short, action-oriented follow-up chips (< 28 chars each) at the very end of your reply:`,
-      `  <!--FOLLOW_UPS: ["🧾 My Receipts & Invoices", "📋 My Recent Activity", "🔒 Hold Elgon View King", "🥾 Sipi Falls Guide"]-->`,
+      `### About Reberon Hotel`,
+      `- Check-in from ${p.checkIn}, check-out by ${p.checkOut}. ${p.bookingOpen ? 'Online booking is open.' : 'Online booking is NOT open yet: offer the waitlist or the front desk.'}`,
+      ...(p.hours ? [`- Enquiries: ${p.hours}`] : []),
+      ...(k.rooms.length ? [`- Rooms: ${k.rooms.map(link('/accommodation')).join(', ')}`] : []),
+      ...(k.facilities.length ? [`- Facilities: ${k.facilities.map((f) => `${link('/facilities')(f)}${f.open ? '' : ' (not open yet)'}`).join(', ')}`] : []),
+      ...(k.places.length ? [`- Around us: ${k.places.map(link('/kapchorwa')).join(', ')}`] : []),
+      ...(k.faqs.length ? [``, `### Questions guests ask`, ...k.faqs.map((f) => `- ${f.q} ${f.a}`)] : []),
       ``,
-      `### Full-System Autonomous Tools (Always call the matching tool immediately):`,
-      `- "lookup_reservation": Open the guest's booking. Pass the booking code plus the phone or email the guest gave; it opens only when they match the booking.`,
-      `- "get_my_receipts_and_invoices" / "get_my_recent_activity": Documents and activity of the verified booking(s) only.`,
-      `- "verify_hotel_document": Check a receipt, invoice or quotation by its number AND the check code printed on it.`,
-      `- "submit_guest_request": Log a request on a verified booking (LATE_CHECKOUT, GUIDE, TRANSFER, EXTRA, ADD_NIGHT, OTHER).`,
-      `- "check_room_availability": Check live suite availability & rates for dates.`,
-      `- "get_room_details": Inspect a specific suite's floor plan, photos, and specs.`,
-      `- "calculate_quote": Calculate exact stay total & 30% deposit.`,
-      `- "create_booking_hold": Lock a complimentary 48-hour reservation hold in the PMS.`,
-      `- "request_airport_transfer": Arrange private 4x4 airport/city transfers.`,
-      `- "get_dining_and_dietary": Fetch live restaurant POS menu items, Mount Elgon trout & Arabica coffee.`,
-      `- "get_hotel_facilities" / "get_local_activities" / "get_weather_and_packing_guide" / "human_handover".`,
-      extraNotes ? `\nManagement Notes:\n${extraNotes}` : '',
+      `### Follow-up chips (on every reply)`,
+      `- End with 3 or 4 short next steps (under 28 characters each) in exactly this form:`,
+      `  <!--FOLLOW_UPS: ["My receipts", "Rooms this weekend", "Getting here"]-->`,
+      extraNotes ? `\n### Notes from the management\n${extraNotes}` : '',
     ].join('\n');
   }
 
@@ -200,15 +198,17 @@ export class ConciergeService {
     };
     session.dtoMessages.push(userDtoMsg);
 
-    const systemPrompt = this.buildSystemPrompt(session.identity, session.dossier, config.systemPromptExtra);
+    const isConfigured = await this.deepseek.isConfigured();
+    const systemPrompt = isConfigured
+      ? this.buildSystemPrompt(session.identity, session.dossier, config.systemPromptExtra, { profile: await this.tools.profile(), knowledge: await this.tools.knowledge() })
+      : '';
+    const toolDefinitions = isConfigured ? await this.tools.getToolDefinitions() : [];
     const activeMessages: DeepSeekChatMessage[] = [{ role: 'system', content: systemPrompt }, ...session.messages];
 
     const cards: ConciergeCardDTO[] = [];
     let iterations = 0;
     const maxIterations = 4;
     let finalAssistantReply = '';
-
-    const isConfigured = await this.deepseek.isConfigured();
 
     if (!isConfigured) {
       // Smart deterministic tool execution when LLM key is not configured
@@ -220,7 +220,7 @@ export class ConciergeService {
         iterations++;
         const response = await this.deepseek.completeChat({
           messages: activeMessages,
-          tools: this.tools.getToolDefinitions(),
+          tools: toolDefinitions,
           tool_choice: 'auto',
         });
 
@@ -267,14 +267,14 @@ export class ConciergeService {
         } else {
           finalAssistantReply =
             response.content ||
-            `I have updated your request, ${session.identity?.name || 'friend'}. Select an action below to proceed.`;
+            (cards.length ? 'Here is what I found.' : 'Could you tell me a little more?');
           break;
         }
       }
     }
 
     if (!finalAssistantReply) {
-      finalAssistantReply = `Your request has been processed with the Reberon PMS, ${session.identity?.name || 'friend'}. Review the action card below.`;
+      finalAssistantReply = cards.length ? 'Here is what I found.' : 'I could not finish that. Please try again, or ask for the front desk.';
     }
 
     // Refresh dossier if a booking hold or guest request was created
@@ -297,7 +297,7 @@ export class ConciergeService {
     }
 
     if (!followUpQuestions.length) {
-      followUpQuestions = this.deriveFollowUpQuestions(cards, finalAssistantReply);
+      followUpQuestions = this.deriveFollowUpQuestions(cards);
     }
 
     const assistantDtoMsg: ConciergeMessageDTO = {
@@ -310,7 +310,7 @@ export class ConciergeService {
     };
     session.dtoMessages.push(assistantDtoMsg);
 
-    const suggestedActions = this.deriveSuggestedActions(cards, finalAssistantReply);
+    const suggestedActions = this.deriveSuggestedActions(cards);
 
     return {
       sessionId: input.sessionId,
@@ -333,7 +333,7 @@ export class ConciergeService {
     const lower = msg.toLowerCase();
     const name = identity?.name || 'Guest';
 
-    if (lower.includes('receipt') || lower.includes('invoice') || lower.includes('document') || lower.includes('bill')) {
+    if (lower.includes('receipt') || lower.includes('invoice') || lower.includes('document') || /\bbill\b/.test(lower)) {
       const res = await this.tools.executeTool({ id: 'det-doc', name: 'get_my_receipts_and_invoices', args: {} }, identity, access);
       const count = res.card && res.card.type === 'documents' ? res.card.documents.length : 0;
       return {
@@ -341,17 +341,17 @@ export class ConciergeService {
           ? `${name}, I found **${count} official document(s)** (receipts, invoices, or quotations) linked to your profile. Click any document below to view or print in A4 or 80mm thermal format.`
           : access.codes.length
             ? `${name}, no receipts or invoices have been issued on your booking yet.`
-            : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
+            : `${name}, to keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
 
-    if (lower.includes('recent') || lower.includes('activity') || lower.includes('activities') || lower.includes('history') || lower.includes('dossier')) {
+    if (lower.includes('recent') || lower.includes('activity') || lower.includes('history') || lower.includes('dossier')) {
       const res = await this.tools.executeTool({ id: 'det-act', name: 'get_my_recent_activity', args: {} }, identity, access);
       return {
         reply: res.card
           ? `Here is the activity on your booking, **${name}**: your stay, documents, orders and requests.`
-          : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
+          : `${name}, to keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
@@ -384,131 +384,90 @@ export class ConciergeService {
       );
       return {
         reply: res.card
-          ? `${name}, here is your live reservation status and financial summary from the Reberon PMS.`
-          : `${name}, To keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
+          ? `${name}, here are your booking and balance.`
+          : `${name}, to keep guest details private I can open a booking only with its code (\`RB-XXXXX\`) **and** the phone number or email used when booking. Please share both.`,
         card: res.card,
       };
     }
 
-    if (lower.includes('dining') || lower.includes('trout') || lower.includes('menu') || lower.includes('food') || lower.includes('coffee')) {
-      const res = await this.tools.executeTool({ id: 'det-din', name: 'get_dining_and_dietary', args: {} }, identity, access);
+    const has = (...words: string[]) => words.some((w) => new RegExp(`\\b${w}`).test(lower));
+    const run = (tool: string, args: Record<string, unknown> = {}) => this.tools.executeTool({ id: `det-${tool}`, name: tool, args }, identity, access);
+
+    if (has('menu', 'food', 'dining', 'dinner', 'lunch', 'breakfast', 'restaurant', 'drink', 'coffee')) {
+      const res = await run('get_menu');
+      return { reply: res.card ? 'Here is some of the menu. The full one is behind the button.' : 'The menu is not online yet. The front desk can tell you what is on today.', card: res.card };
+    }
+
+    if (has('transfer', 'pick-?up', 'airport', 'taxi')) {
+      const res = await run('request_transfer');
+      const { transfers } = JSON.parse(res.output) as { transfers?: { name: string; price: string; unit: string }[] };
       return {
-        reply: `${name}, here are the live Highland Restaurant & Coffee Terrace specials and POS menu highlights:`,
-        card: res.card,
+        reply: transfers?.length
+          ? `We can arrange a transfer:\n\n${transfers.map((x) => `- **${x.name}**: ${x.price} ${x.unit}`).join('\n')}\n\nAdd it when you book, or ask the front desk.`
+          : 'Ask the front desk about a transfer; they will confirm the price.',
+        card: transfers?.length ? undefined : (await run('human_handover', { summary: 'I would like a transfer.' })).card,
       };
     }
 
-    if (lower.includes('transfer') || lower.includes('4x4') || lower.includes('airport') || lower.includes('entebbe')) {
-      const res = await this.tools.executeTool(
-        { id: 'det-trn', name: 'request_airport_transfer', args: { pickupLocation: 'Entebbe Airport (EBB)' } },
-        identity,
-        access,
-      );
-      return {
-        reply: `${name}, I have prepared your private 4x4 sanctuary transfer details and logged the request for the Front Desk.`,
-        card: res.card,
-      };
+    if (has('weather', 'pack\\b', 'packing', 'rain', 'forecast')) {
+      const res = await run('get_weather');
+      return { reply: res.card ? 'Here is the forecast for the next few days.' : 'I cannot reach the forecast right now.', card: res.card };
     }
 
-    if (lower.includes('hike') || lower.includes('sipi') || lower.includes('waterfall') || lower.includes('elgon')) {
-      const res = await this.tools.executeTool(
-        { id: 'det-actv', name: 'get_local_activities', args: { activity: 'sipi_falls' } },
-        identity,
-        access,
-      );
-      return {
-        reply: `${name}, here is the Sipi Falls & Mount Elgon trail guide arranged from our 1,900 m ridge:`,
-        card: res.card,
-      };
+    if (has('direction', 'drive', 'getting here', 'get here', 'get there', 'map', 'where are you', 'route')) {
+      const res = await run('get_directions', { from: msg });
+      return { reply: 'Here is how to find us.', card: res.card };
     }
 
-    if (lower.includes('weather') || lower.includes('pack') || lower.includes('direction') || lower.includes('drive')) {
-      const res = await this.tools.executeTool({ id: 'det-wth', name: 'get_weather_and_packing_guide', args: {} }, identity, access);
-      return {
-        reply: `${name}, here is the 1,900 m altitude weather forecast, packing checklist, and highway status:`,
-        card: res.card,
-      };
+    if (has('request', 'late check', 'early check', 'extra bed', 'cot\\b', 'extend', 'another night')) {
+      const res = await run('human_handover', { summary: msg });
+      return { reply: 'The front desk arranges that. Send them your request here.', card: res.card };
     }
 
-    // Default: check suite availability for upcoming weekend
-    const d1 = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
-    const d2 = new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10);
-    const res = await this.tools.executeTool(
-      { id: 'det-avl', name: 'check_room_availability', args: { arrival: d1, departure: d2 } },
-      identity,
-      access,
-    );
+    if (has('things to do', 'activit', 'hike', 'tour', 'guide', 'nearby', 'around', 'visit', 'see\\b')) {
+      const res = await run('get_local_activities', { interest: msg });
+      return { reply: res.card ? 'Here is something worth your time nearby.' : 'Ask the front desk what is on nearby.', card: res.card };
+    }
+
+    if (has('gym', 'pool', 'spa', 'sauna', 'hall', 'wedding', 'conference', 'facilit', 'parking', 'wi-?fi')) {
+      const { facilities } = (await this.tools.knowledge());
+      const hit = facilities.find((f) => lower.includes(f.slug) || lower.includes(f.name.toLowerCase()));
+      const res = await run('get_facilities', { facility: hit?.slug });
+      return { reply: facilities.length ? `We have ${facilities.filter((f) => f.open).map((f) => `[${f.name}](/facilities/${f.slug})`).join(', ')}.` : 'Ask the front desk about facilities.', card: res.card };
+    }
+
+    if (has('human', 'person', 'front desk', 'whatsapp', 'call', 'help')) {
+      const res = await run('human_handover', { summary: msg });
+      return { reply: 'The front desk will help you.', card: res.card };
+    }
+
+    // Otherwise: what is free on the next weekend (Friday to Sunday)
+    const today = hotelToday();
+    const friday = addDays(today, (5 - new Date(`${today}T00:00:00Z`).getUTCDay() + 7) % 7 || 7);
+    const sunday = addDays(friday, 2);
+    const res = await run('check_room_availability', { arrival: friday, departure: sunday });
+    const { rooms = [] } = JSON.parse(res.output) as { rooms?: { name: string; available: boolean; total?: string }[] };
+    const free = rooms.filter((r) => r.available);
     return {
-      reply: `${name}, all 4 mountain-facing suites are available for instant 48-hour hold (${d1} → ${d2}). Select a suite or action below:`,
+      reply: free.length
+        ? `Free for ${friday} to ${sunday}, total for two nights:\n\n${free.map((r) => `- **${r.name}**: ${r.total}`).join('\n')}`
+        : `Nothing is free online for ${friday} to ${sunday}. Try other dates, or ask the front desk.`,
       card: res.card,
     };
   }
 
-  private deriveFollowUpQuestions(cards: ConciergeCardDTO[], reply: string): string[] {
-    const questions: string[] = [];
-    const lower = reply.toLowerCase();
-
-    if (cards.some((c) => c.type === 'documents' || c.type === 'activity_log')) {
-      questions.push('🔍 Lookup My Booking');
-      questions.push('🛎️ Request Late Checkout');
-      questions.push('🏔️ Book Another Stay');
-      questions.push('✅ Verify a Document');
-      return questions;
-    }
-
-    if (cards.some((c) => c.type === 'lookup' || c.type === 'reservation')) {
-      questions.push('🧾 Fetch My Receipts & Invoices');
-      questions.push('🛎️ Request Late Checkout');
-      questions.push('🚗 Arrange 4x4 Transfer');
-      questions.push('🥾 Book Sipi Falls Guide');
-      return questions;
-    }
-
-    if (cards.some((c) => c.type === 'room')) {
-      questions.push('💰 Calculate 2-Night Quote');
-      questions.push('🔒 Place 48h Complimentary Hold');
-      questions.push('🧾 Check My Receipts');
-    }
-
-    if (lower.includes('date') || lower.includes('weekend')) {
-      const today = new Date();
-      const nextFri = new Date();
-      const daysUntilFri = (5 - today.getDay() + 7) % 7 || 7;
-      nextFri.setDate(today.getDate() + daysUntilFri);
-      const f1 = nextFri.toISOString().slice(0, 10);
-      questions.push(`📅 This Weekend (${f1})`);
-      questions.push(`📅 Next Weekend (2 Nights)`);
-    }
-
-    if (!questions.length) {
-      questions.push('📋 My Recent Activity');
-      questions.push('🧾 My Receipts & Invoices');
-      questions.push('🏔️ Suites & Live Rates');
-      questions.push('🥾 Sipi Falls Trail Guide');
-    }
-
-    return questions.slice(0, 4);
+  private deriveFollowUpQuestions(cards: ConciergeCardDTO[]): string[] {
+    const shown = (...types: ConciergeCardDTO['type'][]) => cards.some((c) => types.includes(c.type));
+    if (shown('documents', 'activity_log')) return ['Look up my booking', 'Request a late check-out', 'Verify a document'];
+    if (shown('lookup', 'reservation')) return ['My receipts and invoices', 'Request a late check-out', 'Arrange a transfer', 'Getting here'];
+    if (shown('room', 'quote')) return ['See the menu', 'Things to do nearby', 'Getting here', 'Talk to the front desk'];
+    return ['Rooms this weekend', 'See the menu', 'Things to do nearby', 'My booking'];
   }
 
-  private deriveSuggestedActions(cards: ConciergeCardDTO[], _reply: string): string[] {
+  private deriveSuggestedActions(cards: ConciergeCardDTO[]): string[] {
     const actions = new Set<string>();
-
-    if (cards.some((c) => c.type === 'room')) {
-      actions.add('Calculate quote for 2 nights');
-      actions.add('Place 48h complimentary hold');
-    }
-    if (cards.some((c) => c.type === 'quote')) {
-      actions.add('Lock 48-hour hold now');
-    }
-    if (cards.some((c) => c.type === 'reservation' || c.type === 'lookup')) {
-      actions.add('Fetch all my receipts & invoices');
-      actions.add('Request late check-out');
-    }
-
-    actions.add('Check my recent activity');
-    actions.add('Fetch my receipts & invoices');
-    actions.add('Check suite availability');
-
+    if (cards.some((c) => c.type === 'reservation' || c.type === 'lookup')) actions.add('My receipts and invoices').add('Request a late check-out');
+    actions.add('Rooms this weekend').add('My recent activity').add('Talk to the front desk');
     return Array.from(actions).slice(0, 4);
   }
 

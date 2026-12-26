@@ -137,7 +137,7 @@ const OUTLET_NAMES = new Map<string, string>();
 function modeOf(d: DeviceDTO) {
   const till = d.state.till;
   const where = till ? (OUTLET_NAMES.get(till.outlet) ?? till.outlet) : '';
-  if (till) return till.screen === 'kitchen' ? `Kitchen screen · ${where}` : `Till · ${where}`;
+  if (till) return till.screen === 'kitchen' ? `Orders screen · ${where}` : `Till · ${where}`;
   return d.state.kiosk ? 'Kiosk' : null;
 }
 
@@ -608,7 +608,7 @@ function ModeTab({ d, draft, set }: { d: DeviceDTO; draft: ManagedConfig; set: (
           {(outlets ?? []).map((o) => (
             <optgroup key={o.id} label={o.name}>
               <option value={`till:${o.code}`}>Till for {o.name}</option>
-              <option value={`kitchen:${o.code}`}>Kitchen screen for {o.name}</option>
+              <option value={`kitchen:${o.code}`}>Orders screen for {o.name}</option>
             </optgroup>
           ))}
         </SelectInput>

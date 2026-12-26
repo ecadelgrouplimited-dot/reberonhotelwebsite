@@ -106,7 +106,7 @@ interface CartLine {
   notes: string;
 }
 
-type View = 'SELL' | 'TABLES' | 'BILLS' | 'KITCHEN' | 'MY_SALES';
+type View = 'SELL' | 'TABLES' | 'BILLS' | 'KITCHEN' | 'BAR' | 'MY_SALES';
 type BillFilter = 'OPEN' | 'PAID' | 'ALL';
 
 const OUTLET_ICON: Record<PosOutletType, LucideIcon> = {
@@ -184,6 +184,8 @@ export default function PosPage() {
   const [shiftOpen, setShiftOpen] = useState(false);
   const [slipWidth, setSlipWidthState] = useState<SlipWidth>('fit');
   const [autoPrint, setAutoPrintState] = useState(false);
+  /** This sale's drinks were handed over at the till. Asked every time, so an order never skips the line by accident. */
+  const [handedOver, setHandedOver] = useState(false);
   const [showExtras, setShowExtras] = useState<{ discount: boolean; note: boolean }>({ discount: false, note: false });
   const [lastOrder, setLastOrder] = useState<{
     id: string;
@@ -267,9 +269,10 @@ export default function PosPage() {
   }, [till]);
   // The kitchen/bar screen: this outlet's order queue only, nothing else.
   const kitchenScreen = till?.screen === 'kitchen';
+  const boardView: View = currentOutlet?.type === 'BAR' ? 'BAR' : 'KITCHEN';
   useEffect(() => {
-    if (kitchenScreen) setView('KITCHEN');
-  }, [kitchenScreen]);
+    if (kitchenScreen) setView(boardView);
+  }, [kitchenScreen, boardView]);
 
   const menuById = useMemo(
     () => new Map((outlets ?? []).flatMap((o) => o.categories.flatMap((c) => c.items.map((it) => [it.id, it] as const)))),
@@ -329,7 +332,7 @@ export default function PosPage() {
   );
   // Every ticket (KOT) still being cooked or waiting to go out — one per round per station. The
   // kitchen screen sees only its own station's tickets, whichever outlet the bill belongs to.
-  const kitchenCards = useMemo<KitchenCard[]>(
+  const stationCards = useMemo<KitchenCard[]>(
     () =>
       (orders ?? [])
         .filter((o) => o.status !== 'CANCELLED')
@@ -337,12 +340,17 @@ export default function PosPage() {
         .filter((c) => till?.screen !== 'kitchen' || !currentOutlet || c.ticket.outletId === currentOutlet.id),
     [orders, till, currentOutlet],
   );
+  // The bar has its own line, apart from the kitchen's (ADR-110).
+  const barIds = useMemo(() => new Set((outlets ?? []).filter((o) => o.type === 'BAR').map((o) => o.id)), [outlets]);
+  const barCards = useMemo(() => stationCards.filter((c) => barIds.has(c.ticket.outletId)), [stationCards, barIds]);
+  const kitchenCards = useMemo(() => stationCards.filter((c) => !barIds.has(c.ticket.outletId)), [stationCards, barIds]);
   // A new order on the kitchen screen: a chime, and the screen says so for a moment.
   const seenOrders = useRef<Set<string> | null>(null);
   const [freshOrder, setFreshOrder] = useState(false);
   useEffect(() => {
     if (till?.screen !== 'kitchen') return void (seenOrders.current = null);
-    const ids = new Set(kitchenCards.map((c) => c.ticket.id));
+    if (!orders) return; // still loading: orders already waiting are not new
+    const ids = new Set(stationCards.map((c) => c.ticket.id));
     const before = seenOrders.current;
     seenOrders.current = ids;
     if (!before || ![...ids].some((id) => !before.has(id))) return;
@@ -350,14 +358,15 @@ export default function PosPage() {
     setFreshOrder(true);
     const t = setTimeout(() => setFreshOrder(false), 4000);
     return () => clearTimeout(t);
-  }, [kitchenCards, till]);
+  }, [stationCards, till, orders]);
   const sumUgx = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'UGX').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const sumUsd = (list: PosOrderDTO[]) =>
     list.filter((o) => o.currency === 'USD').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
   const paidTodayUgx = sumUgx(paidToday);
   const waitingUgx = sumUgx(openTabs);
-  const readyCount = kitchenCards.filter((c) => c.ticket.status === 'READY').length;
+  const readyIn = (list: KitchenCard[]) => list.filter((c) => c.ticket.status === 'READY').length;
+  const readyCount = readyIn(stationCards);
 
   // Individual server ownership & My Sales metrics (never mix UGX & USD).
   const isMyBill = (o: PosOrderDTO) =>
@@ -452,7 +461,8 @@ export default function PosPage() {
     { label: 'Sell', icon: ShoppingBag, key: 's', onSelect: () => setView('SELL') },
     { label: 'Tables', icon: _Armchair, key: 't', onSelect: () => setView('TABLES') },
     { label: 'Open bills', icon: Receipt, key: 'b', onSelect: () => { setView('BILLS'); setBillFilter('OPEN'); } },
-    { label: 'Kitchen & bar tickets', icon: _ChefHat, key: 'k', onSelect: () => setView('KITCHEN') },
+    { label: 'Kitchen orders', icon: _ChefHat, key: 'k', onSelect: () => setView('KITCHEN') },
+    { label: 'Bar orders', icon: Wine, key: 'w', onSelect: () => setView('BAR') },
     { label: 'Paid today', icon: _Wallet, onSelect: () => { setView('BILLS'); setBillFilter('PAID'); } },
     { kind: 'separator' },
     ...((till ? [] : outlets ?? []).slice(0, 4).map((o, i) => ({ label: `Outlet: ${o.name}`, icon: _Store, key: String(i + 1), onSelect: () => { setOutletCode(o.code); setView('SELL'); } })) as MenuItem[]),
@@ -602,7 +612,7 @@ export default function PosPage() {
   };
 
   useBarcodeScanner((code) => void onScan(code), {
-    enabled: !kitchenScreen && view !== 'KITCHEN' && !itemDialog && !settleOrder && !shiftOpen && !catOpen,
+    enabled: !kitchenScreen && view !== 'KITCHEN' && view !== 'BAR' && !itemDialog && !settleOrder && !shiftOpen && !catOpen,
   });
 
   const updateQty = (itemId: string, delta: number) => {
@@ -651,7 +661,8 @@ export default function PosPage() {
   };
 
   const resetTicket = () => {
-    if (kitchenScreen) setView('KITCHEN'); // a round sent (or dropped) from the kitchen screen returns to its orders
+    setHandedOver(false);
+    if (kitchenScreen) setView(boardView); // a round sent (or dropped) from the kitchen screen returns to its orders
     setCart([]);
     setTargetOpenOrder(null);
     setEditingOpenOrder(null);
@@ -779,6 +790,8 @@ export default function PosPage() {
         discountMinor: discountMinor.toString(),
         notes: orderNotes.trim() || undefined,
         settleNow,
+        // Given to the guest at the till: it skips the bar's line. Kitchen food on the bill still queues.
+        status: settleNow && handedOver && currentOutlet.type === 'BAR' ? 'COMPLETED' : undefined,
         items: lines(),
       });
     },
@@ -811,7 +824,7 @@ export default function PosPage() {
       const printBill = { label: 'Print bill', onClick: () => printPosSlip(order.id, 'BILL') };
       if (editingOpenOrder) toast.success(`${where} bill updated`, { action: printBill });
       else if (targetOpenOrder) toast.success(`Round sent for ${where}`, { action: printBill });
-      else if (!settleNow) toast.success(`${where} sent to the kitchen · waiting payment`, { action: printBill });
+      else if (!settleNow) toast.success(`${where} sent to the ${currentOutlet?.type === 'BAR' ? 'bar' : 'kitchen'} · waiting payment`, { action: printBill });
       else
         toast.success(`${where} paid · ${money(order.totalMinor, order.currency)}`, {
           description: membershipInCart ? `${order.customerName ?? 'The guest'} is now a Health Club member — see Health Club › Members` : undefined,
@@ -840,7 +853,7 @@ export default function PosPage() {
           at: new Date().toISOString(),
         };
         toast.success(`${where} saved offline · ${money(slip.total, currency)}`, {
-          description: settleNow ? 'Paid — the receipt is issued when the connection is back.' : 'Sent to the kitchen list on this device — syncs when the connection is back.',
+          description: settleNow ? 'Paid — the receipt is issued when the connection is back.' : 'It joins the order list when the connection is back.',
           action: { label: 'Print slip', onClick: () => printOfflineSlip(slip) },
           duration: 10_000,
         });
@@ -870,7 +883,7 @@ export default function PosPage() {
       qc.invalidateQueries({ queryKey: ['pos', 'orders'] });
       qc.invalidateQueries({ queryKey: ['pos', 'tables'] });
       const t = o.tickets.find((x) => x.id === v.id);
-      if (v.status === 'READY') toast.success(`${o.tableOrRoom || o.orderNumber}: KOT ${t?.seq ?? ''} is ready to serve`);
+      if (v.status === 'READY') toast.success(`${o.tableOrRoom || o.orderNumber}: ${t && barIds.has(t.outletId) ? 'BOT' : 'KOT'} ${t?.seq ?? ''} is ready to serve`);
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update the ticket'),
   });
@@ -889,7 +902,7 @@ export default function PosPage() {
   const askClearTickets = async (ids: string[]) => {
     const ok = await confirm({
       title: `Clear ${ids.length} old ticket${ids.length === 1 ? '' : 's'}?`,
-      body: 'Tickets from before today are marked served and leave the kitchen board. Bills, payments and stock are not changed, and the clear is recorded in the audit log.',
+      body: 'Tickets from before today are marked served and leave the board. Bills, payments and stock are not changed, and the clear is recorded in the audit log.',
       confirm: 'Mark served',
     });
     if (ok) clearTickets.mutate(ids);
@@ -967,7 +980,8 @@ export default function PosPage() {
     { id: 'SELL', label: 'Sell', icon: ShoppingBag, count: cart.length ? itemCount : undefined },
     { id: 'TABLES', label: 'Tables', icon: Armchair, count: (tables ?? []).filter((t) => t.openBills.length).length || undefined },
     { id: 'BILLS', label: 'Bills', icon: Receipt, count: openTabs.length || undefined },
-    { id: 'KITCHEN', label: 'Kitchen', icon: ChefHat, count: kitchenCards.length || undefined, hot: readyCount > 0 },
+    { id: 'KITCHEN', label: 'Kitchen', icon: ChefHat, count: kitchenCards.length || undefined, hot: readyIn(kitchenCards) > 0 },
+    { id: 'BAR', label: 'Bar', icon: Wine, count: barCards.length || undefined, hot: readyIn(barCards) > 0 },
     { id: 'MY_SALES', label: 'My sales', icon: UserRound, count: myOpenTabs.length || undefined },
   ];
 
@@ -985,8 +999,8 @@ export default function PosPage() {
 
       {/* Compact single-row POS bar: mode switch + live totals + till controls */}
       <div className={cn('mb-2.5 flex flex-wrap items-center justify-between gap-2', kitchenScreen && 'hidden')}>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="POS mode" className="inline-flex rounded-xl border border-line bg-surface p-0.5 shadow-2xs">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="POS mode" className="inline-flex max-w-full overflow-x-auto rounded-xl border border-line bg-surface p-0.5 shadow-2xs">
             {modes.map((m) => (
               <button
                 key={m.id}
@@ -995,7 +1009,7 @@ export default function PosPage() {
                 aria-selected={view === m.id}
                 onClick={() => setView(m.id)}
                 className={cn(
-                  'relative inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-semibold transition',
+                  'relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-semibold transition',
                   view === m.id ? 'bg-fg text-bg shadow-xs' : 'text-fg-muted hover:text-fg',
                 )}
               >
@@ -1025,7 +1039,7 @@ export default function PosPage() {
               onClick={() => { setView('BILLS'); setBillFilter('OPEN'); }}
             />
             {readyCount > 0 && (
-              <StatChip label="Ready" value={String(readyCount)} dot="bg-emerald-500 animate-pulse" onClick={() => setView('KITCHEN')} />
+              <StatChip label="Ready" value={String(readyCount)} dot="bg-emerald-500 animate-pulse" onClick={() => setView(readyIn(kitchenCards) ? 'KITCHEN' : 'BAR')} />
             )}
           </div>
         </div>
@@ -1086,12 +1100,12 @@ export default function PosPage() {
             <Button
               variant="secondary"
               size="sm"
-              icon={<ChefHat className="size-3.5" />}
+              icon={boardView === 'BAR' ? <Wine className="size-3.5" /> : <ChefHat className="size-3.5" />}
               disabled={!currentOutlet}
-              title="Full-screen kitchen/bar order queue"
+              title={`Full-screen order list for ${currentOutlet?.name ?? 'this outlet'}`}
               onClick={() => currentOutlet && enterTill(currentOutlet.code, 'kitchen')}
             >
-              Kitchen
+              {boardView === 'BAR' ? 'Bar screen' : 'Kitchen'}
             </Button>
           </div>
         )}
@@ -1117,14 +1131,16 @@ export default function PosPage() {
           onRound={startRound}
           onEdit={editBill}
         />
-      ) : view === 'KITCHEN' ? (
+      ) : view === 'KITCHEN' || view === 'BAR' ? (
         ordersLoading ? (
           <Skeleton className="h-80" />
         ) : (
           <div style={kitchenScreen ? { zoom: 1.15 } : undefined}>
           <KitchenBoard
-            cards={kitchenCards}
-            outlets={kitchenScreen && currentOutlet ? [currentOutlet] : outlets ?? []}
+            key={view}
+            station={view}
+            cards={view === 'BAR' ? barCards : kitchenCards}
+            outlets={kitchenScreen && currentOutlet ? [currentOutlet] : (outlets ?? []).filter((o) => (o.type === 'BAR') === (view === 'BAR'))}
             now={now}
             targetOf={prepTarget}
             busyId={ticketStatus.isPending ? (ticketStatus.variables?.id ?? null) : null}
@@ -2150,6 +2166,15 @@ export default function PosPage() {
                         <button type="button" onClick={() => setPaymentMethod('ROOM_FOLIO')} className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-accent hover:underline">
                           <BedDouble className="size-3.5" /> Charge it to {(inHouseGuests ?? []).find((g) => g.reservationId === reservationId)?.rooms ? `room ${(inHouseGuests ?? []).find((g) => g.reservationId === reservationId)!.rooms}` : 'the room'} instead
                         </button>
+                      )}
+                      {currentOutlet?.type === 'BAR' && (
+                        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[12px]">
+                          <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={handedOver} onChange={(e) => setHandedOver(e.target.checked)} />
+                          <span>
+                            <span className="block font-semibold">Already handed over</span>
+                            <span className="text-fg-muted">{handedOver ? 'It won’t join the bar’s order list.' : 'Leave off to put it in the bar’s order list.'}</span>
+                          </span>
+                        </label>
                       )}
                       <div className="grid grid-cols-[auto_1fr] gap-2">
                         <Button variant="ghost" size="lg" icon={<ArrowLeft className="size-4" />} onClick={() => setCheckout(false)} aria-label="Back" />

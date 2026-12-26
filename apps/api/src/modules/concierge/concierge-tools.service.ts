@@ -1,15 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { GuestRequestKind } from '@reberon/db';
-import { t } from '@reberon/contracts';
+import { matchRoute, t, zTravelRoutes } from '@reberon/contracts';
 import type {
   ConciergeActivityItemDTO,
   ConciergeCardDTO,
   ConciergeDocumentItemDTO,
   ConciergeGuestDossierDTO,
   ConciergeGuestIdentityDTO,
+  CurrencyCode,
   LText,
+  OfferDTO,
+  OfferPlanDTO,
 } from '@reberon/contracts';
-import { referenceCode } from '@reberon/utils';
+import { hotelToday, nightsBetween, referenceCode } from '@reberon/utils';
 import { PrismaService } from '../../common/prisma.service.js';
 import { PricingService } from '../booking/pricing.service.js';
 import { BookingService } from '../booking/booking.service.js';
@@ -21,23 +24,18 @@ import { DeepSeekToolDefinition } from './deepseek.client.js';
 const toLText = (v: unknown): LText => (v && typeof v === 'object' ? (v as LText) : {});
 const tr = (v: unknown, fallback = ''): string => t(toLText(v)) || fallback;
 const getMediaUrl = (id?: string | null) =>
-  id ? `${env.MEDIA_PUBLIC_URL || 'https://reberonhotel.com/media'}/i/${id}/1280.webp` : undefined;
+  id ? `${env.MEDIA_PUBLIC_URL}/i/${id}/1280.webp` : undefined;
 
-const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-
-function roomTypeWhere(raw: string) {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return { id: '00000000-0000-0000-0000-000000000000' };
-  if (isUuid(trimmed)) return { id: trimmed };
-  const clean = trimmed
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  const prefix = clean.replace(/-suite|-king|-family|-twin/g, '');
-  return {
-    OR: [{ slug: clean }, ...(prefix && prefix.length >= 3 ? [{ slug: { contains: prefix } }] : [])],
+/** The words of a rich-text field, without its formatting. */
+function richTextPlain(v: unknown): string {
+  const walk = (n: unknown): string => {
+    if (!n || typeof n !== 'object') return '';
+    const node = n as { type?: string; text?: string; content?: unknown[] };
+    const inner = (node.content ?? []).map(walk).join('');
+    return (node.text ?? '') + inner + (['paragraph', 'heading', 'listItem'].includes(node.type ?? '') ? ' ' : '');
   };
+  const doc = (v as { en?: unknown } | null)?.en;
+  return (typeof doc === 'string' ? doc : walk(doc)).replace(/\s+/g, ' ').trim();
 }
 
 /** Booking codes this concierge session has proven (code + the phone or email on the booking). */
@@ -45,8 +43,10 @@ export interface ConciergeAccess {
   codes: string[];
 }
 
-/** The hotel's own line, used as a stand-in phone on concierge holds made without one: never proof. */
-const HOTEL_LINE_DIGITS = '760512691';
+const HOTEL = 'Reberon Hotel';
+
+/** A number the concierge used to put on bookings made without a phone: never proof. */
+const OLD_STAND_IN_PHONE = '760512691';
 const lastDigits = (v: string | null | undefined) => (v || '').replace(/\D/g, '').slice(-9);
 
 /** True when the visitor's phone or email is the one held on the booking's contact. */
@@ -54,10 +54,12 @@ export function contactMatches(
   contact: { phone: string | null; email: string | null },
   phone?: string,
   email?: string,
+  /** The business's own numbers: public, so never proof. */
+  hotelLines: string[] = [],
 ): boolean {
   const claimed = lastDigits(phone);
   const held = lastDigits(contact.phone);
-  if (claimed.length === 9 && held.length === 9 && claimed === held && held !== HOTEL_LINE_DIGITS) return true;
+  if (claimed.length === 9 && held.length === 9 && claimed === held && held !== OLD_STAND_IN_PHONE && !hotelLines.some((l) => lastDigits(l) === held)) return true;
   const e = (email || '').trim().toLowerCase();
   const heldEmail = (contact.email || '').trim().toLowerCase();
   // Placeholder addresses (guest@…, …@guest.reberonhotel.com) are made up from the name, so they prove nothing.
@@ -96,7 +98,23 @@ export class ConciergeToolsService {
       select: { code: true, contact: { select: { phone: true, email: true } } },
     });
     if (!r) return null;
-    return contactMatches(r.contact, phone, email) ? r.code : null;
+    return contactMatches(r.contact, phone, email, (await this.hotelLines()).all) ? r.code : null;
+  }
+
+  /** The WhatsApp line and every number the business publishes, from Settings. */
+  private async hotelLines(): Promise<{ whatsapp: string | null; all: string[] }> {
+    const rows = await this.prisma.setting.findMany({ where: { key: { in: ['contact.whatsapp', 'contact.phones'] } } });
+    const phones = rows.find((x) => x.key === 'contact.phones')?.value;
+    const wa = rows.find((x) => x.key === 'contact.whatsapp')?.value;
+    const list = Array.isArray(phones) ? phones.filter((p): p is string => typeof p === 'string' && !!p) : [];
+    const whatsapp = typeof wa === 'string' && wa ? wa : (list[0] ?? null);
+    return { whatsapp, all: whatsapp ? [whatsapp, ...list] : list };
+  }
+
+  /** Opens WhatsApp to the business, or its contact page when it has no number yet. */
+  private async whatsappUrl(message: string): Promise<{ url: string; phone: string }> {
+    const { whatsapp } = await this.hotelLines();
+    return whatsapp ? { url: `https://wa.me/${whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`, phone: whatsapp } : { url: `${env.WEB_URL}/contact`, phone: '' };
   }
 
   /** Records the codes this session has proven, in place. */
@@ -107,7 +125,7 @@ export class ConciergeToolsService {
   /* ── Dossier: only bookings this session has proven ── */
   async buildGuestDossier(identity: ConciergeGuestIdentityDTO, access?: ConciergeAccess): Promise<ConciergeGuestDossierDTO> {
     const codes = access?.codes ?? [];
-    const webBase = env.WEB_URL || 'https://reberonhotel.com';
+    const webBase = env.WEB_URL;
 
     const dbReservations = codes.length
       ? await this.prisma.reservation.findMany({
@@ -132,7 +150,7 @@ export class ConciergeToolsService {
       const balanceMinor = r.totalMinor - r.paidMinor;
       const paymentUrl =
         balanceMinor > 0n ? `${webBase}/book/return?code=${r.code}&t=${encodeURIComponent(token)}` : undefined;
-      const roomName = r.rooms[0] ? roomTypesMap.get(r.rooms[0].roomTypeId) || 'Highland Suite' : 'Highland Suite';
+      const roomName = r.rooms[0] ? roomTypesMap.get(r.rooms[0].roomTypeId) || 'Room' : 'Room';
       const nights = Math.max(1, Math.round((r.departure.getTime() - r.arrival.getTime()) / 86_400_000));
       return {
         id: r.id,
@@ -142,9 +160,9 @@ export class ConciergeToolsService {
         arrival: r.arrival.toISOString().slice(0, 10),
         departure: r.departure.toISOString().slice(0, 10),
         nights,
-        total: `${Number(r.totalMinor).toLocaleString()} ${r.currency}`,
-        paid: `${Number(r.paidMinor).toLocaleString()} ${r.currency}`,
-        balance: `${Number(balanceMinor).toLocaleString()} ${r.currency}`,
+        total: this.money(r.totalMinor, r.currency),
+        paid: this.money(r.paidMinor, r.currency),
+        balance: this.money(balanceMinor, r.currency),
         currency: r.currency,
         stayUrl,
         paymentUrl,
@@ -171,7 +189,7 @@ export class ConciergeToolsService {
         id: d.id,
         kind: d.kind as 'RECEIPT' | 'INVOICE' | 'REFUND',
         number: d.number,
-        amount: `${Number(d.amountMinor).toLocaleString()} ${d.currency}`,
+        amount: this.money(d.amountMinor, d.currency),
         currency: d.currency,
         issuedAt: d.issuedAt.toISOString(),
         checkCode: check,
@@ -187,7 +205,7 @@ export class ConciergeToolsService {
       activities.push({
         id: `res-${r.code}`,
         kind: 'RESERVATION',
-        title: `Suite Reservation · ${r.roomName}`,
+        title: `Booking · ${r.roomName}`,
         subtitle: `${r.arrival} → ${r.departure} (${r.nights} night${r.nights > 1 ? 's' : ''})`,
         reference: r.code,
         status: r.status,
@@ -237,10 +255,10 @@ export class ConciergeToolsService {
           id: `pos-${po.id}`,
           kind: 'POS_ORDER',
           title: `${po.outlet.name} Order`,
-          subtitle: itemsSummary || po.tableOrRoom || 'Highland Dining & Bar',
+          subtitle: itemsSummary || po.tableOrRoom || 'Restaurant and bar',
           reference: po.orderNumber,
           status: po.status,
-          amount: `${Number(po.totalMinor).toLocaleString()} ${po.currency}`,
+          amount: this.money(po.totalMinor, po.currency),
           timestamp: po.createdAt.toISOString(),
         });
       }
@@ -272,310 +290,34 @@ export class ConciergeToolsService {
     };
   }
 
-  getToolDefinitions(): DeepSeekToolDefinition[] {
+  async getToolDefinitions(): Promise<DeepSeekToolDefinition[]> {
+    const { rooms, facilities } = await this.knowledge();
+    const slugs = rooms.map((r) => r.slug);
+    const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
+    const num = (description: string) => ({ type: 'number', description });
+    const roomArg = str('The room.', slugs.length ? { enum: slugs } : {});
+    const currency = str(`Default UGX. Prices are set per currency; never convert between them.`, { enum: ['UGX', 'USD'] });
+    const stay = { arrival: str('Check-in date, YYYY-MM-DD.'), departure: str('Check-out date, YYYY-MM-DD.'), adults: num('Adults (default 2).'), children: num('Children (default 0).'), currency };
+    const proof = { phone: str('The phone number on the booking, as the guest gave it (proof of ownership).'), email: str('The email on the booking, as the guest gave it (proof of ownership).') };
+    const tool = (name: string, description: string, properties: Record<string, unknown> = {}, required: string[] = []): DeepSeekToolDefinition => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, ...(required.length ? { required } : {}) } } });
     return [
-      {
-        type: 'function',
-        function: {
-          name: 'check_room_availability',
-          description:
-            'Check real-time suite availability, capacity, and nightly rates for requested stay dates at Reberon Hotel (Kapchorwa, 1,900 m).',
-          parameters: {
-            type: 'object',
-            properties: {
-              arrival: { type: 'string', description: 'Check-in date in YYYY-MM-DD format.' },
-              departure: { type: 'string', description: 'Check-out date in YYYY-MM-DD format.' },
-              adults: { type: 'number', description: 'Number of adult guests (default: 2).' },
-              children: { type: 'number', description: 'Number of children (default: 0).' },
-              currency: { type: 'string', enum: ['UGX', 'USD'], description: 'Currency code (default: UGX).' },
-            },
-            required: ['arrival', 'departure'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_room_details',
-          description:
-            'Get detailed specifications, bed configuration, balcony aspect, and features for a specific room type (e.g. elgon-view-king, sipi-twin, coffee-terrace-family, summit-suite).',
-          parameters: {
-            type: 'object',
-            properties: {
-              slug: {
-                type: 'string',
-                description: 'The room slug, e.g. "elgon-view-king", "sipi-twin", "coffee-terrace-family", "summit-suite".',
-              },
-            },
-            required: ['slug'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'calculate_quote',
-          description:
-            'Calculate exact stay costs, deposit requirement (30%), taxes, and cancellation terms for a selected room type and stay dates.',
-          parameters: {
-            type: 'object',
-            properties: {
-              roomSlug: { type: 'string', description: 'Room type slug, e.g. "elgon-view-king".' },
-              arrival: { type: 'string', description: 'Check-in date YYYY-MM-DD.' },
-              departure: { type: 'string', description: 'Check-out date YYYY-MM-DD.' },
-              adults: { type: 'number', description: 'Number of adults.' },
-              children: { type: 'number', description: 'Number of children (default: 0).' },
-              currency: { type: 'string', enum: ['UGX', 'USD'], description: 'Currency code (default: UGX).' },
-            },
-            required: ['roomSlug', 'arrival', 'departure'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'create_booking_hold',
-          description:
-            'Place an instant 48-hour complimentary reservation hold in the Reberon PMS and generate an official stay voucher & payment link. Uses the active guest identity automatically if name/phone are already known.',
-          parameters: {
-            type: 'object',
-            properties: {
-              roomSlug: { type: 'string', description: 'Slug of the suite to book.' },
-              arrival: { type: 'string', description: 'Check-in date YYYY-MM-DD.' },
-              departure: { type: 'string', description: 'Check-out date YYYY-MM-DD.' },
-              adults: { type: 'number', description: 'Number of adults (default: 2).' },
-              children: { type: 'number', description: 'Number of children (default: 0).' },
-              guestName: { type: 'string', description: 'Full name of the guest (optional if session identity is set).' },
-              phone: { type: 'string', description: 'Contact phone number (WhatsApp preferred).' },
-              email: { type: 'string', description: 'Contact email address.' },
-              specialRequests: { type: 'string', description: 'Special requests, dietary preferences, or arrival notes.' },
-              comingFrom: { type: 'string', description: 'Where the guest is travelling from (e.g. Kampala, Mbale, Nairobi), if they said — used to send them the right route.' },
-            },
-            required: ['roomSlug', 'arrival', 'departure'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'lookup_reservation',
-          description:
-            'Open the guest\'s own reservation: status, dates, balance and receipts. Privacy rule: it only opens when the guest gives the booking code (RB-XXXXX) AND the phone number or email on that booking. A name alone never opens a booking. Never guess or invent these values.',
-          parameters: {
-            type: 'object',
-            properties: {
-              code: { type: 'string', description: 'Reservation reference code, e.g. "RB-JKHD5".' },
-              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
-              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_my_receipts_and_invoices',
-          description:
-            'Fetch the receipts, invoices and refund notes of the guest\'s verified booking(s), with printable links. Needs a verified booking: booking code (RB-XXXXX) plus the phone or email on it.',
-          parameters: {
-            type: 'object',
-            properties: {
-              code: { type: 'string', description: 'Booking code (RB-...), if the guest has given it.' },
-              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
-              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_my_recent_activity',
-          description:
-            'Recent activity on the guest\'s verified booking(s): the stay, requests, documents and restaurant/bar orders charged to it. Needs a verified booking: booking code (RB-XXXXX) plus the phone or email on it.',
-          parameters: {
-            type: 'object',
-            properties: {
-              bookingCode: { type: 'string', description: 'Booking code (RB-...), if the guest has given it.' },
-              phone: { type: 'string', description: 'The phone number on the booking, as the guest gave it (proof of ownership).' },
-              email: { type: 'string', description: 'The email on the booking, as the guest gave it (proof of ownership).' },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'verify_hotel_document',
-          description:
-            'Verify the authenticity of any official Reberon Hotel receipt (RCT-...), invoice (INV-...), refund note (RFD-...), or quotation (QUO-...) using its document number and optional check code.',
-          parameters: {
-            type: 'object',
-            properties: {
-              number: { type: 'string', description: 'Document number, e.g. "RCT-2026-00001", "INV-2026-00001", or "QUO-2026-00001".' },
-              checkCode: { type: 'string', description: '8-character check code printed on the document, e.g. "AB12-CD34". Required: ask the guest for it.' },
-            },
-            required: ['number', 'checkCode'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'submit_guest_request',
-          description:
-            'Submit a live in-stay or pre-arrival request (Late Checkout, Mountain Guide, Airport Transfer, Extra Bed, Room Service, Add Night, or Special Request) directly into the PMS for a reservation.',
-          parameters: {
-            type: 'object',
-            properties: {
-              reservationCode: { type: 'string', description: 'Reservation code (e.g. RB-XXXXX). The booking must be verified in this chat (code plus the phone or email on it).' },
-              kind: {
-                type: 'string',
-                enum: ['LATE_CHECKOUT', 'GUIDE', 'TRANSFER', 'EXTRA', 'ADD_NIGHT', 'OTHER'],
-                description: 'Category of request.',
-              },
-              note: { type: 'string', description: 'Specific details of what the guest is requesting (e.g. "Late check-out at 14:00", "Private Sipi Falls ranger at 08:00").' },
-            },
-            required: ['kind', 'note'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'claim_priority_waitlist',
-          description:
-            'Register a guest for the priority first-stay list or for dates when suites are sold out.',
-          parameters: {
-            type: 'object',
-            properties: {
-              guestName: { type: 'string', description: 'Guest full name.' },
-              phone: { type: 'string', description: 'Guest phone or WhatsApp.' },
-              email: { type: 'string', description: 'Guest email address (optional).' },
-              preferredDates: { type: 'string', description: 'Desired stay dates or month.' },
-              roomTypePreference: { type: 'string', description: 'Preferred suite, e.g. "Elgon View King".' },
-              notes: { type: 'string', description: 'Any special notes or party size.' },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_hotel_facilities',
-          description:
-            'Get live details on Reberon Hotel facilities: High-Altitude Athletic Gym & Health Club (steam/sauna/memberships), Highland Restaurant, The Hall (conferences/events), and Solar/Water systems.',
-          parameters: {
-            type: 'object',
-            properties: {
-              category: {
-                type: 'string',
-                enum: ['gym', 'dining', 'hall', 'wellness', 'all'],
-                description: 'Facility category to query.',
-              },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_local_activities',
-          description:
-            'Get trail guides and arrangements for Sipi Falls hikes, Mount Elgon trekking, Arabica coffee roasting tours, and championship altitude running routes.',
-          parameters: {
-            type: 'object',
-            properties: {
-              activity: {
-                type: 'string',
-                enum: ['sipi_falls', 'mount_elgon', 'coffee_tour', 'trail_running', 'all'],
-                description: 'The highland activity to look up.',
-              },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_weather_and_directions',
-          description:
-            'Get Mount Elgon altitude weather (1,900 m ASL) and paved tarmac driving directions from Kampala/Entebbe.',
-          parameters: {
-            type: 'object',
-            properties: {},
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'request_airport_transfer',
-          description:
-            'Arrange private 4x4 sanctuary transfers between Entebbe International Airport (EBB), Kampala, or Mbale and Reberon Hotel Kapchorwa.',
-          parameters: {
-            type: 'object',
-            properties: {
-              pickupLocation: { type: 'string', description: 'Pickup location (e.g. "Entebbe Airport (EBB)", "Kampala", "Mbale").' },
-              date: { type: 'string', description: 'Desired transfer date in YYYY-MM-DD format.' },
-              passengers: { type: 'number', description: 'Number of passengers (1-6).' },
-              guestName: { type: 'string', description: 'Guest name.' },
-              phone: { type: 'string', description: 'Guest WhatsApp or mobile phone.' },
-              flightNumber: { type: 'string', description: 'Flight number if arriving at Entebbe Airport.' },
-            },
-            required: ['pickupLocation'],
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_dining_and_dietary',
-          description:
-            'Get live restaurant POS menu items, Mount Elgon river trout specials, highland breakfast, Arabica coffee ceremony, and dietary accommodations.',
-          parameters: {
-            type: 'object',
-            properties: {
-              interest: {
-                type: 'string',
-                enum: ['trout', 'breakfast', 'coffee', 'dietary', 'menu', 'all'],
-                description: 'Dining topic of interest.',
-              },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'get_weather_and_packing_guide',
-          description:
-            'Get Mount Elgon altitude packing checklist, microclimate temperatures (1,900 m ASL), and road highway conditions.',
-          parameters: {
-            type: 'object',
-            properties: {
-              season: { type: 'string', description: 'Travel month or season.' },
-            },
-          },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'human_handover',
-          description:
-            'Connect the guest directly with Denis Mayamba & Front Desk on WhatsApp (+256 760 512 691) and log a priority desk ticket.',
-          parameters: {
-            type: 'object',
-            properties: {
-              guestName: { type: 'string', description: 'Guest name.' },
-              phone: { type: 'string', description: 'Guest phone.' },
-              summary: { type: 'string', description: 'Brief summary of what the guest needs.' },
-            },
-            required: ['summary'],
-          },
-        },
-      },
+      tool('check_room_availability', 'Which rooms are free for the dates, how many are left, and the real total for the stay.', stay, ['arrival', 'departure']),
+      tool('get_room_details', 'Beds, size, view, amenities and starting price of one room.', { slug: roomArg }, ['slug']),
+      tool('calculate_quote', 'The exact total, deposit and cancellation terms for one room and dates.', { roomSlug: roomArg, ...stay }, ['roomSlug', 'arrival', 'departure']),
+      tool('create_booking', 'Book a room now; the guest pays on arrival. This makes a CONFIRMED booking, not a temporary hold: call it only after the guest has agreed to the room, dates and price.', { roomSlug: roomArg, ...stay, guestName: str('Full name for the booking.'), phone: str('Contact phone number, WhatsApp preferred.'), email: str('Contact email.'), specialRequests: str('Requests or arrival notes.'), comingFrom: str('Where the guest is travelling from, if they said.') }, ['roomSlug', 'arrival', 'departure']),
+      tool('lookup_reservation', "Open the guest's own booking: status, dates, balance and receipts. It opens only with the booking code (RB-XXXXX) AND the phone number or email on that booking. A name alone never opens anything.", { code: str('Booking code, e.g. "RB-JKHD5".'), ...proof }),
+      tool('get_my_receipts_and_invoices', "Receipts, invoices and refund notes of the guest's verified booking(s), with links to print.", { code: str('Booking code (RB-...), if the guest has given it.'), ...proof }),
+      tool('get_my_recent_activity', "Recent activity on the guest's verified booking(s): the stay, requests, documents and orders charged to it.", { bookingCode: str('Booking code (RB-...), if the guest has given it.'), ...proof }),
+      tool('verify_hotel_document', `Check that a receipt (RCT-...), invoice (INV-...), refund note (RFD-...) or quotation (QUO-...) from ${HOTEL} is genuine, by its number and the check code printed on it.`, { number: str('Document number, e.g. "RCT-2026-00001".'), checkCode: str('The 8-character check code printed on the document. Ask the guest for it.') }, ['number', 'checkCode']),
+      tool('submit_guest_request', 'Send a request to the front desk for a verified booking.', { reservationCode: str('Booking code, verified in this chat.'), kind: str('Kind of request.', { enum: ['LATE_CHECKOUT', 'GUIDE', 'TRANSFER', 'EXTRA', 'ADD_NIGHT', 'OTHER'] }), note: str('What the guest is asking for, e.g. "Late check-out at 14:00".') }, ['kind', 'note']),
+      tool('claim_priority_waitlist', 'Put a guest on the waitlist when the dates are full or booking is not open yet.', { guestName: str('Full name.'), phone: str('Phone or WhatsApp.'), email: str('Email (optional).'), preferredDates: str('Dates or month they want.'), roomTypePreference: str('Preferred room.'), notes: str('Party size or notes.') }),
+      tool('get_facilities', 'The facilities, with details of one if named.', { facility: str('Which one the guest asked about.', facilities.length ? { enum: facilities.map((f) => f.slug) } : {}) }),
+      tool('get_local_activities', 'Things to do nearby, and experiences the business sells with their prices.', { interest: str('What the guest is interested in, in a word or two.') }),
+      tool('get_directions', 'How to get here from where the guest is, with a map link.', { from: str('Where the guest is coming from.') }),
+      tool('get_weather', 'The forecast here for the next days, and what to pack.'),
+      tool('request_transfer', 'Transfer prices, and a pick-up request sent to the desk to confirm.', { pickupLocation: str('Where to pick the guest up.'), date: str('Date, YYYY-MM-DD.'), passengers: num('Number of passengers.'), guestName: str('Guest name.'), phone: str('Guest phone or WhatsApp.'), flightNumber: str('Flight number, if they are flying in.') }),
+      tool('get_menu', 'Food and drinks on the menu today, with prices.', { interest: str('A dish, drink or diet to look for, e.g. "vegetarian".') }),
+      tool('human_handover', 'Connect the guest with the front desk on WhatsApp.', { guestName: str('Guest name.'), phone: str('Guest phone.'), summary: str('What the guest needs, briefly.') }, ['summary']),
     ];
   }
 
@@ -600,8 +342,8 @@ export class ConciergeToolsService {
           return await this.handleGetRoomDetails(toolCall.id, mergedArgs);
         case 'calculate_quote':
           return await this.handleCalculateQuote(toolCall.id, mergedArgs);
-        case 'create_booking_hold':
-          return await this.handleCreateBookingHold(toolCall.id, mergedArgs, access);
+        case 'create_booking':
+          return await this.handleCreateBooking(toolCall.id, mergedArgs, access);
         case 'lookup_reservation':
           return await this.handleLookupReservation(toolCall.id, mergedArgs, access);
         case 'get_my_receipts_and_invoices':
@@ -612,22 +354,22 @@ export class ConciergeToolsService {
           return await this.handleVerifyDocument(toolCall.id, mergedArgs);
         case 'submit_guest_request':
           return await this.handleSubmitGuestRequest(toolCall.id, mergedArgs, access);
-        case 'request_airport_transfer':
-          return await this.handleRequestTransfer(toolCall.id, mergedArgs);
-        case 'get_dining_and_dietary':
-          return await this.handleGetDining(toolCall.id, mergedArgs);
-        case 'get_weather_and_packing_guide':
-          return await this.handleGetWeatherAndPacking(toolCall.id, mergedArgs);
         case 'claim_priority_waitlist':
           return await this.handleClaimWaitlist(toolCall.id, mergedArgs);
-        case 'get_hotel_facilities':
+        case 'get_facilities':
           return await this.handleGetFacilities(toolCall.id, mergedArgs);
         case 'get_local_activities':
           return await this.handleGetActivities(toolCall.id, mergedArgs);
-        case 'get_weather_and_directions':
-          return await this.handleGetWeatherAndDirections(toolCall.id);
+        case 'get_directions':
+          return await this.handleGetDirections(toolCall.id, mergedArgs);
+        case 'request_transfer':
+          return await this.handleRequestTransfer(toolCall.id, mergedArgs);
+        case 'get_menu':
+          return await this.handleGetDining(toolCall.id, mergedArgs);
         case 'human_handover':
           return await this.handleHumanHandover(toolCall.id, mergedArgs);
+        case 'get_weather':
+          return await this.handleGetWeather(toolCall.id);
         default:
           return {
             toolCallId: toolCall.id,
@@ -646,429 +388,278 @@ export class ConciergeToolsService {
     }
   }
 
-  /* ── 1. Check Room Availability ── */
-  private async handleCheckAvailability(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const arrival = String(args.arrival || '');
-    const departure = String(args.departure || '');
-    const adults = Number(args.adults) || 2;
-    const children = Number(args.children) || 0;
-    const currency = (args.currency === 'USD' ? 'USD' : 'UGX') as 'UGX' | 'USD';
+  /* ── What the business has published: the only source for what the concierge says ── */
 
-    if (!arrival || !departure) {
-      return {
-        toolCallId: id,
-        name: 'check_room_availability',
-        output: JSON.stringify({ error: 'Please provide arrival and departure dates in YYYY-MM-DD format.' }),
-      };
-    }
+  private async setting<T>(key: string, fallback: T): Promise<T> {
+    const v = (await this.prisma.setting.findUnique({ where: { key } }))?.value;
+    return v === null || v === undefined || v === '' ? fallback : (v as T);
+  }
 
-    const roomTypes = await this.prisma.roomType.findMany({
-      where: { status: 'PUBLISHED', deletedAt: null },
-      include: { hero: true },
-      orderBy: { order: 'asc' },
-    });
+  async profile() {
+    const [address, geo, hours, checkIn, checkOut, bookingOpen, routes] = await Promise.all([
+      this.setting<unknown>('contact.address', {}),
+      this.setting<{ lat: number; lng: number } | null>('contact.geo', null),
+      this.setting<unknown>('contact.hours', {}),
+      this.setting('hotel.checkInTime', '14:00'),
+      this.setting('hotel.checkOutTime', '10:30'),
+      this.setting('features.bookingEnabled', false),
+      this.setting<unknown>('travel.routes', []),
+    ]);
+    const parsed = zTravelRoutes.safeParse(routes);
+    return { address: tr(address), geo, hours: tr(hours), checkIn, checkOut, bookingOpen, routes: parsed.success ? parsed.data : [] };
+  }
 
-    const results = roomTypes.map((rt) => {
-      const fromUgx = rt.fromPriceUgx ? `${Number(rt.fromPriceUgx).toLocaleString()} UGX` : 'Contact desk';
-      const fromUsd = rt.fromPriceUsd ? `$${Number(rt.fromPriceUsd).toLocaleString()}` : '$120';
-      return {
-        name: tr(rt.name),
-        slug: rt.slug,
-        sleepsAdults: rt.sleepsAdults,
-        sleepsChildren: rt.sleepsChildren,
-        startingRate: currency === 'USD' ? fromUsd : fromUgx,
-        rateBoth: `${fromUgx} / ${fromUsd}`,
-        tagline: tr(rt.tagline),
-        viewAspect: tr(rt.view, 'Panoramic Mount Elgon & Valley View'),
-        status: 'Available for instant 48h hold',
-      };
-    });
-
-    const first = roomTypes[0];
-    const card: ConciergeCardDTO | undefined = first
-      ? {
-          type: 'room',
-          slug: first.slug,
-          name: tr(first.name),
-          price: currency === 'USD' ? `$${first.fromPriceUsd || 120}` : `${Number(first.fromPriceUgx || 450000).toLocaleString()} UGX`,
-          currency,
-          imageUrl: getMediaUrl(first.hero?.id),
-          galleryUrls: (first.galleryIds || []).slice(0, 3).map((gid: string) => getMediaUrl(gid)).filter(Boolean) as string[],
-          viewAspect: tr(first.view, 'Mount Elgon Ridge View'),
-          actionUrl: `/accommodation/${first.slug}`,
-          actionLabel: `Inspect ${tr(first.name)}`,
-          secondaryActionUrl: `/book?room=${first.slug}&arrival=${arrival}&departure=${departure}`,
-          secondaryActionLabel: 'Instant 48h Hold',
-        }
-      : undefined;
-
+  /** Rooms, facilities, area pages and FAQs as short lines for the system prompt. */
+  async knowledge() {
+    const [rooms, facilities, places, faqs] = await Promise.all([
+      this.prisma.roomType.findMany({ where: { status: 'PUBLISHED', deletedAt: null }, orderBy: { order: 'asc' }, select: { slug: true, name: true } }),
+      this.prisma.facility.findMany({ where: { status: { not: 'HIDDEN' }, deletedAt: null }, orderBy: { order: 'asc' }, select: { slug: true, name: true, status: true } }),
+      this.prisma.destination.findMany({ where: { status: 'PUBLISHED', deletedAt: null }, orderBy: { order: 'asc' }, select: { slug: true, name: true } }),
+      this.prisma.faqItem.findMany({ orderBy: { order: 'asc' }, take: 30, select: { question: true, answer: true } }),
+    ]);
     return {
-      toolCallId: id,
-      name: 'check_room_availability',
-      output: JSON.stringify({
-        arrival,
-        departure,
-        adults,
-        children,
-        availableSuites: results,
-        bookingNote: 'All suites include highland breakfast & Arabica coffee. Complimentary 48-hour holds available.',
-      }),
-      card,
+      rooms: rooms.map((r) => ({ name: tr(r.name), slug: r.slug })),
+      facilities: facilities.map((f) => ({ name: tr(f.name), slug: f.slug, open: f.status === 'AVAILABLE' })),
+      places: places.map((d) => ({ name: tr(d.name), slug: d.slug })),
+      faqs: faqs.map((f) => ({ q: tr(f.question), a: richTextPlain(f.answer).slice(0, 300) })),
     };
   }
 
-  /* ── 2. Get Room Details ── */
-  private async handleGetRoomDetails(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const slug = String(args.slug || '').trim().toLowerCase();
-    let rt = await this.prisma.roomType.findFirst({
-      where: {
-        ...roomTypeWhere(slug),
-        status: 'PUBLISHED',
-        deletedAt: null,
-      },
-      include: {
-        hero: true,
-        amenities: { include: { amenity: true }, orderBy: { order: 'asc' } },
-      },
-    });
+  /** The published room a guest means: its address, its id, or part of its name. */
+  private async findRoom(raw: unknown) {
+    const q = String(raw || '').trim().toLowerCase();
+    if (!q) return null;
+    const rooms = await this.prisma.roomType.findMany({ where: { status: 'PUBLISHED', deletedAt: null }, include: { hero: true, amenities: { include: { amenity: true }, orderBy: { order: 'asc' } } }, orderBy: { order: 'asc' } });
+    const slug = q.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return rooms.find((r) => r.id === q || r.slug === slug) ?? rooms.find((r) => tr(r.name).toLowerCase() === q) ?? (slug.length >= 3 ? rooms.find((r) => r.slug.includes(slug) || tr(r.name).toLowerCase().includes(q)) : undefined) ?? null;
+  }
 
-    if (!rt) {
-      const allRooms = await this.prisma.roomType.findMany({
-        where: { status: 'PUBLISHED', deletedAt: null },
-        include: {
-          hero: true,
-          amenities: { include: { amenity: true }, orderBy: { order: 'asc' } },
-        },
-      });
-      rt = allRooms.find((r) => r.slug.toLowerCase().includes(slug) || tr(r.name).toLowerCase().includes(slug)) || null;
-    }
+  private money(amount: bigint | string, currency: string) {
+    return this.booking.money(BigInt(amount), currency);
+  }
 
-    if (!rt) {
+  private fromPrice(r: { fromPriceUgx: bigint | null; fromPriceUsd: bigint | null }, currency: string = 'UGX') {
+    const v = currency === 'USD' ? r.fromPriceUsd : r.fromPriceUgx;
+    return v === null ? null : `from ${this.money(v, currency)}`;
+  }
+
+  private fail(id: string, name: string, error: string): ToolExecutionResult {
+    return { toolCallId: id, name, output: JSON.stringify({ error }) };
+  }
+
+  /** Valid stay dates, or what to ask the guest for. */
+  private stay(args: Record<string, unknown>): { arrival: string; departure: string } | { error: string } {
+    const arrival = String(args.arrival || '').trim();
+    const departure = String(args.departure || '').trim();
+    const ok = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+    if (!ok(arrival) || !ok(departure)) return { error: 'Ask the guest for arrival and departure dates (YYYY-MM-DD).' };
+    if (arrival < hotelToday()) return { error: 'The arrival date is in the past. Ask for a new date.' };
+    if (departure <= arrival) return { error: 'The departure date must be after the arrival date.' };
+    if (nightsBetween(arrival, departure) > 60) return { error: 'For stays over 60 nights, hand the guest to the front desk.' };
+    return { arrival, departure };
+  }
+
+  private async offers(args: Record<string, unknown>, dates: { arrival: string; departure: string }) {
+    const currency = (args.currency === 'USD' ? 'USD' : 'UGX') as CurrencyCode;
+    const adults = Math.min(30, Math.max(1, Math.trunc(Number(args.adults)) || 2));
+    const children = Math.min(20, Math.max(0, Math.trunc(Number(args.children)) || 0));
+    return { currency, adults, children, result: await this.pricing.availability({ ...dates, adults, children, currency }) };
+  }
+
+  /**
+   * The rate the concierge quotes AND books, so the two can never differ: the first public rate that
+   * can be paid on arrival, else the first one.
+   */
+  private bookable(offer: OfferDTO): OfferPlanDTO | undefined {
+    return offer.plans.find((p) => p.depositPercent < 100) ?? offer.plans[0];
+  }
+
+  /* ── 1. Rooms free for the dates, with their real prices ── */
+  private async handleCheckAvailability(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const name = 'check_room_availability';
+    const dates = this.stay(args);
+    if ('error' in dates) return this.fail(id, name, dates.error);
+    const { currency, adults, children, result } = await this.offers(args, dates);
+    const { bookingOpen } = await this.profile();
+
+    const rooms = result.offers.map((o) => {
+      const plan = this.bookable(o);
       return {
-        toolCallId: id,
-        name: 'get_room_details',
-        output: JSON.stringify({ error: `Room type "${slug}" was not found.` }),
+        name: t(o.roomType.name),
+        slug: o.roomType.slug,
+        available: o.plans.length > 0,
+        roomsLeft: o.available,
+        roomsNeeded: o.roomsNeeded,
+        reason: o.unavailableReason ?? undefined,
+        total: plan ? this.money(plan.totalMinor, currency) : undefined,
+        rate: plan ? t(plan.name) : undefined,
+        rates: o.plans.map((p) => ({ rate: t(p.name), total: this.money(p.totalMinor, currency), deposit: this.money(p.depositMinor, currency) })),
       };
-    }
+    });
+    const free = result.offers.find((o) => o.plans.length);
+    const room = free ? await this.findRoom(free.roomType.slug) : null;
+    const query = `arrival=${dates.arrival}&departure=${dates.departure}`;
+    const card: ConciergeCardDTO | undefined = free && room
+      ? {
+          type: 'room',
+          slug: room.slug,
+          name: tr(room.name),
+          price: `${rooms.find((r) => r.slug === room.slug)!.total} · ${result.nights} night${result.nights > 1 ? 's' : ''}`,
+          currency,
+          imageUrl: getMediaUrl(room.hero?.id),
+          galleryUrls: room.galleryIds.slice(0, 3).map((g) => getMediaUrl(g)!).filter(Boolean),
+          viewAspect: tr(room.view) || undefined,
+          bedSetup: tr(room.bedConfig) || undefined,
+          actionUrl: `/accommodation/${room.slug}`,
+          actionLabel: `See ${tr(room.name)}`,
+          ...(bookingOpen ? { secondaryActionUrl: `/book?room=${room.slug}&${query}`, secondaryActionLabel: 'Book these dates' } : {}),
+        }
+      : undefined;
+    return { toolCallId: id, name, output: JSON.stringify({ ...dates, nights: result.nights, adults, children, currency, onlineBookingOpen: bookingOpen, rooms, priceNote: t(result.taxNote) }), card };
+  }
 
-    const amenitiesList = rt.amenities.map((a) => tr(a.amenity.name));
+  /* ── 2. One room ── */
+  private async handleGetRoomDetails(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const name = 'get_room_details';
+    const rt = await this.findRoom(args.slug);
+    if (!rt) return this.fail(id, name, `There is no room called "${String(args.slug || '')}".`);
+    const { bookingOpen } = await this.profile();
+    const sleeps = `${rt.sleepsAdults} adult${rt.sleepsAdults === 1 ? '' : 's'}${rt.sleepsChildren ? `, ${rt.sleepsChildren} child${rt.sleepsChildren === 1 ? '' : 'ren'}` : ''}`;
     const card: ConciergeCardDTO = {
       type: 'room',
       slug: rt.slug,
       name: tr(rt.name),
-      price: rt.fromPriceUgx ? `${Number(rt.fromPriceUgx).toLocaleString()} UGX` : '$120',
+      price: this.fromPrice(rt) ?? 'Ask the desk',
       currency: 'UGX',
       imageUrl: getMediaUrl(rt.hero?.id),
-      galleryUrls: (rt.galleryIds || []).slice(0, 3).map((gid: string) => getMediaUrl(gid)).filter(Boolean) as string[],
-      viewAspect: tr(rt.view, 'Mount Elgon Ridge View'),
-      bedSetup: `${rt.sleepsAdults} adults, ${rt.sleepsChildren} children`,
-      actionUrl: `/book?room=${rt.slug}`,
-      actionLabel: `Book ${tr(rt.name)}`,
-      secondaryActionUrl: `/accommodation/${rt.slug}`,
-      secondaryActionLabel: 'Floor Plan & Photos',
+      galleryUrls: rt.galleryIds.slice(0, 3).map((g) => getMediaUrl(g)!).filter(Boolean),
+      viewAspect: tr(rt.view) || undefined,
+      bedSetup: tr(rt.bedConfig) || sleeps,
+      actionUrl: `/accommodation/${rt.slug}`,
+      actionLabel: `See ${tr(rt.name)}`,
+      ...(bookingOpen ? { secondaryActionUrl: `/book?room=${rt.slug}`, secondaryActionLabel: 'Choose dates' } : {}),
     };
-
     return {
       toolCallId: id,
-      name: 'get_room_details',
+      name,
       output: JSON.stringify({
-        name: tr(rt.name),
-        slug: rt.slug,
-        tagline: tr(rt.tagline),
-        description: tr(rt.description),
-        sleepsAdults: rt.sleepsAdults,
-        sleepsChildren: rt.sleepsChildren,
-        viewAspect: tr(rt.view, 'Mount Elgon Ridge View'),
-        amenities: amenitiesList,
-        rates: {
-          ugx: rt.fromPriceUgx ? Number(rt.fromPriceUgx).toLocaleString() : null,
-          usd: rt.fromPriceUsd ? Number(rt.fromPriceUsd).toLocaleString() : null,
-        },
+        name: tr(rt.name), slug: rt.slug, tagline: tr(rt.tagline), description: richTextPlain(rt.description).slice(0, 1200), sleeps, beds: tr(rt.bedConfig), sizeSqm: rt.sizeSqm, view: tr(rt.view),
+        amenities: rt.amenities.map((a) => tr(a.amenity.name)),
+        fromPrice: { base: this.fromPrice(rt), usd: this.fromPrice(rt, 'USD') },
       }),
       card,
     };
   }
 
-  /* ── 3. Calculate Quote ── */
+  /* ── 3. The price of a stay ── */
   private async handleCalculateQuote(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const slug = String(args.roomSlug || '').trim();
-    const arrival = String(args.arrival || '').trim();
-    const departure = String(args.departure || '').trim();
-    const currency = (args.currency === 'USD' ? 'USD' : 'UGX') as 'UGX' | 'USD';
-
-    let rt = await this.prisma.roomType.findFirst({
-      where: {
-        ...roomTypeWhere(slug),
-        status: 'PUBLISHED',
-        deletedAt: null,
-      },
-    });
-
-    if (!rt) {
-      const allRooms = await this.prisma.roomType.findMany({ where: { status: 'PUBLISHED', deletedAt: null } });
-      rt =
-        allRooms.find(
-          (r) => r.slug.toLowerCase().includes(slug.toLowerCase()) || tr(r.name).toLowerCase().includes(slug.toLowerCase()),
-        ) || null;
-    }
-
-    const d1 = new Date(`${arrival}T00:00:00Z`);
-    const d2 = new Date(`${departure}T00:00:00Z`);
-    const nights = Math.max(1, Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)));
-
-    const baseUgx = Number(rt?.fromPriceUgx || 450_000);
-    const baseUsd = Number(rt?.fromPriceUsd || 120);
-
-    const nightlyMinor = currency === 'USD' ? baseUsd : baseUgx;
-    const total = nightlyMinor * nights;
-    const deposit = Math.round(total * 0.3);
-
-    const roomName = rt ? tr(rt.name) : 'Highland Suite';
-    const totalStr = currency === 'USD' ? `$${total.toLocaleString()}` : `${total.toLocaleString()} UGX`;
-    const depositStr = currency === 'USD' ? `$${deposit.toLocaleString()}` : `${deposit.toLocaleString()} UGX`;
-
+    const name = 'calculate_quote';
+    const dates = this.stay(args);
+    if ('error' in dates) return this.fail(id, name, dates.error);
+    const room = await this.findRoom(args.roomSlug);
+    if (!room) return this.fail(id, name, 'Ask which room the guest wants a price for.');
+    const { currency, result } = await this.offers(args, dates);
+    const offer = result.offers.find((o) => o.roomType.id === room.id);
+    const plan = offer && this.bookable(offer);
+    if (!offer || !plan) return this.fail(id, name, `${tr(room.name)} cannot be sold for these dates: ${offer?.unavailableReason ?? 'not available'}. Check the other rooms.`);
+    const { bookingOpen } = await this.profile();
     const card: ConciergeCardDTO = {
       type: 'quote',
-      roomName,
-      arrival,
-      departure,
-      nights,
-      total: totalStr,
-      deposit: depositStr,
+      roomName: tr(room.name) + (offer.roomsNeeded > 1 ? ` × ${offer.roomsNeeded}` : ''),
+      ...dates,
+      nights: result.nights,
+      total: this.money(plan.totalMinor, currency),
+      deposit: this.money(plan.depositMinor, currency),
       currency,
-      inclusions: [
-        'Farm-fresh Mount Elgon breakfast & Arabica coffee',
-        '24/7 solar hot water & high-altitude tea station',
-        'High-altitude athletic gym & pine running trails',
-        'All regional taxes included — zero hidden charges',
-      ],
-      actionUrl: `/book?room=${rt?.slug || ''}&arrival=${arrival}&departure=${departure}`,
-      actionLabel: 'Hold Suite at This Rate',
+      inclusions: [t(plan.name), t(plan.description), t(result.taxNote)].filter(Boolean),
+      ...(bookingOpen ? { actionUrl: `/book?room=${room.slug}&arrival=${dates.arrival}&departure=${dates.departure}`, actionLabel: 'Book at this price' } : {}),
     };
-
     return {
       toolCallId: id,
-      name: 'calculate_quote',
-      output: JSON.stringify({
-        roomName,
-        nights,
-        currency,
-        nightlyRate: currency === 'USD' ? `$${nightlyMinor}` : `${nightlyMinor.toLocaleString()} UGX`,
-        total: totalStr,
-        depositRequired: depositStr,
-        inclusions: card.inclusions,
-      }),
+      name,
+      output: JSON.stringify({ room: card.roomName, ...dates, nights: result.nights, rates: offer.plans.map((p) => ({ rate: t(p.name), total: this.money(p.totalMinor, currency), deposit: this.money(p.depositMinor, currency), depositPercent: p.depositPercent, cancellation: t(p.cancellation) })) }),
       card,
     };
   }
 
-  /* ── 4. Create Booking Hold ── */
-  private async handleCreateBookingHold(
-    id: string,
-    args: Record<string, unknown>,
-    access: ConciergeAccess,
-  ): Promise<ToolExecutionResult> {
-    const slug = String(args.roomSlug || '').trim();
-    const arrivalStr = String(args.arrival || '').trim();
-    const departureStr = String(args.departure || '').trim();
-    const adults = Math.max(1, Number(args.adults) || 2);
-    const children = Math.max(0, Number(args.children) || 0);
-    const guestName = String(args.guestName || '').trim() || 'Valued Guest';
+  /* ── 4. Book a room, paid on arrival ── */
+  private async handleCreateBooking(id: string, args: Record<string, unknown>, access: ConciergeAccess): Promise<ToolExecutionResult> {
+    const name = 'create_booking';
+    if (!(await this.profile()).bookingOpen) return this.fail(id, name, 'Online booking is not open yet. Offer the front desk (human_handover) or the waitlist.');
+    const dates = this.stay(args);
+    if ('error' in dates) return this.fail(id, name, dates.error);
+    const rt = await this.findRoom(args.roomSlug);
+    if (!rt) return this.fail(id, name, 'Ask which room the guest wants.');
+    const guestName = String(args.guestName || '').trim();
     const phone = String(args.phone || '').trim();
     const email = String(args.email || '').trim().toLowerCase();
-    const specialRequests = String(args.specialRequests || '');
-    const comingFrom = String(args.comingFrom || '').trim().slice(0, 80);
-    const currency = (args.currency === 'USD' ? 'USD' : 'UGX') as 'UGX' | 'USD';
-
-    let rt = await this.prisma.roomType.findFirst({
-      where: {
-        ...roomTypeWhere(slug),
-        status: 'PUBLISHED',
-        deletedAt: null,
-      },
-    });
-
-    if (!rt) {
-      const allRooms = await this.prisma.roomType.findMany({ where: { status: 'PUBLISHED', deletedAt: null } });
-      rt =
-        allRooms.find(
-          (r) => r.slug.toLowerCase().includes(slug.toLowerCase()) || tr(r.name).toLowerCase().includes(slug.toLowerCase()),
-        ) || null;
-    }
-
-    if (!rt) {
-      return {
-        toolCallId: id,
-        name: 'create_booking_hold',
-        output: JSON.stringify({ error: `Selected suite "${slug}" not found in hotel catalog.` }),
-      };
-    }
-
-    let ratePlan = await this.prisma.ratePlan.findFirst({
-      where: { isActive: true },
-      orderBy: { order: 'asc' },
-    });
-    if (!ratePlan) {
-      ratePlan = await this.prisma.ratePlan.findFirst();
-    }
-    if (!ratePlan) {
-      return {
-        toolCallId: id,
-        name: 'create_booking_hold',
-        output: JSON.stringify({ error: 'No active rate plan found in system.' }),
-      };
-    }
-
-    const guestEmail =
-      email && email.includes('@')
-        ? email
-        : `${guestName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'guest'}@guest.reberonhotel.com`;
-    const guestPhone = phone || '+256760512691';
+    if (!guestName || guestName === 'Guest') return this.fail(id, name, 'Ask for the name the booking is for.');
+    if (!phone) return this.fail(id, name, 'A phone number is needed to book a room. Ask the guest for it.');
+    const { currency, adults, children, result } = await this.offers(args, dates);
+    const offer = result.offers.find((o) => o.roomType.id === rt.id);
+    const plan = offer && this.bookable(offer);
+    if (!offer || !plan || plan.depositPercent >= 100) return this.fail(id, name, `${tr(rt.name)} cannot be booked for these dates: ${offer?.unavailableReason ?? 'not available'}.`);
+    const notes = String(args.specialRequests || '').trim().slice(0, 800);
 
     try {
-      const bookingResult = await this.booking.start({
-        arrival: arrivalStr,
-        departure: departureStr,
+      const booked = await this.booking.start({
+        ...dates,
         adults,
         children,
         currency,
         roomTypeId: rt.id,
-        ratePlanId: ratePlan.id,
-        rooms: 1,
+        ratePlanId: plan.ratePlanId,
+        rooms: offer.roomsNeeded,
         extras: [],
         payInFull: false,
         payAtPremises: true,
-        guest: {
-          name: guestName,
-          phone: guestPhone,
-          email: guestEmail,
-        },
-        notes: specialRequests
-          ? `Sipi Concierge AI Hold: ${specialRequests}`
-          : 'Booked via Sipi Concierge AI (48-hr complimentary hold / Pay at premises)',
-        comingFrom: comingFrom || undefined,
+        guest: { name: guestName, phone, email: email.includes('@') ? email : `${guestName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'guest'}@guest.reberonhotel.com` },
+        notes: notes ? `Booked in the concierge chat. ${notes}` : 'Booked in the concierge chat, to pay on arrival',
+        comingFrom: String(args.comingFrom || '').trim().slice(0, 80) || undefined,
         requests: [],
         consent: true,
       });
 
-      // The visitor who made this hold may see it in this chat.
-      this.grant(access, bookingResult.code);
-      const token = bookingResult.accessToken || this.booking.accessToken(bookingResult.code);
-      const webBase = env.WEB_URL || 'https://reberonhotel.com';
-      const stayUrl = `${webBase}/stay?code=${bookingResult.code}&t=${encodeURIComponent(token)}`;
-      const paymentUrl = `${webBase}/book/return?code=${bookingResult.code}&t=${encodeURIComponent(token)}`;
+      // The visitor who made this booking may see it in this chat.
+      this.grant(access, booked.code);
+      const token = booked.accessToken || this.booking.accessToken(booked.code);
+      const stayUrl = `${env.WEB_URL}/stay?code=${booked.code}&t=${encodeURIComponent(token)}`;
+      const total = this.money(plan.totalMinor, currency);
 
       try {
-        const contact = await this.prisma.contact.findFirst({
-          where: { OR: [{ phone: guestPhone }, ...(email ? [{ email }] : [])] },
-        });
-        if (contact) {
-          await this.prisma.conversation.create({
-            data: {
-              reference: referenceCode('CN'),
-              contactId: contact.id,
-              channel: 'WEB_FORM',
-              intent: 'STAY',
-              status: 'NEW',
-              subject: `Concierge Agentic Hold: ${guestName} (${bookingResult.code})`,
-              context: {
-                source: 'Sipi Concierge AI',
-                reservationCode: bookingResult.code,
-                suite: tr(rt.name),
-                arrival: arrivalStr,
-                departure: departureStr,
-                phone: guestPhone,
-                email: email || null,
-                notes: specialRequests || null,
-              },
-            },
-          });
-        }
-      } catch (err) {
-        this.log.warn(`Could not create inbox conversation for concierge booking: ${err}`);
-      }
-
-      try {
-        const staffEmails =
-          ((await this.prisma.setting.findUnique({ where: { key: 'notifications.staffEmails' } }))?.value as
-            | string[]
-            | undefined) ?? [];
-        for (const staffTo of staffEmails) {
+        const staff = await this.setting<string[]>('notifications.staffEmails', []);
+        for (const to of staff) {
           await this.notifications.email({
-            to: staffTo,
-            subject: `🤖 Sipi Concierge: Reservation ${bookingResult.code} (${guestName})`,
-            heading: `New Concierge Reservation: ${guestName}`,
-            paragraphs: [
-              `Sipi Concierge completed a confirmed reservation hold for **${guestName}**.`,
-              `**Suite**: ${tr(rt.name)} | **Dates**: ${arrivalStr} to ${departureStr} (${adults} adults${children ? `, ${children} children` : ''})`,
-              `**Contact**: ${guestPhone} ${email ? `| ${email}` : ''}`,
-              specialRequests ? `**Special Requests**: ${specialRequests}` : 'No special requests specified.',
-            ],
-            facts: [
-              ['Reservation Code', bookingResult.code],
-              ['Status', 'CONFIRMED (Pay at premises / 48h hold)'],
-              ['Suite', tr(rt.name)],
-            ],
-            action: {
-              label: 'View in PMS Admin',
-              url: `${env.ADMIN_URL || 'https://reberonhotel.com'}/reservations/${bookingResult.code}`,
-            },
+            to,
+            subject: `Concierge booking ${booked.code} (${guestName})`,
+            heading: `New booking from the concierge: ${guestName}`,
+            paragraphs: [`${tr(rt.name)}, ${dates.arrival} to ${dates.departure}. The guest pays on arrival.`, `Contact: ${phone}${email ? `, ${email}` : ''}`, notes ? `Requests: ${notes}` : 'No special requests.'],
+            facts: [['Booking code', booked.code], ['Room', tr(rt.name)], ['Total', total]],
+            action: { label: 'Open the booking', url: `${env.ADMIN_URL}/reservations/${booked.code}` },
           });
         }
       } catch (err) {
-        this.log.warn(`Could not send staff notification email: ${err}`);
+        this.log.warn(`Could not email staff about a concierge booking: ${err}`);
       }
-
-      const resRecord = await this.prisma.reservation.findUnique({ where: { code: bookingResult.code } });
-      const totalStr = resRecord
-        ? `${Number(resRecord.totalMinor).toLocaleString()} ${resRecord.currency}`
-        : `${currency === 'USD' ? '$' : ''}Confirmed`;
 
       const card: ConciergeCardDTO = {
         type: 'reservation',
-        code: bookingResult.code,
-        status: 'CONFIRMED · 48-HR HOLD',
+        code: booked.code,
+        status: 'CONFIRMED · PAY ON ARRIVAL',
         roomName: tr(rt.name),
-        arrival: arrivalStr,
-        departure: departureStr,
-        total: totalStr,
+        ...dates,
+        total,
         currency,
         stayUrl,
         receiptUrl: stayUrl,
-        paymentUrl,
         actionUrl: stayUrl,
-        actionLabel: 'View & Print Stay Voucher',
-        secondaryActionUrl: paymentUrl,
-        secondaryActionLabel: 'Pay Deposit Online',
+        actionLabel: 'Open my stay',
       };
-
-      return {
-        toolCallId: id,
-        name: 'create_booking_hold',
-        output: JSON.stringify({
-          success: true,
-          reservationCode: bookingResult.code,
-          guestName,
-          roomName: tr(rt.name),
-          stayDates: `${arrivalStr} to ${departureStr}`,
-          status: 'Confirmed & held in Reberon PMS',
-          stayUrl,
-          paymentUrl,
-        }),
-        card,
-      };
+      return { toolCallId: id, name, output: JSON.stringify({ success: true, code: booked.code, guestName, room: tr(rt.name), ...dates, total, payment: 'Paid on arrival', stayUrl }), card };
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.log.error(`Failed to execute booking.start in concierge: ${errMsg}`);
-      return {
-        toolCallId: id,
-        name: 'create_booking_hold',
-        output: JSON.stringify({
-          error: errMsg,
-          guestName,
-          room: tr(rt.name),
-        }),
-      };
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log.error(`Concierge booking failed: ${msg}`);
+      return this.fail(id, name, msg);
     }
   }
 
@@ -1113,14 +704,14 @@ export class ConciergeToolsService {
 
     const r = reservation;
     const token = this.booking.accessToken(r.code);
-    const webBase = env.WEB_URL || 'https://reberonhotel.com';
+    const webBase = env.WEB_URL;
     const stayUrl = `${webBase}/stay?code=${r.code}&t=${encodeURIComponent(token)}`;
     const balanceMinor = r.totalMinor - r.paidMinor;
     const paymentUrl =
       balanceMinor > 0n ? `${webBase}/book/return?code=${r.code}&t=${encodeURIComponent(token)}` : undefined;
 
     const firstRoom = r.rooms[0];
-    let roomName = 'Mount Elgon Suite';
+    let roomName = 'Room';
     if (firstRoom) {
       const rt = await this.prisma.roomType.findUnique({ where: { id: firstRoom.roomTypeId } });
       if (rt) roomName = tr(rt.name);
@@ -1142,7 +733,7 @@ export class ConciergeToolsService {
         id: d.id,
         kind: d.kind as 'RECEIPT' | 'INVOICE' | 'REFUND',
         number: d.number,
-        amount: `${Number(d.amountMinor).toLocaleString()} ${d.currency}`,
+        amount: this.money(d.amountMinor, d.currency),
         currency: d.currency,
         issuedAt: d.issuedAt.toISOString(),
         checkCode: check,
@@ -1164,9 +755,9 @@ export class ConciergeToolsService {
       arrival: arrivalStr,
       departure: departureStr,
       nights,
-      total: `${Number(r.totalMinor).toLocaleString()} ${r.currency}`,
-      paid: `${Number(r.paidMinor).toLocaleString()} ${r.currency}`,
-      balance: `${Number(balanceMinor).toLocaleString()} ${r.currency}`,
+      total: this.money(r.totalMinor, r.currency),
+      paid: this.money(r.paidMinor, r.currency),
+      balance: this.money(balanceMinor, r.currency),
       currency: r.currency,
       stayUrl,
       receiptUrl: attachedDocs[0]?.printUrl || stayUrl,
@@ -1244,7 +835,7 @@ export class ConciergeToolsService {
     };
   }
 
-  /* ── 7. Fetch Guest's Recent Actions & Activities Across Reberon Hotel ── */
+  /* ── 7. Fetch Guest's Recent Actions & Activities Across the Hotel ── */
   private async handleGetRecentActivity(
     id: string,
     args: Record<string, unknown>,
@@ -1284,7 +875,7 @@ export class ConciergeToolsService {
   private async handleVerifyDocument(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const number = String(args.number || '').trim().toUpperCase();
     const checkCode = String(args.checkCode || '').trim().toUpperCase();
-    const webBase = env.WEB_URL || 'https://reberonhotel.com';
+    const webBase = env.WEB_URL;
 
     if (!number) {
       return {
@@ -1314,7 +905,7 @@ export class ConciergeToolsService {
           kind: res.kind,
           number: res.number,
           checkCode,
-          amount: `${Number(res.amountMinor).toLocaleString()} ${res.currency}`,
+          amount: this.money(res.amountMinor, res.currency),
           issuedAt: res.issuedAt.slice(0, 10),
           voided: res.voided,
           verifyUrl: `${webBase}/verify?number=${encodeURIComponent(res.number)}&check=${encodeURIComponent(checkCode)}`,
@@ -1352,7 +943,7 @@ export class ConciergeToolsService {
     const kind: GuestRequestKind = validKinds.includes(kindRaw as GuestRequestKind)
       ? (kindRaw as GuestRequestKind)
       : 'OTHER';
-    const note = String(args.note || 'Guest service request via Sipi Concierge').trim();
+    const note = String(args.note || 'Request from the concierge chat').trim();
 
     const reservation = await this.prisma.reservation.findUnique({
       where: { code: rawCode },
@@ -1365,7 +956,7 @@ export class ConciergeToolsService {
         name: 'submit_guest_request',
         output: JSON.stringify({
           success: false,
-          message: 'Could not find an active reservation to attach this request to. Please provide your booking code (RB-XXXXX) or place a reservation hold first.',
+          message: 'Could not find an active reservation to attach this request to. Please provide your booking code (RB-XXXXX) or make a booking first.',
         }),
       };
     }
@@ -1374,13 +965,13 @@ export class ConciergeToolsService {
       data: {
         reservationId: reservation.id,
         kind,
-        note: `[Sipi Concierge] ${note}`,
+        note: `[Concierge] ${note}`,
         status: 'NEW',
       },
     });
 
     const token = this.booking.accessToken(reservation.code);
-    const webBase = env.WEB_URL || 'https://reberonhotel.com';
+    const webBase = env.WEB_URL;
     const stayUrl = `${webBase}/stay?code=${reservation.code}&t=${encodeURIComponent(token)}`;
 
     const card: ConciergeCardDTO = {
@@ -1402,7 +993,7 @@ export class ConciergeToolsService {
         success: true,
         reservationCode: reservation.code,
         requestKind: kind,
-        status: 'Logged in Reberon PMS for Front Desk action',
+        status: `Sent to ${HOTEL} for the front desk`,
         note,
       }),
       card,
@@ -1412,10 +1003,13 @@ export class ConciergeToolsService {
   /* ── 10. Claim Priority Waitlist ── */
   private async handleClaimWaitlist(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const guestName = String(args.guestName || 'Valued Guest').trim();
-    const phone = String(args.phone || '+256760512691').trim();
+    const phone = String(args.phone || '').trim();
+    if (!phone) {
+      return { toolCallId: id, name: 'claim_priority_waitlist', output: JSON.stringify({ error: 'A phone number is needed to join the waitlist. Ask the guest for it.' }) };
+    }
     const email = String(args.email || '').trim().toLowerCase();
-    const preferredDates = String(args.preferredDates || 'Upcoming Season');
-    const roomTypePreference = String(args.roomTypePreference || 'Any Suite');
+    const preferredDates = String(args.preferredDates || 'Not said');
+    const roomTypePreference = String(args.roomTypePreference || 'Any room');
     const notes = String(args.notes || '');
 
     let contact = await this.prisma.contact.findFirst({
@@ -1432,7 +1026,7 @@ export class ConciergeToolsService {
       data: {
         reference: ref,
         contactId: contact.id,
-        note: `Sipi Concierge claim: ${preferredDates}. Suite preference: ${roomTypePreference}. Notes: ${notes}`,
+        note: `From the concierge: ${preferredDates}. Room preference: ${roomTypePreference}. Notes: ${notes}`,
         status: 'NEW',
         flexibleDates: true,
       },
@@ -1444,8 +1038,8 @@ export class ConciergeToolsService {
       guestName,
       preferredDates,
       roomType: roomTypePreference,
-      actionUrl: '/rising',
-      actionLabel: 'Track Sanctuary Rising',
+      actionUrl: '/accommodation',
+      actionLabel: 'See the rooms',
     };
 
     return {
@@ -1461,316 +1055,191 @@ export class ConciergeToolsService {
     };
   }
 
-  /* ── 11. Hotel Facilities ── */
+  /* ── 11. Facilities ── */
   private async handleGetFacilities(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const category = String(args.category || 'all');
-    const dbFacilities = await this.prisma.facility.findMany({
-      where: { status: { not: 'HIDDEN' }, deletedAt: null },
-      orderBy: { order: 'asc' },
-    });
-
-    const matched =
-      category === 'all'
-        ? dbFacilities
-        : dbFacilities.filter((f) => f.slug.toLowerCase().includes(category.toLowerCase()));
-
-    const target = matched[0] || dbFacilities[0];
-    const card: ConciergeCardDTO | undefined = target
+    const wanted = String(args.facility || '').trim().toLowerCase();
+    const all = await this.prisma.facility.findMany({ where: { status: { not: 'HIDDEN' }, deletedAt: null }, orderBy: { order: 'asc' } });
+    const f = wanted ? all.find((x) => x.slug === wanted || `${x.slug} ${tr(x.name)} ${tr(x.summary)}`.toLowerCase().includes(wanted)) : undefined;
+    const card: ConciergeCardDTO | undefined = f
       ? {
           type: 'facility',
-          slug: target.slug,
-          name: tr(target.name),
-          hours: '06:00 – 22:00',
-          imageUrl: getMediaUrl(target.mediaIds?.[0]),
-          galleryUrls: (target.mediaIds || []).slice(0, 3).map((mid: string) => getMediaUrl(mid)).filter(Boolean) as string[],
-          features: [tr(target.summary) || 'High-altitude mountain facility'],
-          actionUrl: `/facilities/${target.slug}`,
-          actionLabel: `Explore ${tr(target.name)}`,
-        }
-      : undefined;
-
-    return {
-      toolCallId: id,
-      name: 'get_hotel_facilities',
-      output: JSON.stringify({
-        altitude: '1,900 m on Mount Elgon ridge',
-        facilities: dbFacilities.map((f) => ({
           slug: f.slug,
           name: tr(f.name),
-          summary: tr(f.summary),
-          url: `/facilities/${f.slug}`,
-        })),
-      }),
+          imageUrl: getMediaUrl(f.mediaIds[0]),
+          galleryUrls: f.mediaIds.slice(0, 3).map((m) => getMediaUrl(m)!).filter(Boolean),
+          features: [tr(f.summary)].filter(Boolean),
+          actionUrl: `/facilities/${f.slug}`,
+          actionLabel: `More about ${tr(f.name)}`,
+        }
+      : undefined;
+    return {
+      toolCallId: id,
+      name: 'get_facilities',
+      output: JSON.stringify({ facilities: all.map((x) => ({ name: tr(x.name), summary: tr(x.summary), status: x.status, url: `/facilities/${x.slug}`, ...(x === f ? { details: richTextPlain(x.body).slice(0, 1200), facts: x.details ?? undefined } : {}) })) }),
       card,
     };
   }
 
-  /* ── 12. Local Activities ── */
+  /* ── 12. Things to do: the area guide, and experiences with a price ── */
   private async handleGetActivities(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const activity = String(args.activity || 'all');
-    const dbDestinations = await this.prisma.destination.findMany({
-      where: { status: { not: 'HIDDEN' }, deletedAt: null },
-      orderBy: { order: 'asc' },
-    });
-
-    const targetDest = dbDestinations.find((d) => d.slug.includes(activity.replace(/_/g, '-'))) || dbDestinations[0];
-
-    const card: ConciergeCardDTO | undefined = targetDest
+    const wanted = String(args.interest || '').trim().toLowerCase();
+    const [places, experiences] = await Promise.all([
+      this.prisma.destination.findMany({ where: { status: 'PUBLISHED', deletedAt: null, kind: { in: ['PLACE', 'THEME'] } }, orderBy: { order: 'asc' } }),
+      this.prisma.extra.findMany({ where: { status: 'PUBLISHED', deletedAt: null, isExperience: true }, orderBy: { order: 'asc' } }),
+    ]);
+    const words = wanted.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+    const d = places.find((p) => words.some((w) => `${p.slug} ${tr(p.name)} ${tr(p.tagline)}`.toLowerCase().includes(w))) ?? places[0];
+    const card: ConciergeCardDTO | undefined = d
       ? {
           type: 'activity',
-          slug: targetDest.slug,
-          title: tr(targetDest.name) || 'Sipi Falls Trail Guide',
-          difficulty: targetDest.slug === 'mount-elgon' ? 'Challenging (High-Altitude Trek)' : 'Moderate Walk',
-          duration: targetDest.slug === 'mount-elgon' ? '1 to 4 days' : '2.5 to 3.5 hours',
-          bestTime: 'Morning (08:00 – 11:00)',
-          notes: tr(targetDest.tagline) || 'Guided highland trail with local community rangers.',
-          imageUrl: getMediaUrl(targetDest.heroMediaId),
-          galleryUrls: (targetDest.galleryIds || []).slice(0, 3).map((gid: string) => getMediaUrl(gid)).filter(Boolean) as string[],
-          actionUrl: `/kapchorwa/${targetDest.slug}`,
-          actionLabel: `Read ${tr(targetDest.name)} Guide`,
+          slug: d.slug,
+          title: tr(d.name),
+          duration: d.driveMinutes ? `${d.driveMinutes} minutes away` : undefined,
+          notes: tr(d.tagline),
+          imageUrl: getMediaUrl(d.heroMediaId),
+          galleryUrls: d.galleryIds.slice(0, 3).map((g) => getMediaUrl(g)!).filter(Boolean),
+          actionUrl: `/kapchorwa/${d.slug}`,
+          actionLabel: `Read about ${tr(d.name)}`,
         }
       : undefined;
-
     return {
       toolCallId: id,
       name: 'get_local_activities',
       output: JSON.stringify({
-        activities: dbDestinations.map((d) => ({
-          slug: d.slug,
-          name: tr(d.name),
-          tagline: tr(d.tagline),
-          url: `/kapchorwa/${d.slug}`,
-        })),
+        places: places.map((p) => ({ name: tr(p.name), tagline: tr(p.tagline), distanceKm: p.distanceKm, driveMinutes: p.driveMinutes, url: `/kapchorwa/${p.slug}`, ...(p === d ? { details: richTextPlain(p.body).slice(0, 1000) } : {}) })),
+        experiences: experiences.map((e) => this.extraLine(e)),
       }),
       card,
     };
   }
 
-  /* ── 13. Weather & Directions ── */
-  private async handleGetWeatherAndDirections(id: string): Promise<ToolExecutionResult> {
+  private extraLine(e: { name: unknown; summary: unknown; unit: string; priceUgx: bigint; priceUsd: bigint | null }) {
+    return { name: tr(e.name), summary: tr(e.summary), price: this.money(e.priceUgx, 'UGX'), priceUsd: e.priceUsd === null ? undefined : this.money(e.priceUsd, 'USD'), unit: e.unit.toLowerCase().replace(/_/g, ' ') };
+  }
+
+  /* ── 13. Getting here ── */
+  private async handleGetDirections(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const p = await this.profile();
+    const route = matchRoute(p.routes, String(args.from || ''));
+    const mapUrl = p.geo ? `https://www.google.com/maps/dir/?api=1&destination=${p.geo.lat},${p.geo.lng}` : p.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${HOTEL}, ${p.address}`)}` : `${env.WEB_URL}/contact`;
     const card: ConciergeCardDTO = {
       type: 'activity',
-      slug: 'the-road',
-      title: 'Scenic Escarpment Drive to Kapchorwa (295 km)',
-      difficulty: 'Smooth Tarmac Highway (No 4x4 needed)',
-      duration: '6 to 7 hours driving time',
-      bestTime: 'Daytime driving for escarpment views',
-      notes: 'Route: Kampala → Jinja (Nile Bridge) → Iganga → Mbale → Kapchorwa. Gated compound with 24/7 security.',
-      actionUrl: 'https://maps.google.com/?q=Reberon+Hotel+Kapchorwa',
-      actionLabel: 'Open Google Maps Route',
+      title: route ? `From ${route.name} to ${HOTEL}` : `Getting to ${HOTEL}`,
+      duration: route?.driveTime ?? undefined,
+      notes: route ? [route.driveTime && `Allow ${route.driveTime}.`, route.advice, route.roadNotes].filter(Boolean).join(' ') : p.address || 'Open the map for directions.',
+      actionUrl: mapUrl,
+      actionLabel: 'Open the map',
     };
-
-    return {
-      toolCallId: id,
-      name: 'get_weather_and_directions',
-      output: JSON.stringify({
-        altitude: '1,900 m ASL',
-        daytime: '21°C to 25°C',
-        evening: '12°C to 15°C (fleece advised)',
-        route: 'Kampala → Jinja → Iganga → Mbale → Kapchorwa (295 km paved tarmac).',
-      }),
-      card,
-    };
+    return { toolCallId: id, name: 'get_directions', output: JSON.stringify({ address: p.address, mapUrl, route: route ?? undefined, knownRoutes: route ? undefined : p.routes.map((r) => ({ from: r.name, driveTime: r.driveTime, distanceKm: r.distanceKm })) }), card };
   }
 
   /* ── 14. Human Handover ── */
   private async handleHumanHandover(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const guestName = String(args.guestName || 'Guest');
-    const phone = String(args.phone || '');
-    const summary = String(args.summary || 'Inquiry from Sipi Concierge');
-
-    const whatsappNumber = '256760512691';
-    const textMsg = encodeURIComponent(`Hello Denis & Reberon Concierge, I am ${guestName}. ${summary}`);
-    const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${textMsg}`;
-
-    if (phone) {
-      let contact = await this.prisma.contact.findFirst({ where: { phone } });
-      if (!contact) {
-        contact = await this.prisma.contact.create({ data: { name: guestName, phone } });
-      }
-      await this.prisma.conversation.create({
-        data: {
-          reference: referenceCode('CN'),
-          contactId: contact.id,
-          channel: 'WHATSAPP',
-          intent: 'GENERAL',
-          status: 'NEW',
-          subject: `Concierge Handover: ${guestName}`,
-          context: { summary, handoverAt: new Date().toISOString() },
-        },
-      });
-    }
-
-    const card: ConciergeCardDTO = {
-      type: 'handover',
-      phone: '+256 760 512 691',
-      whatsappUrl,
-      message: `Direct priority line to Denis Mayamba & Reberon Front Desk.`,
-      actionUrl: whatsappUrl,
-      actionLabel: 'Open WhatsApp with Denis Mayamba',
-    };
-
-    return {
-      toolCallId: id,
-      name: 'human_handover',
-      output: JSON.stringify({
-        whatsappUrl,
-        conciergeNumber: '+256 760 512 691',
-      }),
-      card,
-    };
+    const phone = String(args.phone || '').trim();
+    const summary = String(args.summary || 'I have a question.').slice(0, 600);
+    const { url, phone: line } = await this.whatsappUrl(`Hello ${HOTEL}, I am ${guestName}. ${summary}`);
+    if (phone) await this.deskTicket(phone, guestName, `Concierge handover: ${guestName}`, { summary, handoverAt: new Date().toISOString() });
+    const card: ConciergeCardDTO = { type: 'handover', phone: line, whatsappUrl: url, message: `Talk to the front desk at ${HOTEL}.`, actionUrl: url, actionLabel: 'Talk to the front desk' };
+    return { toolCallId: id, name: 'human_handover', output: JSON.stringify({ whatsappUrl: url, deskNumber: line, messageLoggedForDesk: !!phone }), card };
   }
 
-  /* ── 15. Request Airport / Sanctuary Transfer ── */
-  private async handleRequestTransfer(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const pickupLocation = String(args.pickupLocation || 'Entebbe Airport (EBB)').trim();
-    const date = String(args.date || '').trim() || new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-    const passengers = Number(args.passengers) || 2;
-    const guestName = String(args.guestName || 'Valued Guest').trim();
-    const phone = String(args.phone || '').trim();
-    const flightNumber = String(args.flightNumber || '').trim();
-
-    const isMbale = pickupLocation.toLowerCase().includes('mbale');
-    const travelTime = isMbale ? '1 hour 15 minutes' : '6 to 7 hours scenic drive';
-    const costUgx = isMbale ? '120,000 UGX' : '450,000 UGX ($120)';
-
+  /** Puts a request in the desk's inbox. Contacts are found by phone only: a name can belong to somebody else. */
+  private async deskTicket(phone: string, guestName: string, subject: string, context: Record<string, unknown>): Promise<boolean> {
     try {
-      let contact = await this.prisma.contact.findFirst({
-        where: { OR: [phone ? { phone } : { id: '00000000-0000-0000-0000-000000000000' }, { name: guestName }] },
-      });
-      if (!contact) {
-        contact = await this.prisma.contact.create({
-          data: { name: guestName, phone: phone || null },
-        });
-      }
-
-      await this.prisma.conversation.create({
-        data: {
-          reference: referenceCode('CN'),
-          contactId: contact.id,
-          channel: 'WEB_FORM',
-          intent: 'GENERAL',
-          status: 'NEW',
-          subject: `Transfer Request: ${guestName} (${pickupLocation})`,
-          context: {
-            source: 'Sipi Concierge AI',
-            pickupLocation,
-            date,
-            passengers,
-            phone,
-            flightNumber: flightNumber || null,
-            estimatedCost: costUgx,
-          },
-        },
-      });
+      const contact = (await this.prisma.contact.findFirst({ where: { phone, mergedIntoId: null } })) ?? (await this.prisma.contact.create({ data: { name: guestName, phone } }));
+      await this.prisma.conversation.create({ data: { reference: referenceCode('CN'), contactId: contact.id, channel: 'WEB_FORM', intent: 'GENERAL', status: 'NEW', subject, context: { source: 'Concierge', statedName: guestName, ...context } } });
+      return true;
     } catch (err) {
-      this.log.warn(`Could not log transfer ticket: ${err}`);
+      this.log.warn(`Could not log a desk ticket: ${err}`);
+      return false;
     }
+  }
 
-    const whatsappUrl = `https://wa.me/256760512691?text=${encodeURIComponent(
-      `Hello Denis, I would like to confirm my private 4x4 transfer from ${pickupLocation} to Reberon Hotel for ${guestName} on ${date} (${passengers} passengers).`,
-    )}`;
-
+  /* ── 15. Transfers: the business's own price list ── */
+  private async handleRequestTransfer(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const name = 'request_transfer';
+    const pickup = String(args.pickupLocation || '').trim();
+    const extras = await this.prisma.extra.findMany({ where: { kind: 'TRANSFER', status: 'PUBLISHED', deletedAt: null }, orderBy: { order: 'asc' } });
+    const prices = extras.map((e) => this.extraLine(e));
+    if (!pickup) return { toolCallId: id, name, output: JSON.stringify({ transfers: prices, next: 'Ask where and when the guest wants to be picked up.' }) };
+    const { routes } = await this.profile();
+    const route = matchRoute(routes, pickup);
+    const words = [...pickup.toLowerCase().split(/[^a-z]+/), ...(route ? route.name.toLowerCase().split(/[^a-z]+/) : [])].filter((w) => w.length > 3);
+    const i = extras.findIndex((e) => words.some((w) => `${e.slug} ${tr(e.name)}`.toLowerCase().includes(w)));
+    const priced = i >= 0 ? prices[i] : undefined;
+    const guestName = String(args.guestName || 'Guest').trim();
+    const phone = String(args.phone || '').trim();
+    const date = String(args.date || '').trim();
+    const passengers = Math.min(30, Math.max(1, Math.trunc(Number(args.passengers)) || 1));
+    const flight = String(args.flightNumber || '').trim();
+    const cost = priced ? `${priced.price} ${priced.unit}` : 'The desk will confirm the price';
+    const logged = phone ? await this.deskTicket(phone, guestName, `Transfer request: ${guestName} (${pickup})`, { pickup, date: date || null, passengers, flightNumber: flight || null, listedPrice: priced?.price ?? null }) : false;
+    const { url } = await this.whatsappUrl(`Hello ${HOTEL}, I would like a transfer from ${pickup}${date ? ` on ${date}` : ''} for ${passengers} passenger(s).${flight ? ` Flight ${flight}.` : ''} My name is ${guestName}.`);
     const card: ConciergeCardDTO = {
       type: 'transfer',
-      pickupLocation,
-      destination: 'Reberon Hotel, Kapchorwa (1,900 m ASL)',
-      vehicleType: 'Executive 4x4 Land Cruiser Prado',
-      travelTime,
-      estimatedCost: costUgx,
+      pickupLocation: pickup,
+      destination: HOTEL,
+      travelTime: route?.driveTime ?? undefined,
+      estimatedCost: cost,
       currency: 'UGX',
-      inclusions: [
-        'Dedicated licensed mountain driver',
-        'Chilled spring water & Kapchorwa Arabica flask',
-        'Highway tolls & luggage handling included',
-      ],
-      notes: `Pickup on ${date} for ${passengers} passenger(s)${flightNumber ? ` · Flight: ${flightNumber}` : ''}.`,
-      actionUrl: whatsappUrl,
-      actionLabel: 'Confirm Transfer with Denis',
+      notes: [date || 'Date to be agreed', `${passengers} passenger${passengers > 1 ? 's' : ''}`, flight && `flight ${flight}`].filter(Boolean).join(' · '),
+      actionUrl: url,
+      actionLabel: 'Confirm with the front desk',
     };
-
-    return {
-      toolCallId: id,
-      name: 'request_airport_transfer',
-      output: JSON.stringify({
-        confirmedInquiry: true,
-        pickupLocation,
-        travelTime,
-        cost: costUgx,
-      }),
-      card,
-    };
+    return { toolCallId: id, name, output: JSON.stringify({ pickup, travelTime: route?.driveTime ?? null, price: cost, sentToDesk: logged, confirmed: false, next: logged ? 'The desk will confirm.' : 'Not sent yet: ask for a phone number, or let the guest confirm on WhatsApp.' }), card };
   }
 
-  /* ── 16. Dining & Live POS Menu Intelligence ── */
-  private async handleGetDining(id: string, _args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const posItems = await this.prisma.posItem.findMany({
-      where: { isAvailable: true },
-      include: { category: true },
-      orderBy: { priceMinorUGX: 'desc' },
-      take: 8,
+  /* ── 16. The menu: what guests see behind the QR codes, else the POS menu ── */
+  private async handleGetDining(id: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const wanted = String(args.interest || '').trim().toLowerCase();
+    const [guest, facility] = await Promise.all([
+      this.prisma.guestMenuItem.findMany({ where: { isHidden: false, isAvailable: true, section: { isActive: true, menu: { isActive: true } } }, include: { section: { include: { menu: true } } }, orderBy: [{ section: { menu: { sortOrder: 'asc' } } }, { section: { sortOrder: 'asc' } }, { sortOrder: 'asc' }], take: 250 }),
+      this.prisma.facility.findFirst({ where: { status: { not: 'HIDDEN' }, deletedAt: null, OR: [{ slug: { contains: 'restaurant' } }, { slug: { contains: 'dining' } }] } }),
+    ]);
+    type Dish = { name: string; category: string; price: string; tags: string[] };
+    let dishes: Dish[] = guest.map((g) => {
+      const prices = (Array.isArray(g.prices) ? g.prices : []).filter((p): p is string => typeof p === 'string' && /^\d+$/.test(p));
+      return { name: g.name, category: g.section.title, price: prices.length ? prices.map((p) => this.money(p, g.currency)).join(' / ') : 'Ask', tags: g.tags };
     });
-
-    const menuItems = posItems.map((item) => ({
-      name: item.name,
-      category: item.category.name,
-      price: `${Number(item.priceMinorUGX).toLocaleString()} UGX`,
-    }));
-
+    if (!dishes.length) {
+      const pos = await this.prisma.posItem.findMany({ where: { isAvailable: true, archivedAt: null }, include: { category: true }, orderBy: { name: 'asc' }, take: 120 });
+      dishes = pos.map((x) => ({ name: x.name, category: x.category.name, price: this.money(x.priceMinorUGX, 'UGX'), tags: [] }));
+    }
+    const matching = wanted ? dishes.filter((x) => `${x.name} ${x.category} ${x.tags.join(' ')}`.toLowerCase().includes(wanted)) : [];
+    const shown = matching.length ? matching : dishes;
     const card: ConciergeCardDTO = {
       type: 'dining',
-      venue: 'Highland Restaurant & Arabica Coffee Terrace',
-      cuisine: 'High-Altitude Ugandan & Mountain Trout Fusion',
-      hours: '06:30 – 22:00 Daily',
-      highlights: [
-        'Pan-seared Mount Elgon River Trout with mountain herbs & lemon beurre blanc',
-        'Single-origin Kapchorwa Arabica coffee roasted daily at 1,900 m',
-        'Highland farm eggs, organic millet crumbles & endurance athlete plates',
-      ],
-      dietaryOptions: ['Halal Certified', 'Vegetarian & Vegan', 'Gluten-Free', 'Athlete Nutrition'],
-      menuItems: menuItems.length > 0 ? menuItems : undefined,
-      coffeeExperience: 'Single-origin specialty Arabica (1,800–2,200 m) — pour-over, Chemex & terrace roasting.',
-      actionUrl: '/facilities/restaurant',
-      actionLabel: 'Explore Dining & Terrace',
+      venue: facility ? tr(facility.name) : HOTEL,
+      menuItems: shown.slice(0, 8).map(({ name, category, price }) => ({ name, category, price })),
+      actionUrl: env.MENU_URL,
+      actionLabel: 'Open the full menu',
     };
-
-    return {
-      toolCallId: id,
-      name: 'get_dining_and_dietary',
-      output: JSON.stringify({
-        venue: card.venue,
-        hours: card.hours,
-        highlights: card.highlights,
-        liveMenuSample: menuItems,
-      }),
-      card,
-    };
+    return { toolCallId: id, name: 'get_menu', output: JSON.stringify({ venue: card.venue, about: facility ? tr(facility.summary) : undefined, menuUrl: env.MENU_URL, items: shown.slice(0, 60) }), card: shown.length ? card : undefined };
   }
 
-  /* ── 17. Weather & Packing Guidance ── */
-  private async handleGetWeatherAndPacking(id: string, _args: Record<string, unknown>): Promise<ToolExecutionResult> {
-    const card: ConciergeCardDTO = {
-      type: 'weather',
-      altitude: '1,900 m ASL (Kapchorwa Northern Escarpment)',
-      temperatureRange: 'Day 21°C–25°C · Night 12°C–15°C',
-      dayClimate: 'Crisp mountain sunshine & alpine breeze',
-      nightClimate: 'Cool highland air — terrace fire bowls lit nightly',
-      packingChecklist: [
-        'Warm fleece or knit sweater for 12°C evenings',
-        'Trail running shoes or hiking boots for Sipi Falls',
-        'Lightweight waterproof rain shell for waterfall mist',
-        'UV sunglasses & SPF sunscreen (high-altitude sun)',
-      ],
-      routeStatus: '100% paved tarmac highway from Kampala / Jinja / Mbale to hotel gate.',
-      actionUrl: '/kapchorwa/the-road',
-      actionLabel: 'Highway Route Guide',
-    };
-
-    return {
-      toolCallId: id,
-      name: 'get_weather_and_packing_guide',
-      output: JSON.stringify(card),
-      card,
-    };
+  /* ── 17. The forecast at the business's own position ── */
+  private async handleGetWeather(id: string): Promise<ToolExecutionResult> {
+    const name = 'get_weather';
+    const { geo } = await this.profile();
+    if (!geo) return this.fail(id, name, 'The business has not set its map position, so there is no forecast.');
+    try {
+      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${geo.lat}&longitude=${geo.lng}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=${encodeURIComponent('Africa/Kampala')}&forecast_days=4`, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(String(res.status));
+      const { daily } = (await res.json()) as { daily: { time: string[]; temperature_2m_max: number[]; temperature_2m_min: number[]; precipitation_probability_max: (number | null)[] } };
+      const max = Math.round(Math.max(...daily.temperature_2m_max));
+      const min = Math.round(Math.min(...daily.temperature_2m_min));
+      const rain = Math.max(...daily.precipitation_probability_max.map((x) => x ?? 0));
+      const card: ConciergeCardDTO = {
+        type: 'weather',
+        place: HOTEL,
+        temperatureRange: `${min}°C to ${max}°C`,
+        summary: `Next four days, with up to ${rain}% chance of rain`,
+        packingChecklist: [min < 16 ? 'A warm layer for the evening' : 'Light clothes', ...(rain >= 40 ? ['A rain jacket or umbrella'] : []), ...(max >= 27 ? ['A hat and sunscreen'] : [])],
+      };
+      return { toolCallId: id, name, output: JSON.stringify({ days: daily.time.map((d, i) => ({ date: d, max: daily.temperature_2m_max[i], min: daily.temperature_2m_min[i], rainChance: daily.precipitation_probability_max[i] })), pack: card.packingChecklist }), card };
+    } catch {
+      return this.fail(id, name, 'The forecast is not reachable right now. Say so; do not guess the weather.');
+    }
   }
 }

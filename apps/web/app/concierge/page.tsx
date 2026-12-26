@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { ConciergeShowcase } from '@/components/concierge/concierge-showcase';
 
 export const metadata: Metadata = {
-  title: 'Sipi Concierge — Autonomous Highland AI Host & Live PMS Assistant',
+  title: 'Sipi Concierge at Reberon Hotel',
   description:
-    'Discover Sipi Concierge at Reberon Hotel (1,900 m ASL, Mount Elgon). Check live suite availability, lock 48-hour complimentary holds, track your recent hotel activity, and print official receipts and tax invoices in real time.',
+    'Ask Sipi Concierge which rooms are free, get the price for your dates, book a room, see the menu, or open your booking and receipts.',
 };
 
 export default function ConciergePage() {

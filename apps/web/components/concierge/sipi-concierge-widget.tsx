@@ -52,6 +52,7 @@ import type {
   ConciergeGuestDossierDTO,
   ConciergeDocumentItemDTO,
 } from '@reberon/contracts';
+import { whatsappLink } from '@reberon/utils';
 import { cn } from '@/lib/cn';
 import { SipiConciergeOrb } from './sipi-concierge-orb';
 import { UssdMenu } from './ussd-menu';
@@ -70,18 +71,20 @@ const QUICK_ACTIONS = [
   { id: 'activity', label: 'My Activity', icon: Activity, prompt: 'Check my most recent actions, bookings, and activities with Reberon Hotel.' },
   { id: 'docs', label: 'Receipts & Invoices', icon: FileText, prompt: 'Fetch all my official receipts, tax invoices, and quotations.' },
   { id: 'lookup', label: 'Check Booking', icon: Search, prompt: 'Look up my current reservation status and balance.' },
-  { id: 'suites', label: 'Suites & Hold', icon: BedDouble, prompt: 'Show available suites and rates for this upcoming weekend.' },
+  { id: 'suites', label: 'Rooms & Prices', icon: BedDouble, prompt: 'Show available suites and rates for this upcoming weekend.' },
   { id: 'request', label: 'In-Stay Request', icon: BellRing, prompt: 'I want to submit a guest service request (such as late check-out or a trail guide).' },
   { id: 'dining', label: 'Dining & POS Menu', icon: Utensils, prompt: 'What is on the restaurant menu, and when is it open?' },
   { id: 'hikes', label: 'Sipi Falls Hikes', icon: Compass, prompt: 'Show the Sipi Falls waterfall hike and Mount Elgon trekking options.' },
-  { id: 'transfers', label: '4x4 Transfer', icon: Car, prompt: 'Arrange a private 4x4 sanctuary transfer from Entebbe or Kampala.' },
+  { id: 'transfers', label: 'Transfer', icon: Car, prompt: 'I need a transfer to the hotel. How does it work and what does it cost?' },
 ];
 
 export interface SipiConciergeWidgetProps {
   initialStaffUser?: { name: string; email?: string | null } | null;
+  /** The hotel's WhatsApp number, from Settings */
+  whatsapp?: string | null;
 }
 
-export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetProps = {}) {
+export function SipiConciergeWidget({ initialStaffUser, whatsapp }: SipiConciergeWidgetProps = {}) {
   const [isOpen, setIsOpen] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'actions' | 'dossier'>('chat');
@@ -147,7 +150,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
       const statusLine =
         resCount > 0 || docCount > 0
           ? `I have synced your profile: **${resCount} booking(s)**, **${docCount} official receipt(s)/invoice(s)**, and **${actCount} recent hotel activity record(s)** are ready.`
-          : `Your guest session is active. I can check live suites, lock a 48h complimentary hold, pull receipts & invoices, or submit desk requests.`;
+          : `Your guest session is active. I can check which rooms are free for your dates, give you the price, book a room, or show your receipts once you share your booking code and phone.`;
 
       return {
         id: `msg_welcome_${Date.now()}`,
@@ -179,7 +182,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
               ]
             : [
                 '🏔️ Suites & Weekend Rates',
-                '🔒 Place 48h Suite Hold',
+                '🍽️ See the Menu',
                 '🧾 Find My Receipts',
                 '🥾 Sipi Falls Hike Guide',
               ],
@@ -423,20 +426,20 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
           {
             id: `err_${Date.now()}`,
             role: 'assistant',
-            content:
-              'Connection is refreshing. You can reach Denis Mayamba & Front Desk directly on WhatsApp at **+256 760 512 691**.',
-            cards: [
-              {
-                type: 'handover',
-                phone: '+256 760 512 691',
-                whatsappUrl:
-                  'https://wa.me/256760512691?text=Hello%20Denis%2C%20I%20am%20inquiring%20about%20Reberon%20Hotel',
-                message: 'Direct priority line to Denis Mayamba & Front Desk.',
-                actionUrl:
-                  'https://wa.me/256760512691?text=Hello%20Denis%2C%20I%20am%20inquiring%20about%20Reberon%20Hotel',
-                actionLabel: 'Open WhatsApp Concierge',
-              },
-            ],
+            content: whatsapp
+              ? `I could not reach the hotel's system just now. You can talk to the front desk on WhatsApp at **${whatsapp}**.`
+              : "I could not reach the hotel's system just now. Please try again in a moment.",
+            cards: whatsapp
+              ? [
+                  {
+                    type: 'handover',
+                    phone: whatsapp,
+                    whatsappUrl: whatsappLink(whatsapp, 'Hello Reberon Hotel, I have a question.'),
+                    message: 'Talk to the front desk.',
+                    actionLabel: 'Open WhatsApp',
+                  },
+                ]
+              : undefined,
             followUpQuestions: ['🏔️ View Suites', '🧾 Check Receipts'],
             createdAt: new Date().toISOString(),
           },
@@ -445,7 +448,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
         setIsLoading(false);
       }
     },
-    [identity, input, isLoading, sessionId, showIdentityForm, syncIdentityWithBackend],
+    [identity, input, isLoading, sessionId, showIdentityForm, syncIdentityWithBackend, whatsapp],
   );
 
   // Global custom event listener so any page (like /concierge) can trigger Sipi Concierge
@@ -658,7 +661,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                     <h3 className="font-serif text-sm font-semibold tracking-tight truncate">Sipi Concierge</h3>
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                       <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      LIVE PMS
+                      ONLINE
                     </span>
                   </div>
                   <p className="text-[10.5px] text-fg-muted truncate">
@@ -1049,7 +1052,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                               <span className="size-1.5 rounded-full bg-amber-500 animate-bounce [animation-delay:150ms]" />
                               <span className="size-1.5 rounded-full bg-amber-500 animate-bounce [animation-delay:300ms]" />
                             </span>
-                            <span className="text-[11.5px]">Executing live PMS action for {identity.name.split(' ')[0]}...</span>
+                            <span className="text-[11.5px]">Checking…</span>
                           </div>
                         </div>
                       )}
@@ -1074,7 +1077,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                           placeholder={
                             isListening
                               ? '🎙️ Listening...'
-                              : `Ask Sipi Concierge (${identity.name.split(' ')[0]}) — bookings, receipts, holds...`
+                              : `Ask Sipi Concierge (${identity.name.split(' ')[0]}) — rooms, prices, bookings...`
                           }
                           disabled={isLoading}
                           className="w-full rounded-xl border border-line bg-surface-2/60 pl-3 pr-18 py-2 text-xs text-fg placeholder:text-fg-muted/70 focus:border-amber-500/60 focus:bg-surface focus:outline-none"
@@ -1299,7 +1302,7 @@ export function SipiConciergeWidget({ initialStaffUser }: SipiConciergeWidgetPro
                       <div>
                         <h4 className="font-serif text-base font-bold text-fg">{identity?.name ?? "Guest"}</h4>
                         <p className="text-[11px] text-fg-muted">
-                          {identity?.phone || identity?.email || 'Connected to Reberon PMS'}
+                          {identity?.phone || identity?.email || 'Connected to Reberon Hotel'}
                         </p>
                       </div>
                       <div className="text-right font-mono text-xs">
@@ -1982,7 +1985,7 @@ function ConciergeCardView({
         <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/5 p-3.5 space-y-2 text-xs">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="size-3.5" /> Logged in Reberon PMS
+              <CheckCircle2 className="size-3.5" /> Sent to the front desk
             </span>
             <span className="font-mono font-bold text-fg">{card.reservationCode}</span>
           </div>
@@ -2027,28 +2030,28 @@ function ConciergeCardView({
           )}
 
           <div className="flex items-center justify-between text-[11px] text-fg-muted">
-            <span>{card.bedSetup || 'Mountain Sanctuary Suite'}</span>
-            <span>{card.viewAspect || '1,900 m Ridge View'}</span>
+            <span>{card.bedSetup || ''}</span>
+            <span>{card.viewAspect || ''}</span>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onPromptSelect(`Calculate a 2-night quote for ${card.name}.`)}
+              onClick={() => onPromptSelect(`What would two nights in ${card.name} cost?`)}
               className="flex-1 rounded-lg bg-amber-600/10 border border-amber-600/30 px-2.5 py-1.5 text-center text-[11.5px] font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-600/20 cursor-pointer"
             >
-              2-Night Quote
+              Price for my dates
             </button>
             <button
               type="button"
               onClick={() =>
                 onPromptSelect(
-                  `Place a 48-hour complimentary hold for ${card.name} for this upcoming weekend${guestName ? ` under ${guestName}` : ''}.`,
+                  `I would like to book ${card.name}.`,
                 )
               }
               className="flex-1 rounded-lg bg-amber-600 text-white px-2.5 py-1.5 text-center text-[11.5px] font-semibold hover:bg-amber-700 cursor-pointer"
             >
-              48h Hold
+              Book
             </button>
             <Link
               href={card.actionUrl || `/accommodation/${card.slug || ''}`}
@@ -2072,7 +2075,7 @@ function ConciergeCardView({
             </div>
             <div className="text-right">
               <div className="font-mono text-sm font-bold text-fg">{card.total}</div>
-              <div className="text-[10px] text-amber-600 dark:text-amber-400">30% Deposit: {card.deposit}</div>
+              <div className="text-[10px] text-amber-600 dark:text-amber-400">Deposit: {card.deposit}</div>
             </div>
           </div>
 
@@ -2086,12 +2089,12 @@ function ConciergeCardView({
               type="button"
               onClick={() =>
                 onPromptSelect(
-                  `Place a 48-hour complimentary hold for ${card.roomName} from ${card.arrival} to ${card.departure} for ${guestName || 'me'}.`,
+                  `Please book ${card.roomName} from ${card.arrival} to ${card.departure}. I agree to the total of ${card.total}, paid on arrival.`,
                 )
               }
               className="flex-1 rounded-lg bg-linear-to-r from-amber-700 to-amber-600 text-white py-1.5 px-3 text-xs font-semibold hover:opacity-95 text-center cursor-pointer"
             >
-              Lock 48-Hour Complimentary Hold →
+              Book, pay on arrival →
             </button>
           </div>
         </div>
@@ -2105,7 +2108,7 @@ function ConciergeCardView({
               <QrCode className="size-4 text-emerald-600 dark:text-emerald-400" />
               <div>
                 <span className="text-[9.5px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
-                  Confirmed in PMS
+                  Booking confirmed
                 </span>
                 <h4 className="font-mono text-sm font-bold text-fg">{card.code}</h4>
               </div>
@@ -2261,9 +2264,9 @@ function ConciergeCardView({
           <div className="flex items-center justify-between border-b border-line pb-2">
             <div>
               <span className="text-[9.5px] font-semibold uppercase tracking-wider text-fg-muted block">
-                Private 4x4 Sanctuary Transfer
+                Transfer
               </span>
-              <h4 className="font-serif text-xs font-bold text-fg">{card.pickupLocation} → Reberon</h4>
+              <h4 className="font-serif text-xs font-bold text-fg">{card.pickupLocation} → Reberon Hotel</h4>
             </div>
             <span className="font-mono font-bold text-xs text-fg">{card.estimatedCost}</span>
           </div>
@@ -2288,11 +2291,10 @@ function ConciergeCardView({
           <div className="flex items-center justify-between border-b border-line pb-2">
             <div>
               <span className="text-[9.5px] font-semibold uppercase tracking-wider text-fg-muted block">
-                Highland Dining & Live POS Menu
+                On the menu
               </span>
               <h4 className="font-serif text-xs font-bold text-fg">{card.venue}</h4>
             </div>
-            <span className="text-[10px] font-mono text-fg-muted">{card.hours}</span>
           </div>
 
           {card.menuItems && card.menuItems.length > 0 && (
@@ -2306,13 +2308,11 @@ function ConciergeCardView({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-1">
-            {card.dietaryOptions.map((opt, i) => (
-              <span key={i} className="rounded bg-surface border border-line px-1.5 py-0.5 text-[9.5px] font-medium text-fg-muted">
-                ✓ {opt}
-              </span>
-            ))}
-          </div>
+          {card.actionUrl && (
+            <a href={card.actionUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline">
+              {card.actionLabel || 'Open the full menu'} <ChevronRight className="size-3" />
+            </a>
+          )}
         </div>
       );
 
@@ -2320,9 +2320,10 @@ function ConciergeCardView({
       return (
         <div className="rounded-xl border border-line bg-surface-2/60 p-3.5 space-y-2 text-xs">
           <div className="flex items-center justify-between border-b border-line pb-2">
-            <span className="font-serif font-bold text-fg">{card.altitude}</span>
+            <span className="font-serif font-bold text-fg">{card.place}</span>
             <span className="font-mono font-bold text-fg">{card.temperatureRange}</span>
           </div>
+          <p className="text-[11px] text-fg-muted">{card.summary}</p>
           <div className="space-y-1 text-[11px] text-fg-muted">
             {card.packingChecklist.slice(0, 4).map((item, i) => (
               <div key={i} className="flex items-center gap-1.5">
@@ -2382,7 +2383,7 @@ function ConciergeCardView({
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2 text-xs">
           <div className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
             <MessageCircle className="size-4" />
-            <span>Denis Mayamba & Front Desk ({card.phone})</span>
+            <span>Front desk{card.phone ? ` (${card.phone})` : ''}</span>
           </div>
           <p className="text-[11px] text-fg-muted">{card.message}</p>
           <a

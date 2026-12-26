@@ -79,7 +79,7 @@ export class DeepSeekClient {
       this.log.warn('Highland Intelligence inference API key is not configured in Settings → Integrations or environment.');
       return {
         content:
-          "Hello! I am Sipi Concierge, your Mount Elgon sanctuary host. Live room availability, real-time rates, and booking hold features are ready. How can I assist you with suites, Sipi Falls hikes, or dining today? You can also connect directly with Denis Mayamba and the desk team on WhatsApp at +256 760 512 691.",
+          'I cannot answer that right now. Please contact the front desk.',
         model: 'unconfigured-fallback',
       };
     }

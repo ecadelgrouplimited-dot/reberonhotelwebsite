@@ -51,12 +51,12 @@ export interface PosOrderForSlip {
  * Kitchen/bar ticket or bill. `last`: only the last N items (time-ordered ids) — the ticket
  * for items just added to an open order.
  */
-export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null; ticket?: { seq: number; round: number; createdAt?: Date } } = {}): SlipDTO {
+export function posSlip(o: PosOrderForSlip, kind: 'KOT' | 'BILL', hotel: Hotel, opts: { last?: number; verifyUrl?: string | null; receiptNumber?: string | null; ticket?: { seq: number; round: number; createdAt?: Date; code?: string } } = {}): SlipDTO {
   const paid = Boolean(o.documentId || o.folioLineId);
   const items = [...o.items].sort((a, b) => (a.id < b.id ? -1 : 1));
   const shown = opts.last && opts.last > 0 && opts.last < items.length ? items.slice(-opts.last) : items;
   const added = !opts.ticket && shown.length < items.length;
-  const kot = opts.ticket ? `KOT ${opts.ticket.seq}${opts.ticket.round > 1 ? ` · ROUND ${opts.ticket.round}` : ''}` : null;
+  const kot = opts.ticket ? `${opts.ticket.code ?? 'KOT'} ${opts.ticket.seq}${opts.ticket.round > 1 ? ` · ROUND ${opts.ticket.round}` : ''}` : null;
   const where = o.tableOrRoom || 'Counter / walk-in';
   const lines: SlipLine[] = [];
   if (kind === 'KOT') {

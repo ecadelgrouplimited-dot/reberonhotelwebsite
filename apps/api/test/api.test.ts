@@ -1916,3 +1916,85 @@ describe('the public concierge shows a booking only to whoever proves it (ADR-10
     assert.ok(!res.body.cards?.length, 'no document card without the check code');
   });
 });
+
+describe('the bar has its own order line (ADR-110)', () => {
+  test('paid or not, a bar order waits until somebody serves it; handed over at the till skips the line', async () => {
+    const owner = await as('owner@reberonhotel.com');
+    type Outlet = { id: string; type: string; categories: { id: string; items: { id: string; priceMinorUGX: string; isAvailable: boolean }[] }[] };
+    const outlets = (await owner.get('/admin/pos/outlets')).body as Outlet[];
+    const make = async (type: string) => {
+      const o = outlets.find((x) => x.type === type)!;
+      const key = `TEST-BOT-${type}-${Date.now().toString(36)}`.toUpperCase();
+      const item = await owner.post('/admin/pos/items', { categoryId: o.categories[0]!.id, sku: key, name: key, priceMinorUGX: '5000' });
+      assert.equal(item.status, 201, JSON.stringify(item.body));
+      return { outletId: o.id, itemId: item.body.id as string };
+    };
+    const [bar, kitchen, gym] = [await make('BAR'), await make('KITCHEN'), await make('HEALTH_CLUB')];
+    type Order = { id: string; status: string; isSettled: boolean; tickets: { id: string; outletId: string; status: string; startedByName: string | null }[] };
+    const sell = async (outletId: string, itemIds: string[], extra: Record<string, unknown>) => {
+      const r = await owner.post('/admin/pos/orders', { outletId, paymentMethod: 'CASH', currency: 'UGX', items: itemIds.map((itemId) => ({ itemId, quantity: 1 })), ...extra });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body as Order;
+    };
+    const at = (o: Order, outletId: string) => o.tickets.find((t) => t.outletId === outletId)?.status;
+
+    // Paid at once, whole or split: still in the line.
+    const paid = await sell(bar.outletId, [bar.itemId], { settleNow: true });
+    assert.equal(paid.isSettled, true);
+    assert.equal(at(paid, bar.outletId), 'PENDING', 'a paid drink is not a served drink');
+    const split = await sell(bar.outletId, [bar.itemId], { settleNow: true, split: [{ method: 'CASH', amountMinor: '2000' }, { method: 'MOBILE_MONEY', amountMinor: '3000' }] });
+    assert.equal(split.isSettled, true);
+    assert.equal(at(split, bar.outletId), 'PENDING', 'a split payment keeps it in line too');
+
+    // A tab paid before the drinks came.
+    const tab = await sell(bar.outletId, [bar.itemId], { settleNow: false });
+    const settled = await owner.post(`/admin/pos/orders/${tab.id}/settle`, { paymentMethod: 'CASH' });
+    assert.ok([200, 201].includes(settled.status), JSON.stringify(settled.body));
+    assert.equal(at(settled.body, bar.outletId), 'PENDING', 'paying the tab does not drop the order');
+
+    // Handed over at the till: no line for the bar, but the kitchen still cooks.
+    const given = await sell(bar.outletId, [bar.itemId, kitchen.itemId], { settleNow: true, status: 'COMPLETED' });
+    assert.equal(at(given, bar.outletId), 'COMPLETED');
+    assert.equal(at(given, kitchen.outletId), 'PENDING');
+
+    // No line where nothing is made.
+    assert.equal(at(await sell(gym.outletId, [gym.itemId], { settleNow: true }), gym.outletId), 'COMPLETED');
+
+    // Served straight from new, in one tap; the slip and the log call it a bar ticket.
+    const t = paid.tickets[0]!;
+    const slip = await owner.get(`/admin/pos/orders/${paid.id}/slip?kind=KOT&ticket=${t.id}`);
+    assert.match(JSON.stringify(slip.body), /BOT 1/);
+    const served = await owner.post(`/admin/pos/tickets/${t.id}/status`, { status: 'COMPLETED' });
+    assert.equal(served.status, 200, JSON.stringify(served.body));
+    assert.equal(served.body.status, 'COMPLETED');
+    for (const o of [split, settled.body as Order, given]) await owner.post('/admin/pos/tickets/clear', { ids: o.tickets.map((x) => x.id) });
+    for (const x of [bar, kitchen, gym]) await owner.del(`/admin/pos/items/${x.itemId}`);
+  });
+});
+
+describe('the concierge says only what the hotel has entered (ADR-109)', () => {
+  test('rooms and totals match the booking engine; nothing is held, priced or promised out of thin air', async () => {
+    const pub = new Client();
+    const sid = () => `cs_true_${Math.random().toString(36).slice(2)}_padpadpad`;
+    const ask = async (message: string) => {
+      const r = await pub.post('/public/concierge/chat', { sessionId: sid(), message });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body as { reply: string; cards?: Record<string, unknown>[] };
+    };
+    const rooms = await ask('Which rooms are free this weekend?');
+    const dates = rooms.reply.match(/(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/);
+    assert.ok(dates, rooms.reply);
+    const real = await pub.get(`/public/availability?arrival=${dates[1]}&departure=${dates[2]}&adults=2&children=0&currency=UGX`);
+    assert.equal(real.status, 200, JSON.stringify(real.body));
+    for (const o of real.body.offers as { roomType: { name: { en: string } }; plans: { totalMinor: string; depositPercent: number }[] }[]) {
+      const line = rooms.reply.split('\n').find((l) => l.includes(`**${o.roomType.name.en}**`));
+      const plan = o.plans.find((p) => p.depositPercent < 100) ?? o.plans[0];
+      assert.equal(!!line, !!plan, `${o.roomType.name.en}: listed only when it can be sold`);
+      if (plan) assert.ok(line!.replace(/\D/g, '').endsWith(plan.totalMinor), `${line} should end with ${plan.totalMinor}`);
+    }
+    const transfer = await ask('I need an airport transfer from Entebbe');
+    const menu = await ask('What is on the menu?');
+    const all = JSON.stringify([rooms, transfer, menu]);
+    assert.doesNotMatch(all, /48.?h|complimentary|Prado|Halal|760 ?512 ?691/i);
+  });
+});

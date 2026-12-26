@@ -45,11 +45,11 @@ const CAPABILITY_MODULES = [
     badge: '01 · Identity & Live Activity',
     title: 'Personal Guest Identity & Recent Activity Ledger',
     description:
-      'Sipi Concierge never treats you as an anonymous visitor. On your first interaction, it establishes your guest identity and synchronizes your complete Reberon Hotel timeline — reservations, POS dining orders, athletic club visits, waitlist claims, and front desk inquiries.',
+      'Share your booking code and the phone or email on it, and it shows that stay: the booking, your requests, receipts and restaurant orders.',
     icon: Activity,
     accent: 'text-amber-500',
     features: [
-      'Session-persistent guest profile with instant name & phone recognition',
+      'Opens your booking with its code and the phone or email on it',
       'Chronological feed of your most recent actions & stays at Reberon Hotel',
       'Automatic pre-filling of your identity across holds, transfers, and requests',
     ],
@@ -69,7 +69,7 @@ const CAPABILITY_MODULES = [
     features: [
       'In-widget A4 & 80mm thermal receipt viewer and one-click printer',
       'Cryptographic HMAC check-code verification against forgery',
-      'Instant lookup by guest profile, booking code, or document number',
+      'Check any document by its number and the check code printed on it',
     ],
     actions: [
       { label: 'Fetch My Receipts & Invoices', prompt: 'Fetch all my official receipts, tax invoices, and quotations.' },
@@ -79,19 +79,19 @@ const CAPABILITY_MODULES = [
   {
     id: 'bookings-holds',
     badge: '03 · Live PMS Inventory',
-    title: 'Real-Time Suite Rates, Quotes & 48-Hour Holds',
+    title: 'Rooms, Prices & Booking',
     description:
-      'Connected directly to the Reberon Property Management System. Compare mountain-facing suites, calculate exact UGX/USD stay quotes with 30% deposit breakdowns, and lock a complimentary 48-hour reservation hold in seconds.',
+      'See which rooms are free for your dates, get the exact total in UGX or USD, and book. Bookings made here are confirmed at once and paid on arrival.',
     icon: BedDouble,
     accent: 'text-amber-500',
     features: [
       'Live availability and prices for every room, for your dates',
-      'Instant 48-hour complimentary reservation hold with official RB-XXXXX code',
-      'Direct links to your Stay Voucher, .ics calendar export, and online deposit checkout',
+      'A confirmed booking with its RB-XXXXX code, paid on arrival',
+      'A link to your stay page, and a calendar entry',
     ],
     actions: [
       { label: 'Check Weekend Suite Rates', prompt: 'Show available suites and rates for this upcoming weekend.' },
-      { label: 'Hold a Suite (48h Free)', tab: 'actions' as const },
+      { label: 'Book a Room', tab: 'actions' as const },
     ],
   },
   {
@@ -99,12 +99,12 @@ const CAPABILITY_MODULES = [
     badge: '04 · Front Desk & POS',
     title: 'In-Stay Service Requests & Highland POS Dining',
     description:
-      'Already booked or in-house? Submit live guest requests straight into the Front Desk queue — from late check-out and extra beds to private Sipi Falls rangers and orders from the restaurant.',
+      'Already booked or in-house? Submit live guest requests straight into the Front Desk queue — late check-out, an extra bed, another night or a guide.',
     icon: BellRing,
     accent: 'text-amber-500',
     features: [
       'Direct GuestRequest logging (Late Check-Out, Trail Guide, Extra Bed, Extend Stay)',
-      'Live POS Kitchen & Bar menu items with current UGX pricing',
+      'The hotel’s menu, with today’s prices',
       'High-Altitude Athletic Gym, Steam & Sauna membership and pass inquiries',
     ],
     actions: [
@@ -117,13 +117,13 @@ const CAPABILITY_MODULES = [
     badge: '05 · 1,900 m Ridge Intelligence',
     title: 'Sipi Falls Hikes, Altitude Weather & Packing',
     description:
-      'Engineered for the northern shoulder of Mount Elgon at 1,900 metres ASL. Get trail durations, difficulty ratings, morning departure windows, and microclimate packing checklists for 12°C highland evenings.',
+      'Read about Sipi Falls, Mount Elgon and Kapchorwa coffee, and check the forecast at the hotel before you pack.',
     icon: Compass,
     accent: 'text-emerald-500',
     features: [
       'Guided triple-waterfall hikes at Sipi Falls & Mount Elgon caldera treks',
       'Single-origin Kapchorwa Arabica farm-to-cup roasting experiences',
-      '1,900 m ASL daytime (21–25°C) vs evening (12–15°C) packing guidance',
+      'The forecast for the next four days, and what to pack',
     ],
     actions: [
       { label: 'Sipi Falls Trail Guide', prompt: 'Show the Sipi Falls waterfall hike and Mount Elgon trekking options.' },
@@ -133,19 +133,19 @@ const CAPABILITY_MODULES = [
   {
     id: 'transfers-handover',
     badge: '06 · Logistics & Human Host',
-    title: 'Private 4x4 Transfers & Denis Mayamba Handover',
+    title: 'Transfers & the Front Desk',
     description:
-      'Arrange executive 4x4 Land Cruiser Prado pickups from Entebbe International Airport (EBB), Kampala, or Mbale, or hand over your conversation seamlessly to Denis Mayamba and the human concierge desk on WhatsApp.',
+      'Ask for a pick-up from Entebbe, Kampala or Mbale and the front desk confirms the price, or carry on the conversation with them on WhatsApp.',
     icon: Car,
     accent: 'text-amber-500',
     features: [
-      'Door-to-door 4x4 sanctuary transfers with chilled spring water & Arabica flask',
-      'Step-by-step paved highway route guide (Kampala → Jinja → Mbale → Kapchorwa)',
-      'One-tap WhatsApp escalation to Denis Mayamba (+256 760 512 691) with ticket logging',
+      'Transfer requests sent to the front desk, who confirm the price',
+      'Directions to the hotel (Kampala → Jinja → Mbale → Kapchorwa)',
+      'One tap to the front desk on WhatsApp',
     ],
     actions: [
-      { label: 'Arrange 4x4 Airport Transfer', prompt: 'Arrange a private 4x4 sanctuary transfer from Entebbe Airport.' },
-      { label: 'Connect with Denis Mayamba', prompt: 'Connect me with Denis Mayamba on WhatsApp.' },
+      { label: 'Ask for a Transfer', prompt: 'I need a transfer from Entebbe Airport. How does it work and what does it cost?' },
+      { label: 'Talk to the Front Desk', prompt: 'I would like to talk to the front desk on WhatsApp.' },
     ],
   },
 ];
@@ -156,7 +156,7 @@ const HOW_IT_WORKS_STEPS = [
     title: 'Identify Yourself Once',
     subtitle: 'Personal Session & Record Sync',
     description:
-      'When you open Sipi Concierge without an active session, it asks for your name (and optional phone or booking code). This allows the concierge to address you personally and immediately locate your bookings, receipts, and activity history.',
+      'When you open Sipi Concierge without an active session, it asks for your name (and optional phone or booking code). To open a booking it needs the booking code together with the phone or email used when booking.',
     ctaLabel: 'Set My Identity Now',
     onClick: () => triggerConcierge({ open: true, tab: 'chat' }),
   },
@@ -172,10 +172,10 @@ const HOW_IT_WORKS_STEPS = [
   {
     step: '03',
     title: 'Execute Real PMS Operations',
-    subtitle: 'Holds, Lookups & Desk Requests',
+    subtitle: 'Bookings, Lookups & Desk Requests',
     description:
-      'Lock a 48-hour complimentary suite hold, check your live folio balance, request a late check-out, or arrange a 4x4 transfer. Every action writes directly to the Reberon Hotel system and alerts the Front Desk.',
-    ctaLabel: 'Check Live Suites & Holds',
+      'Book a room, check your balance, request a late check-out, or ask for a transfer. Every action writes directly to the Reberon Hotel system and alerts the Front Desk.',
+    ctaLabel: 'Check Rooms & Prices',
     onClick: () => triggerConcierge({ open: true, prompt: 'Show available suites and rates for this upcoming weekend.' }),
   },
   {
@@ -200,11 +200,11 @@ const PROMPT_PLAYBOOK = [
     ],
   },
   {
-    category: 'Suites, Quotes & 48h Holds',
+    category: 'Rooms, Prices & Booking',
     items: [
       { label: 'Compare all suites & nightly rates', prompt: 'Show available suites and rates for this upcoming weekend in a table.' },
       { label: 'A 2-night quote for this weekend', prompt: 'What would 2 nights this weekend cost, for two adults?' },
-      { label: 'Hold a room for 48 hours', prompt: 'I want to place a 48-hour complimentary hold on a room.' },
+      { label: 'Book a room', prompt: 'I would like to book a room.' },
       { label: 'Which room suits a family?', prompt: 'Which room suits a family of four, and what does it have?' },
     ],
   },
@@ -214,7 +214,7 @@ const PROMPT_PLAYBOOK = [
       { label: 'Request late check-out for my stay', prompt: 'Submit a late check-out request for my reservation.' },
       { label: 'See the restaurant menu', prompt: 'What is on the restaurant menu, and when is it open?' },
       { label: 'Plan a guided Sipi Falls 3-waterfall hike', prompt: 'Show the Sipi Falls waterfall hike and Mount Elgon trekking options.' },
-      { label: 'Book a private 4x4 transfer from Entebbe', prompt: 'Arrange a private 4x4 sanctuary transfer from Entebbe Airport.' },
+      { label: 'Ask about a transfer from Entebbe', prompt: 'I need a transfer from Entebbe Airport. How does it work and what does it cost?' },
     ],
   },
 ];
@@ -225,24 +225,24 @@ export function ConciergeShowcase() {
   return (
     <div className="overflow-hidden">
       {/* ── HERO SECTION ── */}
-      <section data-hero-overlay className="tone-dark relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28 border-b border-line">
+      <section className="tone-dark relative overflow-hidden pt-32 pb-20 md:pt-40 md:pb-28 border-b border-line">
         <Contour className="absolute inset-0 h-full w-full opacity-35 pointer-events-none" lines={12} seed={7} />
         <div className="absolute inset-0 bg-radial from-amber-500/12 via-transparent to-transparent pointer-events-none" />
 
         <div className="container-x relative z-10">
           <div className="grid gap-12 lg:grid-cols-[1.25fr_0.95fr] lg:items-center">
             <div className="space-y-6">
-              <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-amber-500/35 bg-amber-500/10 px-3.5 py-1.5 text-xs font-medium text-amber-300">
+              <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-amber-500/35 bg-amber-500/10 px-3.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
                 <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
                 <span>Sipi Concierge · Autonomous Highland Host · 1,900 m ASL</span>
               </div>
 
-              <h1 className="font-display text-step-5 sm:text-step-6 tracking-tight text-mist-50 leading-[1.04]">
+              <h1 className="font-display text-step-5 sm:text-step-6 tracking-tight text-fg leading-[1.04]">
                 Action-first intelligence connected to the entire sanctuary.
               </h1>
 
               <p className="max-w-2xl text-base sm:text-lg text-fg-muted leading-relaxed">
-                Meet <strong className="text-mist-50 font-semibold">Sipi Concierge</strong> — Reberon Hotel’s real-time digital host. It knows you by name, checks live suite inventory, locks 48-hour complimentary holds, tracks your recent hotel activities, and prints your official receipts and tax invoices on demand.
+                Meet <strong className="text-fg font-semibold">Sipi Concierge</strong> — Reberon Hotel’s real-time digital host. It checks which rooms are free, books them, and shows your stay, receipts and invoices once you share your booking code and phone.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -268,16 +268,16 @@ export function ConciergeShowcase() {
               {/* Telemetry Highlights */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-line">
                 <div className="rounded-xl border border-line bg-surface p-3">
-                  <div className="font-mono text-xs text-amber-400 font-semibold">IDENTITY-FIRST</div>
+                  <div className="font-mono text-xs text-amber-700 dark:text-amber-400 font-semibold">IDENTITY-FIRST</div>
                   <div className="text-xs text-fg-muted mt-0.5">Personal session & CRM sync</div>
                 </div>
                 <div className="rounded-xl border border-line bg-surface p-3">
-                  <div className="font-mono text-xs text-emerald-400 font-semibold">LIVE DOCS</div>
+                  <div className="font-mono text-xs text-emerald-700 dark:text-emerald-400 font-semibold">LIVE DOCS</div>
                   <div className="text-xs text-fg-muted mt-0.5">Receipts, Invoices & Quotes</div>
                 </div>
                 <div className="rounded-xl border border-line bg-surface p-3">
-                  <div className="font-mono text-xs text-amber-400 font-semibold">48H HOLDS</div>
-                  <div className="text-xs text-fg-muted mt-0.5">Instant PMS reservation lock</div>
+                  <div className="font-mono text-xs text-amber-700 dark:text-amber-400 font-semibold">BOOK A ROOM</div>
+                  <div className="text-xs text-fg-muted mt-0.5">Confirmed, paid on arrival</div>
                 </div>
                 <div className="rounded-xl border border-line bg-surface p-3">
                   <div className="font-mono text-xs text-fg font-semibold">VOICE & AUDIO</div>
@@ -293,8 +293,8 @@ export function ConciergeShowcase() {
                   <SipiConciergeOrb size="md" active />
                   <div>
                     <div className="flex items-center gap-2">
-                      <h2 className="font-serif text-base font-semibold text-mist-50">Instant Command Console</h2>
-                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-400">
+                      <h2 className="font-serif text-base font-semibold text-fg">Instant Command Console</h2>
+                      <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
                         ONLINE
                       </span>
                     </div>
@@ -319,7 +319,7 @@ export function ConciergeShowcase() {
                       <Activity className="size-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-mist-50">Check My Recent Activity & Stays</div>
+                      <div className="text-xs font-semibold text-fg">Check My Recent Activity & Stays</div>
                       <div className="text-[11px] text-fg-muted">Bookings, POS dining orders, gym visits & requests</div>
                     </div>
                   </div>
@@ -341,7 +341,7 @@ export function ConciergeShowcase() {
                       <Printer className="size-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-mist-50">Fetch & Print My Receipts / Invoices</div>
+                      <div className="text-xs font-semibold text-fg">Fetch & Print My Receipts / Invoices</div>
                       <div className="text-[11px] text-fg-muted">View A4 or 80mm thermal receipts (RCT, INV, QUO)</div>
                     </div>
                   </div>
@@ -358,8 +358,8 @@ export function ConciergeShowcase() {
                       <Zap className="size-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-mist-50">Open Sipi’s menu *247#</div>
-                      <div className="text-[11px] text-fg-muted">48h suite hold, late check-out request & document verify</div>
+                      <div className="text-xs font-semibold text-fg">Open Sipi’s menu *247#</div>
+                      <div className="text-[11px] text-fg-muted">Book a room, request a late check-out, verify a document</div>
                     </div>
                   </div>
                   <ArrowUpRight className="size-4 text-fg-muted group-hover:text-amber-400 transition-colors" />
@@ -380,7 +380,7 @@ export function ConciergeShowcase() {
                       <BedDouble className="size-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-semibold text-mist-50">Live Suite Availability & 48h Hold</div>
+                      <div className="text-xs font-semibold text-fg">Rooms Free for Your Dates</div>
                       <div className="text-[11px] text-fg-muted">Every room, live prices for your dates</div>
                     </div>
                   </div>
@@ -393,7 +393,7 @@ export function ConciergeShowcase() {
                   <ShieldCheck className="size-3.5 text-emerald-400" />
                   <span>Direct PMS & Document Vault Integration</span>
                 </span>
-                <Link href="/verify" className="text-amber-400 hover:underline">
+                <Link href="/verify" className="text-amber-700 dark:text-amber-400 hover:underline">
                   Verify Portal →
                 </Link>
               </div>

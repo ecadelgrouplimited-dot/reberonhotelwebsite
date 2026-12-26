@@ -149,9 +149,7 @@ export type ConciergeCardDTO =
       type: 'activity';
       slug?: string;
       title: string;
-      difficulty: string;
-      duration: string;
-      bestTime: string;
+      duration?: string;
       notes: string;
       imageUrl?: string;
       galleryUrls?: string[];
@@ -192,11 +190,9 @@ export type ConciergeCardDTO =
       type: 'transfer';
       pickupLocation: string;
       destination: string;
-      vehicleType: string;
-      travelTime: string;
+      travelTime?: string;
       estimatedCost: string;
       currency: string;
-      inclusions: string[];
       notes: string;
       actionUrl?: string;
       actionLabel?: string;
@@ -204,23 +200,16 @@ export type ConciergeCardDTO =
   | {
       type: 'dining';
       venue: string;
-      cuisine: string;
-      hours: string;
-      highlights: string[];
-      dietaryOptions: string[];
       menuItems?: { name: string; category: string; price: string }[];
-      coffeeExperience?: string;
       actionUrl?: string;
       actionLabel?: string;
     }
   | {
       type: 'weather';
-      altitude: string;
+      place: string;
       temperatureRange: string;
-      dayClimate: string;
-      nightClimate: string;
+      summary: string;
       packingChecklist: string[];
-      routeStatus: string;
       actionUrl?: string;
       actionLabel?: string;
     }

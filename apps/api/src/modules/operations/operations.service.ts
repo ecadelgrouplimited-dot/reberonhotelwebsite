@@ -119,6 +119,12 @@ const ORDER_INCLUDE = {
   tickets: { include: { outlet: { select: { name: true } } }, orderBy: { seq: 'asc' } },
 } as const;
 
+/** Stations that make what they sell, so their tickets wait in a queue until served (ADR-110). */
+const QUEUED = ['KITCHEN', 'BAR'] as const;
+const isQueued = (type?: string | null) => (QUEUED as readonly string[]).includes(type ?? '');
+/** What a station's ticket is called: a kitchen order ticket, or a bar order ticket. */
+const ticketCode = (type?: string | null) => (type === 'BAR' ? 'BOT' : 'KOT');
+
 /** How far along a ticket is; a bill is as far along as its least-advanced ticket. */
 const STAGE: Record<string, number> = { PENDING: 0, PREPARING: 1, READY: 2, COMPLETED: 3 };
 
@@ -647,7 +653,7 @@ export class OperationsService {
       if (!input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
       await this.precheckRoomCharge(input.reservationId, input.currency);
       const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId }, select: { type: true } });
-      const open = await this.createOrder({ ...input, settleNow: false, status: input.status ?? (outlet?.type === 'KITCHEN' ? 'PREPARING' : 'COMPLETED') }, actor);
+      const open = await this.createOrder({ ...input, settleNow: false, status: input.status ?? (isQueued(outlet?.type) ? 'PREPARING' : 'COMPLETED') }, actor);
       return this.settleOrder(open.id, { paymentMethod: 'ROOM_FOLIO', reservationId: input.reservationId, customerName: input.customerName }, actor, { keepStatus: true });
     }
     if (input.settleNow && input.split?.length) {
@@ -666,7 +672,7 @@ export class OperationsService {
         if (!input.reservationId) throw badRequest('Select an active room reservation to charge to a room folio');
         await this.precheckRoomCharge(input.reservationId, input.currency);
       }
-      const open = await this.createOrder({ ...rest, settleNow: false, status: input.status ?? (outlet?.type === 'KITCHEN' ? 'PREPARING' : 'COMPLETED') }, actor);
+      const open = await this.createOrder({ ...rest, settleNow: false, status: input.status ?? (isQueued(outlet?.type) ? 'PREPARING' : 'COMPLETED') }, actor);
       return this.settleOrder(open.id, { paymentMethod: input.paymentMethod, reservationId: input.reservationId ?? null, split }, actor, { keepStatus: true });
     }
     const outlet = await this.prisma.posOutlet.findUnique({ where: { id: input.outletId } });
@@ -749,7 +755,7 @@ export class OperationsService {
       input.status ??
       (!settleNow
         ? 'PREPARING'
-        : outlet.type === 'KITCHEN'
+        : isQueued(outlet.type)
           ? 'PREPARING'
           : 'COMPLETED');
 
@@ -826,7 +832,7 @@ export class OperationsService {
       summary: `${outlet.name} order ${orderNumber} (${settleNow ? input.paymentMethod : 'OPEN TAB'})`,
     });
 
-    await this.sendTickets(created.id, actor, { servedAtCounter: settleNow || input.status === 'COMPLETED' });
+    await this.sendTickets(created.id, actor, { paidNow: settleNow, handedOver: input.status === 'COMPLETED' });
     await this.syncOrderStatus(created.id);
     if (created.settledAt) await this.enrolFromPos(created.id, actor);
     return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: created.id }, include: ORDER_INCLUDE }));
@@ -1093,9 +1099,10 @@ export class OperationsService {
       include: ORDER_INCLUDE,
     });
 
-    // Paying closes the bar's side (the drinks were handed over with the tab); kitchen food keeps cooking.
+    // Paying doesn't serve anything: kitchen and bar tickets stay in their queue until somebody marks
+    // them served. The other outlets (gym, conference) have no queue, so paying closes theirs.
     await this.prisma.posTicket.updateMany({
-      where: { orderId, status: { in: ['PENDING', 'PREPARING', 'READY'] }, outlet: { type: { not: 'KITCHEN' } } },
+      where: { orderId, status: { in: ['PENDING', 'PREPARING', 'READY'] }, outlet: { type: { notIn: [...QUEUED] } } },
       data: { status: 'COMPLETED', servedAt: new Date(), servedByName: actor.name },
     });
     await this.syncOrderStatus(orderId);
@@ -1376,27 +1383,29 @@ export class OperationsService {
 
   /**
    * Lines not yet on a ticket go to the kitchen/bar: one ticket per round per station (the outlet
-   * whose menu the item is on), so the chef gets each round as its own KOT. `served`: a counter sale
-   * handed over at once (not for the kitchen).
+   * whose menu the item is on), so the chef gets each round as its own KOT and the bar as its own BOT.
+   * `handedOver`: the cashier gave it to the guest at the till, so it never joins the bar's queue
+   * (the kitchen always queues). `paidNow`: closes only the outlets that have no queue.
    */
-  private async sendTickets(orderId: string, actor: AuthUser, opts: { servedAtCounter?: boolean; status?: string } = {}) {
+  private async sendTickets(orderId: string, actor: AuthUser, opts: { paidNow?: boolean; handedOver?: boolean; status?: string } = {}) {
     const loose = await this.prisma.posOrderItem.findMany({
       where: { orderId, ticketId: null },
       select: { id: true, round: true, item: { select: { category: { select: { outlet: { select: { id: true, type: true } } } } } } },
     });
     if (!loose.length) return;
-    const groups = new Map<string, { round: number; outletId: string; kitchen: boolean; ids: string[] }>();
+    const groups = new Map<string, { round: number; outletId: string; type: string; ids: string[] }>();
     for (const l of loose) {
       const o = l.item.category.outlet;
       const key = `${l.round}:${o.id}`;
-      const g = groups.get(key) ?? { round: l.round, outletId: o.id, kitchen: o.type === 'KITCHEN', ids: [] };
+      const g = groups.get(key) ?? { round: l.round, outletId: o.id, type: o.type, ids: [] };
       g.ids.push(l.id);
       groups.set(key, g);
     }
     let seq = (await this.prisma.posTicket.aggregate({ where: { orderId }, _max: { seq: true } }))._max.seq ?? 0;
     const now = new Date();
     for (const g of [...groups.values()].sort((a, b) => a.round - b.round)) {
-      const status = (opts.status ?? (opts.servedAtCounter && !g.kitchen ? 'COMPLETED' : 'PENDING')) as 'PENDING';
+      const served = g.type !== 'KITCHEN' && (opts.handedOver || (opts.paidNow && !isQueued(g.type)));
+      const status = (opts.status ?? (served ? 'COMPLETED' : 'PENDING')) as 'PENDING';
       const t = await this.prisma.posTicket.create({
         data: {
           orderId,
@@ -1422,10 +1431,10 @@ export class OperationsService {
     if (least !== o.status) await this.prisma.posOrder.update({ where: { id: orderId }, data: { status: least as 'PENDING' } });
   }
 
-  /** One kitchen ticket moves on (Start → Ready → Served), with who did it. */
+  /** One kitchen or bar ticket moves on (Start → Ready → Served), with who did it. */
   async updateTicketStatus(ticketId: string, status: 'PENDING' | 'PREPARING' | 'READY' | 'COMPLETED', actor: AuthUser): Promise<PosOrderDTO> {
-    const t = await this.prisma.posTicket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, orderNumber: true, status: true, tableOrRoom: true } }, outlet: { select: { name: true } } } });
-    if (!t) throw notFound('Kitchen ticket');
+    const t = await this.prisma.posTicket.findUnique({ where: { id: ticketId }, include: { order: { select: { id: true, orderNumber: true, status: true, tableOrRoom: true } }, outlet: { select: { name: true, type: true } } } });
+    if (!t) throw notFound('Ticket');
     if (t.order.status === 'CANCELLED') throw badRequest('This bill was voided');
     const now = new Date();
     await this.prisma.posTicket.update({
@@ -1445,7 +1454,7 @@ export class OperationsService {
       action: 'pos.ticket.status',
       entityType: 'PosOrder',
       entityId: t.orderId,
-      summary: `KOT ${t.seq} of ${t.order.orderNumber}${t.order.tableOrRoom ? ` (${t.order.tableOrRoom})` : ''} at ${t.outlet.name}: ${LABEL[status]} by ${actor.name}`,
+      summary: `${ticketCode(t.outlet.type)} ${t.seq} of ${t.order.orderNumber}${t.order.tableOrRoom ? ` (${t.order.tableOrRoom})` : ''} at ${t.outlet.name}: ${LABEL[status]} by ${actor.name}`,
     });
     return this.mapOrder(await this.prisma.posOrder.findUniqueOrThrow({ where: { id: t.orderId }, include: ORDER_INCLUDE }));
   }
@@ -1720,7 +1729,7 @@ export class OperationsService {
     return { ok: true };
   }
 
-  /** Clear old kitchen tickets off the board: marked served by whoever clears them. Bills are untouched. */
+  /** Clear old kitchen or bar tickets off the board: marked served by whoever clears them. Bills are untouched. */
   async clearTickets(ids: string[], actor: AuthUser) {
     const tickets = await this.prisma.posTicket.findMany({
       where: { id: { in: ids }, status: { in: ['PENDING', 'PREPARING', 'READY'] } },
@@ -1739,7 +1748,7 @@ export class OperationsService {
       action: 'pos.ticket.clear',
       entityType: 'PosTicket',
       entityId: tickets[0]!.id,
-      summary: `Cleared ${tickets.length} kitchen ticket${tickets.length === 1 ? '' : 's'} from the board (${orders.length} bill${orders.length === 1 ? '' : 's'}), marked served`,
+      summary: `Cleared ${tickets.length} ticket${tickets.length === 1 ? '' : 's'} from the board (${orders.length} bill${orders.length === 1 ? '' : 's'}), marked served`,
     });
     return { cleared: tickets.length };
   }
@@ -1779,7 +1788,7 @@ export class OperationsService {
     // A kitchen ticket prints only its own lines, on its own station's printer. Items just added
     // (`last`) that all went on one ticket print as that ticket.
     let order = found;
-    let ticket: { seq: number; round: number; createdAt: Date } | undefined;
+    let ticket: { seq: number; round: number; createdAt: Date; code: string } | undefined;
     if (kind === 'KOT') {
       let tid = ticketId;
       if (!tid && last) {
@@ -1792,7 +1801,7 @@ export class OperationsService {
       if (t) {
         const outlet = await this.prisma.posOutlet.findUniqueOrThrow({ where: { id: t.outletId } });
         order = { ...found, outlet, items: found.items.filter((i) => i.ticketId === t.id) };
-        ticket = { seq: t.seq, round: t.round, createdAt: t.createdAt };
+        ticket = { seq: t.seq, round: t.round, createdAt: t.createdAt, code: ticketCode(outlet.type) };
         last = undefined;
       }
     }
@@ -1868,7 +1877,7 @@ export class OperationsService {
     const station = (order.outlet.deviceStation || order.outlet.name).replace(/\s*·.*$/, '').trim();
     const title = isKot
       ? tk
-        ? `KOT ${tk.seq}${tk.round > 1 ? ` · ROUND ${tk.round}` : ''} · ${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()}`
+        ? `${ticketCode(order.outlet.type)} ${tk.seq}${tk.round > 1 ? ` · ROUND ${tk.round}` : ''} · ${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()}`
         : `${(station.split(/[\s&]/)[0] || 'ORDER').toUpperCase()} TICKET`
       : isPaid
         ? `SETTLED POS BILL`

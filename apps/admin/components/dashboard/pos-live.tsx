@@ -17,7 +17,7 @@ export function PosLive({ orders, now }: { orders: PosOrderDTO[]; now: number })
   const waitingUgx = open.filter((o) => o.currency === 'UGX').reduce((s, o) => s + BigInt(o.totalMinor), 0n);
 
   const stats = [
-    { label: 'In the kitchen', value: String(cooking), icon: ChefHat, tone: 'text-sky-600 dark:text-sky-400' },
+    { label: 'Being made', value: String(cooking), icon: ChefHat, tone: 'text-sky-600 dark:text-sky-400' },
     { label: 'Ready to serve', value: String(ready), icon: CircleCheckBig, tone: ready ? 'text-success' : 'text-fg-muted' },
     { label: `${open.length} open bills`, value: money(waitingUgx, 'UGX'), icon: Wallet, tone: open.length ? 'text-warning' : 'text-fg-muted' },
   ];

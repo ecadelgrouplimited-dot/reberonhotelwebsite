@@ -442,7 +442,7 @@ export function UssdMenu({
           options: [
             { label: 'The restaurant & menu', go: () => onAsk('What is on the restaurant menu, and when is it open?') },
             { label: 'Sipi Falls & Mount Elgon hikes', go: () => onAsk('Which hikes can I do from the hotel — Sipi Falls and Mount Elgon?') },
-            { label: 'A 4x4 transfer to the hotel', go: () => onAsk('I need a transfer to the hotel. How does it work and what does it cost?') },
+            { label: 'A transfer to the hotel', go: () => onAsk('I need a transfer to the hotel. How does it work and what does it cost?') },
             { label: 'Getting here', go: () => onAsk('How do I get to Reberon Hotel in Kapchorwa?') },
             { label: 'A request for my stay', sub: 'Late check-out, a guide, a cot…', go: () => onAsk('I would like to make a request for my stay.') },
           ],
