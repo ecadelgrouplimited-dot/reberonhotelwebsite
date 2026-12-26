@@ -1139,9 +1139,9 @@ export class ConciergeToolsService {
     const phone = String(args.phone || '').trim();
     const summary = String(args.summary || 'I have a question.').slice(0, 600);
     const { url, phone: line } = await this.whatsappUrl(`Hello ${HOTEL}, I am ${guestName}. ${summary}`);
-    if (phone) await this.deskTicket(phone, guestName, `Concierge handover: ${guestName}`, { summary, handoverAt: new Date().toISOString() });
+    const logged = !!phone && await this.deskTicket(phone, guestName, `Concierge handover: ${guestName}`, { summary, handoverAt: new Date().toISOString() });
     const card: ConciergeCardDTO = { type: 'handover', phone: line, whatsappUrl: url, message: `Talk to the front desk at ${HOTEL}.`, actionUrl: url, actionLabel: 'Talk to the front desk' };
-    return { toolCallId: id, name: 'human_handover', output: JSON.stringify({ whatsappUrl: url, deskNumber: line, messageLoggedForDesk: !!phone }), card };
+    return { toolCallId: id, name: 'human_handover', output: JSON.stringify({ whatsappUrl: url, deskNumber: line, messageLoggedForDesk: logged, next: logged ? 'The desk has the message.' : 'Nothing has been sent yet: the guest must press the WhatsApp button, or give a phone number.' }), card };
   }
 
   /** Puts a request in the desk's inbox. Contacts are found by phone only: a name can belong to somebody else. */

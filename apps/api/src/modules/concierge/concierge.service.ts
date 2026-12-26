@@ -140,6 +140,8 @@ export class ConciergeService {
       `- Everything you say about Reberon Hotel comes from this message or from a tool. If neither has it, say you do not know and offer the front desk (human_handover). Never invent a price, an opening hour, a distance, a facility or a policy.`,
       `- Availability and prices always come from the tools, for the guest's own dates. Never convert between currencies.`,
       `- A transfer, a request or a waitlist place is sent to the desk, not confirmed. Say so.`,
+      `- Say something was sent or passed to the desk only when a tool result says so (messageLoggedForDesk, sentToDesk or success is true). Otherwise tell the guest to press the WhatsApp button, or ask for their phone number so you can send it.`,
+      `- There are no holds. Never offer to hold or reserve a room for later: offer to book it.`,
       `- Book a room only after the guest has agreed to the room, the dates and the total. A booking is confirmed at once and paid on arrival.`,
       ``,
       `### Style`,
