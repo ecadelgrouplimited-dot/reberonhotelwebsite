@@ -12,6 +12,7 @@ import { money } from '@/lib/money';
 import { cn } from '@/lib/cn';
 import { m, type Cell, type ExportSpec } from '@/lib/export';
 import { fileSlug } from '@/lib/print';
+import { buttonClass } from '@/components/ui/button';
 import { ExportMenu, PrintButton } from '@/components/ui/export-menu';
 import { PageHeader, Pill, Section, Skeleton } from '@/components/ui/bits';
 import { TextInput } from '@/components/ui/field';
@@ -73,6 +74,7 @@ function Reports() {
   const [period, setPeriod] = useState<Period>('month');
   const [custom, setCustom] = useState({ from: plus(today(), -30), to: today() });
   const [compare, setCompare] = useState<'prev' | 'yoy'>('prev');
+  const [from, to] = period === 'custom' ? [custom.from, custom.to] : PERIODS[period].range();
   useScreenActions('Financial reports', [
     { label: 'Overview & P&L', icon: SI.ChartColumnBig, key: '1', onSelect: () => setTab('OVERVIEW') },
     { label: 'Rooms', icon: SI.BedDouble, key: '2', onSelect: () => setTab('ROOMS') },
@@ -84,13 +86,13 @@ function Reports() {
     { label: 'Team performance', icon: SI.Users, key: '8', onSelect: () => setTab('STAFF') },
     { label: 'Deleted records', icon: SI.Trash2, key: '9', onSelect: () => setTab('REMOVED') },
     { kind: 'separator' },
+    { label: 'Sales ledger', icon: SI.BookOpenCheck, key: 's', onSelect: () => router.push(`/sales-ledger?from=${from}&to=${to}`) },
     { label: 'Today', icon: SI.CalendarCheck, key: 't', onSelect: () => setPeriod('today') },
     { label: 'Month to date', icon: SI.CalendarRange, key: 'm', onSelect: () => setPeriod('month') },
     { label: 'Last month', icon: SI.CalendarMinus, key: 'l', onSelect: () => setPeriod('lastMonth') },
     { label: 'Year to date', icon: SI.CalendarDays, key: 'y', onSelect: () => setPeriod('ytd') },
     { label: compare === 'prev' ? 'Compare with last year' : 'Compare with the previous period', icon: SI.ArrowLeftRight, key: 'c', onSelect: () => setCompare(compare === 'prev' ? 'yoy' : 'prev') },
   ]);
-  const [from, to] = period === 'custom' ? [custom.from, custom.to] : PERIODS[period].range();
   const canManageExpenses = can('expenses:manage');
 
   const { data: r, isLoading, isFetching, error } = useQuery({
@@ -160,6 +162,7 @@ function Reports() {
         description={r ? `${fmtDay(r.from)} – ${fmtDay(r.to)} ${r.from.slice(0, 4)} · compared with ${fmtDay(r.compareFrom)} – ${fmtDay(r.compareTo)} ${r.compareFrom.slice(0, 4)} · UGX and USD never mixed` : 'Revenue, profit, cash, receivables and costs across the hotel'}
         actions={
           <div className="no-print flex flex-wrap items-center gap-2">
+            <Link href={`/sales-ledger?from=${from}&to=${to}`} className={buttonClass('primary', 'sm')}><SI.BookOpenCheck className="size-3.5" /> Sales ledger</Link>
             <PrintButton options={() => ({ title: `Financial report · ${tabLabel}`, subtitle: periodLabel, meta: compareLabel ? [['Compared with', compareLabel]] : [], filename: `reberon-${fileSlug(tabLabel)}-${from}-to-${to}` })} />
             <ExportMenu spec={exportSpec} disabled={!r} />
           </div>
@@ -437,7 +440,7 @@ function Outlets({ r }: { r: FinanceReportDTO }) {
           <DataTable head={['Outlet', 'Bills', 'Avg bill', 'To a room', 'Discounts', 'Revenue']} rows={r.pos.outlets.map((o) => [<span key={o.id}><b>{o.name}</b> <span className="text-fg-subtle">{o.type.toLowerCase()}</span></span>, o.orders, mm(o.avgCheck), o.toRoomFolio, mm(o.discounts), mm(o.revenue)])} empty="No POS bills settled in this period." />
           {big(r.pos.deskFnb.UGX) + big(r.pos.deskFnb.USD) > 0n && <p className="mt-3 text-[11.5px] text-fg-muted">Plus <b className="text-fg">{mm(r.pos.deskFnb)}</b> of food & drink typed onto room bills at the desk.</p>}
         </Section>
-        <Section title="Best sellers" description="By quantity sold">
+        <Section title="Best sellers" description="By quantity sold" actions={<Link href={`/sales-ledger?from=${r.from}&to=${r.to}`} className="text-xs font-medium text-brand hover:underline">Every item →</Link>}>
           <DataTable head={['Item', 'Qty', 'Revenue']} rows={r.pos.topItems.map((i) => [i.name, i.quantity, mm(i.revenue)])} empty="No items sold." />
         </Section>
       </div>

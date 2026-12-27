@@ -35,6 +35,8 @@ import { m, type ExportSpec } from '@/lib/export';
 import { ExportMenu, PrintButton } from '@/components/ui/export-menu';
 import { Button } from '@/components/ui/button';
 import type { BriefInsightsDTO } from '@reberon/contracts';
+import { SoldToday, soldRows } from '@/components/reports/sold-today';
+import { useSales } from '@/components/reports/sales-ledger';
 import { RemovedNote } from '@/components/reports/removed-records';
 import { AttentionList, BriefKpis, Forecast30, MtdCompare, RoomMoneyStages, TodayRails } from '@/components/reports/brief-insights';
 import { useRouter as useNavRouter } from 'next/navigation';
@@ -212,6 +214,7 @@ export default function BriefPage() {
     { label: 'Next day', icon: SI.ChevronRight, key: 'k', onSelect: () => setDate((d) => shiftDate(d, 1)) },
     { label: 'Back to today', icon: SI.CalendarCheck, key: 't', onSelect: () => setDate(today) },
     { kind: 'separator' },
+    { label: 'Sales ledger', icon: SI.BookOpenCheck, key: 's', onSelect: () => screenNav.push(`/sales-ledger?from=${date}&to=${date}`) },
     { label: 'Financial reports', icon: SI.ChartColumnBig, key: 'f', onSelect: () => screenNav.push('/reports') },
   ]);
   const [arrivalView, setArrivalView] = useState<'today' | 'tomorrow'>('today');
@@ -228,6 +231,8 @@ export default function BriefPage() {
     enabled: can('reports:read'),
     refetchInterval: 60_000,
   });
+
+  const { data: sales } = useSales(can('reports:read') ? date : '', date);
 
   const send = useMutation({
     mutationFn: () => post('/owner/brief/send'),
@@ -261,6 +266,7 @@ export default function BriefPage() {
         ['Executive Summary', 'TODAY POS', `${fp?.today.posOrdersCount ?? 0} settled orders`, 'F&B / BAR', b.date, fp ? m(fp.today.posUGX, 'UGX') : m('0', 'UGX')],
         ['Executive Summary', 'TODAY HEALTH CLUB', `${fp?.today.healthClubPassesCount ?? 0} passes`, 'SPA / GYM', b.date, fp ? m(fp.today.healthClubUGX, 'UGX') : m('0', 'UGX')],
         ['Executive Summary', 'MTD GROSS COLLECTED', 'Month-to-Date Total', 'MTD', b.date.slice(0, 7), fp ? m(fp.mtd.totalUGX, 'UGX') : ''],
+        ...soldRows(sales),
         ...inHouseList.map((g) => ['In-House Tonight', g.code, g.name, 'IN_HOUSE', `${g.rooms} (Rm ${(g.assignedRooms ?? []).join(', ') || 'TBD'}) · Departs ${g.departure}`, g.balance]),
         ...todayArrivals.map((a) => ['Today Arrival', a.code, a.name, a.status, `${a.rooms} (Rm ${(a.assignedRooms ?? []).join(', ') || 'Unassigned'})${a.eta ? ` · ETA ${a.eta}` : ''}`, a.balance]),
         ...(b.arrivals ?? []).map((a) => ['Tomorrow Arrival', a.code, a.name, a.status, `${a.rooms} (Rm ${(a.assignedRooms ?? []).join(', ') || 'Unassigned'})${a.eta ? ` · ETA ${a.eta}` : ''}`, a.balance]),
@@ -420,6 +426,8 @@ export default function BriefPage() {
       </div>
 
       )}
+
+      {can('reports:read') && <SoldToday date={date} />}
 
       {/* 7-Day Occupancy & Movement Forecast */}
       {forecast.length > 0 && (

@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/prisma.service.js';
 import { badRequest } from '../../common/errors.js';
 import { BookingService } from '../booking/booking.service.js';
 import { day, iso, nightsOf } from '../booking/inventory.service.js';
+import { BILL_ITEMS, billByDept } from './sales.js';
 
 type Cur = 'UGX' | 'USD';
 const zero = (): Record<Cur, bigint> => ({ UGX: 0n, USD: 0n });
@@ -90,11 +91,12 @@ export class ReportsService {
       this.booking.roomTypeNames(),
       this.prisma.posOrder.findMany({
         where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } },
-        include: { outlet: true, payments: true },
+        include: { outlet: true, payments: true, items: BILL_ITEMS },
       }),
       // Joining and every renewal (ADR-093)
       this.prisma.healthClubTerm.findMany({
-        where: { createdAt: { gte: tsStart, lt: tsEnd } },
+        // Memberships sold on a POS bill are counted with that bill
+        where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null },
       }),
       // Visits charged to a room are counted on the room bill
       this.prisma.healthClubAccessLog.findMany({
@@ -112,7 +114,7 @@ export class ReportsService {
     ]);
     const [adjLines, posLinked] = await Promise.all([
       this.prisma.folioLine.findMany({ where: { kind: 'ADJUSTMENT', date: { gte: start, lt: endExcl } }, include: { folio: { select: { currency: true } } } }),
-      this.prisma.posOrder.findMany({ where: { folioLineId: { in: lines.filter((l) => l.kind === 'FNB').map((l) => l.id) } }, select: { folioLineId: true } }),
+      this.prisma.posOrder.findMany({ where: { folioLineId: { in: lines.map((l) => l.id) } }, select: { folioLineId: true } }),
     ]);
     const fromPos = new Set(posLinked.map((p) => p.folioLineId));
     const { allowances, retention } = classifyAdjustments(adjLines);
@@ -129,7 +131,7 @@ export class ReportsService {
     for (const r of stays) {
       const cur = r.currency as Cur;
       // An early departure frees the unslept nights, which are no longer sold.
-      const lastNight = r.status === 'CHECKED_OUT' && r.checkedOutAt ? iso(r.checkedOutAt) : null;
+      const lastNight = r.status === 'CHECKED_OUT' && r.checkedOutAt ? iso(new Date(r.checkedOutAt.getTime() + 3 * 3600_000)) : null;
       let mine = 0;
       for (const rr of r.rooms) {
         for (const n of rr.nightly as { date: string; amountMinor: string }[]) {
@@ -202,27 +204,36 @@ export class ReportsService {
     const fb = Object.fromEntries((['GOOD', 'OK', 'BAD'] as FeedbackScore[]).map((s) => [s, feedback.find((f) => f.score === s)?._count ?? 0])) as Record<FeedbackScore, number>;
 
     /* ───── Multi-Department Aggregation ───── */
-    const kitchenOrders = posOrders.filter((o) => o.outlet.type === 'KITCHEN');
-    const kitchenRev = zero();
-    for (const o of kitchenOrders) kitchenRev[o.currency as Cur] += o.totalMinor;
+    // Each line belongs to the department that made it, whichever till rang it up (ADR-111).
+    const posRev = new Map<string, { rev: Record<Cur, bigint>; bills: number }>();
+    for (const o of posOrders) {
+      for (const [dept, amount] of billByDept(o)) {
+        const x = posRev.get(dept) ?? { rev: zero(), bills: 0 };
+        x.rev[o.currency as Cur] += amount;
+        x.bills += 1;
+        posRev.set(dept, x);
+      }
+    }
+    const posDept = (d: string) => posRev.get(d) ?? { rev: zero(), bills: 0 };
+    const kitchenBills = posDept('KITCHEN').bills;
+    const barBills = posDept('BAR').bills;
+    const kitchenRev = { ...posDept('KITCHEN').rev };
     // Food & drink typed straight onto a bill at the desk (POS bills sent to a room are already counted above).
     const deskFnb = lines.filter((l) => l.kind === 'FNB' && !fromPos.has(l.id));
     for (const l of deskFnb) kitchenRev[l.folio.currency as Cur] += l.amountMinor;
 
-    const barOrders = posOrders.filter((o) => o.outlet.type === 'BAR');
-    const barRev = zero();
-    for (const o of barOrders) barRev[o.currency as Cur] += o.totalMinor;
+    const barRev = posDept('BAR').rev;
 
-    const gymRev = zero();
+    const gymRev = { ...posDept('HEALTH_CLUB').rev };
     for (const m of memberships) gymRev[m.currency as Cur] += m.amountMinor;
     for (const log of gymVisits) gymRev[log.currency as Cur] += log.amountPaidMinor;
 
-    const eventsRev = zero();
+    const eventsRev = { ...posDept('CONFERENCE').rev };
     for (const q of acceptedQuotes) eventsRev[q.currency as Cur] += q.totalMinor;
 
     const extrasRev = zero();
     for (const l of lines) {
-      if (l.kind === 'EXTRA' || l.kind === 'PACKAGE') {
+      if ((l.kind === 'EXTRA' || l.kind === 'PACKAGE') && !fromPos.has(l.id)) {
         extrasRev[l.folio.currency as Cur] += l.amountMinor;
       }
     }
@@ -252,24 +263,24 @@ export class ReportsService {
         department: 'KITCHEN',
         label: 'Restaurant & Kitchen Dining',
         revenue: out(kitchenRev),
-        ordersCount: kitchenOrders.length + deskFnb.length,
-        secondaryMetric: `${kitchenOrders.length} meal orders served${deskFnb.length ? ` · ${deskFnb.length} desk charges` : ''}`,
+        ordersCount: kitchenBills + deskFnb.length,
+        secondaryMetric: `${kitchenBills} meal orders served${deskFnb.length ? ` · ${deskFnb.length} desk charges` : ''}`,
         sharePercent: totalHotelGross.UGX ? pct(Number(kitchenRev.UGX), Number(totalHotelGross.UGX)) : 0,
       },
       {
         department: 'BAR',
         label: 'Bar & Lounge Beverages',
         revenue: out(barRev),
-        ordersCount: barOrders.length,
-        secondaryMetric: `${barOrders.length} drink tabs & orders`,
+        ordersCount: barBills,
+        secondaryMetric: `${barBills} drink tabs & orders`,
         sharePercent: totalHotelGross.UGX ? pct(Number(barRev.UGX), Number(totalHotelGross.UGX)) : 0,
       },
       {
         department: 'HEALTH_CLUB',
         label: 'Health Club, Gym & Spa',
         revenue: out(gymRev),
-        ordersCount: memberships.length,
-        secondaryMetric: `${memberships.length} memberships · ${gymVisits.length} visits logged`,
+        ordersCount: memberships.length + posDept('HEALTH_CLUB').bills,
+        secondaryMetric: `${memberships.length} memberships · ${posDept('HEALTH_CLUB').bills} POS bills · ${gymVisits.length} visits logged`,
         sharePercent: totalHotelGross.UGX ? pct(Number(gymRev.UGX), Number(totalHotelGross.UGX)) : 0,
       },
       {
@@ -497,6 +508,7 @@ export class ReportsService {
         otherRevenue: out(other),
         collected: out(collected),
         averageStay: staysArriving ? Math.round((nightsArriving / staysArriving) * 10) / 10 : 0,
+        posBills: posOrders.length + deskFnb.length,
         bookings: created.length,
         cancellations: cancelled,
         noShows,

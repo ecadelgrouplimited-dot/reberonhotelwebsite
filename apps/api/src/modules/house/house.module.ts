@@ -7,6 +7,7 @@ import { RackService } from './rack.service.js';
 import { GuestsService } from './guests.service.js';
 import { ReportsService } from './reports.service.js';
 import { FinanceService } from './finance.service.js';
+import { SalesLedgerService } from './sales-ledger.service.js';
 import { DayCloseService } from './day-close.service.js';
 import { DayCloseController, DeskController, GuestsController, LostFoundController, MaintenanceController, PublicFeedbackController, RoomsHouseController } from './house.controllers.js';
 import { UpkeepService } from './upkeep.service.js';
@@ -19,7 +20,7 @@ import { ContentModule } from '../content/content.module.js';
 @Module({
   imports: [NotificationsModule, BookingModule, DocumentsModule, PushModule, ContentModule],
   controllers: [DayCloseController, DeskController, RoomsHouseController, GuestsController, PublicFeedbackController, MaintenanceController, LostFoundController, ReviewsAdminController, ReviewsPublicController],
-  providers: [ReviewsService, DeskService, RackService, GuestsService, ReportsService, FinanceService, DayCloseService, UpkeepService],
+  providers: [ReviewsService, DeskService, RackService, GuestsService, ReportsService, FinanceService, SalesLedgerService, DayCloseService, UpkeepService],
   exports: [DayCloseService, UpkeepService, RackService],
 })
 export class HouseModule {}

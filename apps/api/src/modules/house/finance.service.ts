@@ -11,26 +11,27 @@ import { BookingService } from '../booking/booking.service.js';
 import { day, iso, nightsOf } from '../booking/inventory.service.js';
 import { lt } from '../content/mappers.js';
 import { ReportsService, classifyAdjustments, isMechanical } from './reports.service.js';
+import { BILL_ITEMS, billByDept } from './sales.js';
 import { roundsDaySummary } from '../rounds/day.js';
 
-type Cur = 'UGX' | 'USD';
-type M = Record<Cur, bigint>;
+export type Cur = 'UGX' | 'USD';
+export type M = Record<Cur, bigint>;
 const CURS: Cur[] = ['UGX', 'USD'];
-const zero = (): M => ({ UGX: 0n, USD: 0n });
-const out = (m: M): MoneyByCurrency => ({ UGX: m.UGX.toString(), USD: m.USD.toString() });
+export const zero = (): M => ({ UGX: 0n, USD: 0n });
+export const out = (m: M): MoneyByCurrency => ({ UGX: m.UGX.toString(), USD: m.USD.toString() });
 const inM = (m?: MoneyByCurrency): M => ({ UGX: BigInt(m?.UGX ?? '0'), USD: BigInt(m?.USD ?? '0') });
-const addM = (...xs: (MoneyByCurrency | undefined)[]): MoneyByCurrency => out(xs.reduce<M>((a, x) => { const v = inM(x); return { UGX: a.UGX + v.UGX, USD: a.USD + v.USD }; }, zero()));
-const subM = (a?: MoneyByCurrency, b?: MoneyByCurrency): MoneyByCurrency => { const x = inM(a), y = inM(b); return out({ UGX: x.UGX - y.UGX, USD: x.USD - y.USD }); };
+export const addM = (...xs: (MoneyByCurrency | undefined)[]): MoneyByCurrency => out(xs.reduce<M>((a, x) => { const v = inM(x); return { UGX: a.UGX + v.UGX, USD: a.USD + v.USD }; }, zero()));
+export const subM = (a?: MoneyByCurrency, b?: MoneyByCurrency): MoneyByCurrency => { const x = inM(a), y = inM(b); return out({ UGX: x.UGX - y.UGX, USD: x.USD - y.USD }); };
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0);
-const plus = (d: string, n: number) => iso(new Date(day(d).getTime() + n * 86_400_000));
-const kDate = (d: Date) => iso(new Date(d.getTime() + 3 * 3600_000));
-const kStart = (d: string) => new Date(`${d}T00:00:00+03:00`);
+export const plus = (d: string, n: number) => iso(new Date(day(d).getTime() + n * 86_400_000));
+export const kDate = (d: Date) => iso(new Date(d.getTime() + 3 * 3600_000));
+export const kStart = (d: string) => new Date(`${d}T00:00:00+03:00`);
 const shiftYear = (d: string, n: number) => {
   const y = Number(d.slice(0, 4)) + n;
   const md = d.slice(5);
   return md === '02-29' && !((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? `${y}-02-28` : `${y}-${md}`;
 };
-const SOLD = ['CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'] as const;
+export const SOLD = ['CONFIRMED', 'IN_HOUSE', 'CHECKED_OUT'] as const;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const RAILS: { method: string; label: string }[] = [
@@ -40,7 +41,7 @@ const RAILS: { method: string; label: string }[] = [
   { method: 'BANK', label: 'Bank transfer / cheque' },
   { method: 'UNKNOWN', label: 'Method not recorded' },
 ];
-const railOf = (m: string | null | undefined) => {
+export const railOf = (m: string | null | undefined) => {
   const v = (m ?? '').toUpperCase();
   if (v === 'CASH') return 'CASH';
   if (v === 'MOBILE_MONEY' || v.startsWith('MOMO')) return 'MOBILE_MONEY';
@@ -53,14 +54,14 @@ const refundRail = (description: string) => {
   return railOf(m?.replace(' ', '_'));
 };
 
-interface Stay {
+export interface Stay {
   id: string; code: string; status: string; source: string; currency: string; arrival: Date; departure: Date; checkedOutAt: Date | null;
   contactId: string; ratePlanId: string; totalMinor: bigint; paidMinor: bigint;
   rooms: { roomTypeId: string; quantity: number; nightly: unknown }[];
 }
 
 /** Each sold night of a stay inside a set of dates (unslept nights after an early check-out are not sold). */
-function soldNights(r: Stay, inRange: (d: string) => boolean) {
+export function soldNights(r: Stay, inRange: (d: string) => boolean) {
   const lastNight = r.status === 'CHECKED_OUT' && r.checkedOutAt ? kDate(r.checkedOutAt) : null;
   const outList: { date: string; roomTypeId: string; rooms: number; amount: bigint }[] = [];
   for (const rr of r.rooms) {
@@ -91,7 +92,14 @@ export class FinanceService {
   /** 19:00 Kampala every evening: tomorrow, today's money, the month so far and what needs attention (spec M21). */
   @Cron('0 19 * * *', { timeZone: 'Africa/Kampala' })
   async sendBrief() {
-    const [brief, x] = await Promise.all([this.booking.ownerBrief(), this.briefInsights()]);
+    const date = hotelToday();
+    const [brief, x, day1, best] = await Promise.all([
+      this.booking.ownerBrief(),
+      this.briefInsights(),
+      this.reports.house(date, date),
+      this.prisma.posOrderItem.groupBy({ by: ['itemId', 'itemName'], where: { order: { settledAt: { gte: kStart(date) }, status: { not: 'CANCELLED' } } }, _sum: { quantity: true }, orderBy: { _sum: { quantity: 'desc' } }, take: 5 }),
+    ]);
+    const soldBy = (day1.departments ?? []).filter((d) => BigInt(d.revenue.UGX) || BigInt(d.revenue.USD));
     const owners = (await this.prisma.user.findMany({ where: { role: 'OWNER', status: 'ACTIVE', deletedAt: null, email: { not: null } } })) as { email: string; name: string }[];
     const m = (v: MoneyByCurrency) => `${this.booking.money(BigInt(v.UGX), 'UGX')}${BigInt(v.USD) ? ` + ${this.booking.money(BigInt(v.USD), 'USD')}` : ''}`;
     const change = (a: string, b: string) => { const x1 = Number(a), x0 = Number(b); return x0 ? ` (${x1 >= x0 ? '+' : ''}${Math.round(((x1 - x0) / x0) * 100)}% vs last month)` : ''; };
@@ -103,6 +111,7 @@ export class FinanceService {
         paragraphs: [
           brief.arrivals.length ? `Tomorrow: ${brief.arrivals.map((a) => `${a.name} (${a.rooms}${a.eta ? `, ETA ${a.eta}` : ''})`).join('; ')}.` : 'No arrivals tomorrow.',
           `Today the hotel collected ${m(x.today.collected)}${BigInt(x.today.refunds.UGX) ? ` after ${m(x.today.refunds)} of refunds` : ''} and spent ${m(x.today.expenses)}. ${x.today.bookingsMade} new booking(s) worth ${m(x.today.bookingsValue)}${x.today.cancellations ? `, ${x.today.cancellations} cancellation(s)` : ''}.`,
+          soldBy.length ? `Sold today: ${soldBy.map((d) => `${d.label} ${m(d.revenue)}`).join('; ')}.${best.length ? ` Best sellers: ${best.map((b) => `${b.itemName} × ${b._sum.quantity ?? 0}`).join(', ')}.` : ''}` : 'Nothing sold yet today.',
           `Month so far: ${m(x.mtd.netRevenue)} revenue${change(x.mtd.netRevenue.UGX, x.mtdLastMonth.netRevenue.UGX)}, ${x.mtd.occupancy}% occupancy, ADR ${this.booking.money(BigInt(x.mtd.adr.UGX), 'UGX')}, operating profit ${m(x.mtd.gop)}.`,
           x.attention.length ? `Needs your eye: ${x.attention.map((a) => a.title).join('; ')}.` : 'Nothing needs your attention.',
         ],
@@ -129,7 +138,7 @@ export class FinanceService {
       this.prisma.folioLine.findMany({ where: { kind: 'REFUND', date: { gte: day(from), lte: day(to) } }, include: { folio: { select: { currency: true } } } }),
       this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, select: { totalMinor: true, currency: true, paymentMethod: true, settledAt: true, payments: { select: { method: true, amountMinor: true } } } }),
       this.prisma.healthClubAccessLog.findMany({ where: { checkedInAt: { gte: tsStart, lt: tsEnd }, amountPaidMinor: { gt: 0 } }, select: { amountPaidMinor: true, currency: true, paymentMethod: true, checkedInAt: true } }),
-      this.prisma.healthClubTerm.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null }, select: { amountMinor: true, currency: true, createdAt: true } }),
+      this.prisma.healthClubTerm.findMany({ where: { createdAt: { gte: tsStart, lt: tsEnd }, posOrderId: null }, select: { amountMinor: true, currency: true, createdAt: true, paymentMethod: true } }),
       // Only money that actually left: paid expenses, dated by when they were paid (unpaid supplier bills are payables, not cash).
       this.prisma.expense.findMany({
         where: {
@@ -165,7 +174,7 @@ export class FinanceService {
       for (const p of parts) if (p.method !== 'ROOM_FOLIO') take(railOf(p.method), o.currency, p.amountMinor, 'pos', o.settledAt!);
     }
     for (const v of visits) if (!['ROOM_FOLIO', 'MEMBER_PASS'].includes(v.paymentMethod ?? '')) take(railOf(v.paymentMethod), v.currency, v.amountPaidMinor, 'hc', v.checkedInAt);
-    for (const m of memberships) take('UNKNOWN', m.currency, m.amountMinor, 'hc', m.createdAt);
+    for (const m of memberships) take(railOf(m.paymentMethod), m.currency, m.amountMinor, 'hc', m.createdAt);
     for (const l of refunds) {
       const r = rails.get(refundRail(l.description))!;
       r.refunds[l.folio.currency as Cur] += l.amountMinor;
@@ -284,7 +293,7 @@ export class FinanceService {
       cancellations: h.totals.cancellations,
       noShows: h.totals.noShows,
       averageStay: h.totals.averageStay,
-      posOrders: (dep('KITCHEN')?.ordersCount ?? 0) + (dep('BAR')?.ordersCount ?? 0),
+      posOrders: h.totals.posBills,
     };
   }
 
@@ -415,7 +424,7 @@ export class FinanceService {
       this.prisma.reservation.findMany({ where: { status: { in: [...SOLD] }, arrival: { lte: day(to) }, departure: { gt: day(from) } }, include: { rooms: true, contact: { select: { name: true } } } }),
       this.prisma.room.findMany({ where: { isActive: true }, select: { roomTypeId: true } }),
       this.prisma.roomBlock.findMany({ where: { fromDate: { lte: day(otbLast > to ? otbLast : to) }, toDate: { gt: day(from < today ? from : today) } }, include: { room: { select: { roomTypeId: true } } } }),
-      this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, include: { outlet: true, items: true } }),
+      this.prisma.posOrder.findMany({ where: { settledAt: { gte: tsStart, lt: tsEnd }, status: { not: 'CANCELLED' } }, include: { outlet: true, items: BILL_ITEMS } }),
       this.prisma.folioLine.findMany({ where: { kind: 'FNB', date: { gte: day(from), lte: day(to) }, folio: { reservation: { status: { in: [...SOLD] } } } }, include: { folio: { select: { currency: true } } } }),
       this.prisma.folioLine.findMany({ where: { kind: { in: ['ADJUSTMENT', 'REFUND'] }, date: { gte: day(from), lte: day(to) } }, include: { folio: { select: { currency: true, reservation: { select: { id: true, code: true, contact: { select: { name: true } } } } } } }, orderBy: { date: 'asc' } }),
       this.prisma.ratePlan.findMany({ select: { id: true, name: true } }),
@@ -483,6 +492,7 @@ export class FinanceService {
     const linkedElsewhere = deskFnbLines.length ? new Set((await this.prisma.posOrder.findMany({ where: { folioLineId: { in: deskFnbLines.map((l) => l.id) } }, select: { folioLineId: true } })).map((x) => x.folioLineId)) : new Set<string | null>();
     const deskFnb = zero();
     const dailyFnb = new Map<string, bigint>();
+    const dailyOther = new Map<string, bigint>();
     for (const l of deskFnbLines) {
       if (linkedElsewhere.has(l.id)) continue;
       deskFnb[l.folio.currency as Cur] += l.amountMinor;
@@ -507,7 +517,13 @@ export class FinanceService {
         const h = hours[(o.settledAt.getUTCHours() + 3) % 24]!;
         h.orders += 1;
         if (cur === 'UGX') h.rev += o.totalMinor;
-        if (cur === 'UGX') { const d = kDate(o.settledAt); dailyFnb.set(d, (dailyFnb.get(d) ?? 0n) + o.totalMinor); }
+        if (cur === 'UGX') {
+          const d = kDate(o.settledAt);
+          for (const [dept, amount] of billByDept(o)) {
+            const series = dept === 'KITCHEN' || dept === 'BAR' ? dailyFnb : dailyOther;
+            series.set(d, (series.get(d) ?? 0n) + amount);
+          }
+        }
       }
     }
     const pos = {
@@ -518,7 +534,6 @@ export class FinanceService {
     };
 
     /* daily series */
-    const dailyOther = new Map<string, bigint>();
     // POS bills charged to rooms before ADR-093 went on as EXTRA lines; they are counted with the POS.
     for (const l of extrasLines) if (l.folio.currency === 'UGX' && !posFolio.has(l.id)) dailyOther.set(iso(l.date), (dailyOther.get(iso(l.date)) ?? 0n) + l.amountMinor);
     for (const g of gym) if (g.currency === 'UGX') { const d = kDate(g.checkedInAt); dailyOther.set(d, (dailyOther.get(d) ?? 0n) + g.amountPaidMinor); }

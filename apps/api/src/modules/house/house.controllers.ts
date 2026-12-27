@@ -20,6 +20,7 @@ import { RackService } from './rack.service.js';
 import { GuestsService } from './guests.service.js';
 import { ReportsService } from './reports.service.js';
 import { FinanceService } from './finance.service.js';
+import { SalesLedgerService } from './sales-ledger.service.js';
 import { DayCloseService } from './day-close.service.js';
 import { UpkeepService } from './upkeep.service.js';
 import { ReviewsService } from './reviews.service.js';
@@ -256,6 +257,7 @@ export class GuestsController {
     private readonly guests: GuestsService,
     private readonly reports: ReportsService,
     private readonly finance: FinanceService,
+    private readonly sales: SalesLedgerService,
     private readonly reviews: ReviewsService,
   ) {}
 
@@ -328,6 +330,13 @@ export class GuestsController {
   @Requires('reports:read')
   financeReport(@Query(new ZodPipe(zFinanceQuery)) q: z.infer<typeof zFinanceQuery>) {
     return this.finance.finance(q.from, q.to, q.compare);
+  }
+
+  /** Every item sold, by department, checked against the money (ADR-111). */
+  @Get('reports/sales')
+  @Requires('reports:read')
+  salesLedger(@Query(new ZodPipe(zReportQuery)) q: z.infer<typeof zReportQuery>) {
+    return this.sales.ledger(q.from, q.to);
   }
 
   @Get('reports/removed')

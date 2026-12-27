@@ -37,6 +37,7 @@ const SHORT: Record<string, string> = {
   '/calendar': 'Rates',
   '/sellables': 'Extras',
   '/reports': 'Reports',
+  '/sales-ledger': 'Sales Ledger',
   '/expenses': 'Expenses',
   '/expenses/suppliers': 'Suppliers',
   '/expenses/categories': 'Cost Categories',
@@ -97,6 +98,7 @@ const SPECIAL_TINT: Record<string, [string, string]> = {
   '/today': ['#1A1E43', '#2F3672'],
   '/brief': ['#D76E1B', '#A8520F'],
   '/reports': ['#10B981', '#047857'],
+  '/sales-ledger': ['#F59E0B', '#B45309'],
   '/day-close': ['#2F3672', '#0E1126'],
   '/maintenance': ['#64748B', '#334155'],
   '/careers': ['#0EA5E9', '#0F4C81'],
@@ -133,7 +135,7 @@ export const appsFor = (permissions: string[]) => ALL_APPS.filter((a) => !a.perm
 
 /** What a new person finds in their dock, by job. */
 const DEFAULT_PINS: Partial<Record<Role, string[]>> = {
-  OWNER: ['/today', '/brief', '/desk', '/reservations', '/pos', '/reports', '/inbox'],
+  OWNER: ['/today', '/brief', '/desk', '/reservations', '/pos', '/sales-ledger', '/reports', '/inbox'],
   MANAGER: ['/today', '/desk', '/reservations', '/housekeeping', '/rounds', '/pos', '/inbox', '/reports'],
   DESK: ['/desk', '/reservations', '/rack', '/inbox', '/receipts', '/guests'],
   HOUSEKEEPING: ['/rounds', '/housekeeping', '/rack', '/requisitions'],
@@ -141,7 +143,7 @@ const DEFAULT_PINS: Partial<Record<Role, string[]>> = {
   BAR: ['/pos', '/pos/tables', '/rounds', '/requisitions'],
   GYM: ['/health-club', '/rounds', '/pos', '/requisitions'],
   HR: ['/hr', '/hr?tab=ROSTER', '/hr?tab=LEAVE', '/hr?tab=PAYROLL', '/departments'],
-  ACCOUNTANT: ['/receipts', '/reports', '/brief', '/quotations'],
+  ACCOUNTANT: ['/receipts', '/sales-ledger', '/reports', '/brief', '/quotations'],
 };
 
 /** The job behind a title like “Bar Attendant” or “Head Chef” (titles say more than the base role). */

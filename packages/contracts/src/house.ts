@@ -440,6 +440,8 @@ export interface HouseReportDTO {
     otherRevenue: MoneyByCurrency;
     collected: MoneyByCurrency;
     averageStay: number;
+    /** POS bills paid plus food & drink typed onto room bills. */
+    posBills: number;
     bookings: number;
     cancellations: number;
     noShows: number;
@@ -597,6 +599,87 @@ export interface FinanceReportDTO {
   staffPerformance: StaffPerformanceSummaryDTO;
   tax: { label: string; ratePercent: number; inclusive: boolean; vat: MoneyByCurrency } | null;
   insights: { tone: 'good' | 'warn' | 'bad' | 'info'; title: string; detail: string }[];
+}
+
+/* ───────── Sales ledger: every item sold, one line each (ADR-111) ───────── */
+
+export type SalesDept = 'ROOMS' | 'KITCHEN' | 'BAR' | 'HEALTH_CLUB' | 'CONFERENCE' | 'EXTRAS_TOURS' | 'RETENTION';
+export const SALES_DEPTS: { code: SalesDept; label: string }[] = [
+  { code: 'ROOMS', label: 'Rooms' },
+  { code: 'KITCHEN', label: 'Restaurant & kitchen' },
+  { code: 'BAR', label: 'Bar' },
+  { code: 'HEALTH_CLUB', label: 'Health club & spa' },
+  { code: 'CONFERENCE', label: 'Conferences & events' },
+  { code: 'EXTRAS_TOURS', label: 'Extras & tours' },
+  { code: 'RETENTION', label: 'Cancellation & no-show fees' },
+];
+/** How a sale was paid: at the till, on the guest's room bill, in parts, or not recorded. */
+export type SalesPay = 'CASH' | 'MOBILE_MONEY' | 'CARD' | 'BANK' | 'ROOM_BILL' | 'SPLIT' | 'UNKNOWN';
+export interface SalesRowDTO {
+  id: string;
+  /** The day it counts on (Kampala): the night slept, the day the bill was paid, or the day it was posted. */
+  date: string;
+  /** When it was paid or posted; null for room nights. */
+  at: string | null;
+  /** SOLD counts as revenue. OPEN is ordered but not paid, VOID was cancelled; neither is counted. */
+  state: 'SOLD' | 'OPEN' | 'VOID';
+  dept: SalesDept;
+  category: string;
+  item: string;
+  /** Groups the same item across bills. */
+  itemKey: string;
+  quantity: number;
+  unitMinor: string;
+  /** Before the bill's discount. */
+  grossMinor: string;
+  /** This line's share of the bill's discount. */
+  discountMinor: string;
+  netMinor: string;
+  /** What the stock used costs at today's average cost; null when the item has no recipe or stock link. */
+  costMinor: string | null;
+  currency: 'UGX' | 'USD';
+  pay: SalesPay;
+  /** Bill, booking or quotation number. */
+  ref: string;
+  href: string | null;
+  receipt: string | null;
+  /** Table, room or outlet the bill was opened at. */
+  place: string | null;
+  /** The till's outlet, when it isn't the item's own (food on a bar bill). */
+  billedAt: string | null;
+  guest: string | null;
+  staff: string | null;
+}
+export interface SalesLedgerDTO {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  generatedAt: string;
+  rows: SalesRowDTO[];
+  /** Same items in the period of equal length just before, for what is rising and falling. */
+  previous: { itemKey: string; item: string; dept: SalesDept; category: string; currency: 'UGX' | 'USD'; quantity: number; netMinor: string }[];
+  /** On a menu and available, but not sold once in the period. */
+  unsold: { itemKey: string; item: string; category: string; dept: SalesDept; priceMinor: string; lastSold: string | null }[];
+  reconciliation: {
+    departments: { dept: SalesDept; ledger: MoneyByCurrency; report: MoneyByCurrency; ok: boolean }[];
+    gross: MoneyByCurrency;
+    /** Discounts, credits and write-offs on room bills. */
+    allowances: MoneyByCurrency;
+    net: MoneyByCurrency;
+    onRoomBills: MoneyByCurrency;
+    /** Accepted event quotations: counted as revenue, paid against their own invoice. */
+    onQuotations: MoneyByCurrency;
+    till: { pay: SalesPay; amount: MoneyByCurrency }[];
+    tillTotal: MoneyByCurrency;
+    roomMoney: MoneyByCurrency;
+    refunds: MoneyByCurrency;
+    /** Till + room money − refunds, worked out from the ledger. */
+    expected: MoneyByCurrency;
+    /** What Cash & rails reports as collected. */
+    collected: MoneyByCurrency;
+    checks: { key: string; ok: boolean; title: string; detail: string; refs: string[] }[];
+  };
 }
 
 export interface BriefInsightsDTO {

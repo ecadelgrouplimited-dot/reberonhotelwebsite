@@ -357,6 +357,51 @@ describe('the house (Movement IV)', () => {
     assert.equal((await owner.get(`/admin/reports/house?from=${today}&to=${from}`)).status, 422);
   });
 
+  test('the sales ledger lists every item sold and agrees with the money', async () => {
+    const owner = await as(OWNER);
+    const desk = await as(DESK);
+    const today = (await owner.get('/admin/desk')).body.date as string;
+    const from = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * 86_400_000).toISOString().slice(0, 10);
+    const url = `/admin/reports/sales?from=${from}&to=${today}`;
+    type Row = { state: string; ref: string; dept: string; item: string; quantity: number; currency: string; netMinor: string; discountMinor: string; billedAt: string | null; pay: string };
+    const before = (await owner.get(url)).body;
+
+    // A bar bill with a dish on it, and an awkward discount that can't be split evenly
+    const outlets = (await owner.get('/admin/pos/outlets')).body as { id: string; type: string; categories: { items: { id: string; priceMinorUGX: string; isAvailable: boolean; clubService?: string | null }[] }[] }[];
+    const bar = outlets.find((o) => o.type === 'BAR')!;
+    const kitchen = outlets.find((o) => o.type === 'KITCHEN')!;
+    const pick = (o: typeof bar) => o.categories.flatMap((c) => c.items).find((i) => i.isAvailable && BigInt(i.priceMinorUGX) > 5000n)!;
+    const drink = pick(bar), dish = pick(kitchen);
+    const made = await owner.post('/admin/pos/orders', { outletId: bar.id, currency: 'UGX', paymentMethod: 'CASH', settleNow: true, discountMinor: '1001', items: [{ itemId: drink.id, quantity: 3 }, { itemId: dish.id, quantity: 1 }] });
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+
+    const r = await owner.get(url);
+    assert.equal(r.status, 200);
+    const mine = (r.body.rows as Row[]).filter((x) => x.ref === made.body.orderNumber);
+    assert.equal(mine.length, 2, 'one line per item');
+    assert.equal(mine.reduce((a, x) => a + BigInt(x.netMinor), 0n).toString(), made.body.totalMinor, 'the lines add up to the bill, to the shilling');
+    assert.equal(mine.reduce((a, x) => a + BigInt(x.discountMinor), 0n), 1001n);
+    assert.equal(mine.find((x) => x.dept === 'BAR')?.quantity, 3);
+    assert.ok(mine.find((x) => x.dept === 'KITCHEN')?.billedAt, 'the dish is the kitchen’s, though the bar rang it up');
+
+    const rec = r.body.reconciliation;
+    assert.deepEqual(rec.departments.filter((d: { ok: boolean }) => !d.ok), [], 'every department agrees with the report');
+    for (const k of ['departments', 'paid', 'collected']) assert.ok(rec.checks.find((c: { key: string }) => c.key === k).ok, `${k} agrees: ${JSON.stringify(rec)}`);
+    const f = (await owner.get(`/admin/reports/finance?from=${from}&to=${today}`)).body;
+    assert.equal(rec.gross.UGX, f.kpis.grossRevenue.UGX);
+    assert.equal(rec.net.UGX, f.kpis.netRevenue.UGX);
+    assert.equal(rec.collected.UGX, f.kpis.collected.UGX);
+    assert.equal(BigInt(rec.gross.UGX) - BigInt(before.reconciliation.gross.UGX), BigInt(made.body.totalMinor), 'only the new bill moved the total');
+
+    // An unpaid bill is listed but never counted as sold
+    const tab = await owner.post('/admin/pos/orders', { outletId: bar.id, currency: 'UGX', paymentMethod: 'CASH', settleNow: false, items: [{ itemId: drink.id, quantity: 1 }] });
+    assert.ok(tab.status < 300);
+    const again = (await owner.get(url)).body;
+    assert.equal((again.rows as Row[]).find((x) => x.ref === tab.body.orderNumber)?.state, 'OPEN');
+    assert.equal(again.reconciliation.gross.UGX, rec.gross.UGX);
+    assert.equal((await desk.get(url)).status, 403);
+  });
+
   test('the finance report adds up and the desk cannot read it', async () => {
     const owner = await as(OWNER);
     const desk = await as(DESK);
