@@ -75,11 +75,11 @@ export async function printDocumentSlip(documentId: string, fallback?: () => voi
 async function copyAsPdf(url: string) {
   try {
     const res = await fetch(url);
-    if (!res.ok) return;
+    if (!res.ok) throw new Error(`The server answered ${res.status}`);
     const html = await res.text();
     await autoSavePrinted(html, titleOf(html), url);
-  } catch {
-    /* the print itself already worked */
+  } catch (e) {
+    toast.error('Printed, but the PDF copy wasn’t saved', { description: err(e), duration: 12_000 });
   }
 }
 

@@ -4,7 +4,7 @@
 //! from the API. It opens in its own print window (OS print dialog, one click), and copies are
 //! filed automatically into Documents/Reberon/<area>/ when filing is on.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -28,59 +28,129 @@ fn clean(name: &str) -> String {
     if s.is_empty() { "document".into() } else { s.chars().take(120).collect() }
 }
 
-/// Saves bytes into Documents/Reberon/<folder>/<name> when auto-filing is on (or `auto_file` is
-/// forced, e.g. "Open in Excel"), or prompts with a native Save dialog when auto-filing is off.
-/// Returns `"CANCELLED"` if the user cancels the Save dialog.
+/// A free name in `dir`: "Report.xlsx", then "Report (2).xlsx". Nothing is ever overwritten.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    path
+}
+
+/// The system's Save dialog, starting in the folder used last time. None = cancelled.
+fn ask_where(app: &AppHandle, name: &str) -> Result<Option<PathBuf>, String> {
+    let st = app.state::<Arc<AppState>>();
+    let start = st.config().last_save_folder.map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| {
+        let r = root(app);
+        let _ = std::fs::create_dir_all(&r);
+        r
+    });
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| !e.is_empty());
+    let mut dialog = app.dialog().file().set_title("Where should this be saved?").set_directory(start).set_file_name(name);
+    if let Some(e) = &ext {
+        dialog = dialog.add_filter(e.to_uppercase(), &[e.as_str()]);
+    }
+    let Some(chosen) = dialog.blocking_save_file() else { return Ok(None) };
+    let path = with_extension(chosen.into_path().map_err(|e| format!("Couldn’t save there: {e}"))?, ext.as_deref());
+    if let Some(dir) = path.parent() {
+        let dir = dir.to_string_lossy().to_string();
+        st.update_config(|c| c.last_save_folder = Some(dir));
+    }
+    Ok(Some(path))
+}
+
+/// A name typed without its ending still opens in the right program.
+fn with_extension(path: PathBuf, ext: Option<&str>) -> PathBuf {
+    match ext {
+        Some(e) if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case(e)) => {
+            let mut s = path.into_os_string();
+            s.push(format!(".{e}"));
+            // The dialog only asked about the name as typed: don't replace another file under this one.
+            let p = PathBuf::from(s);
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            p.parent().map(|d| free_path(d, &name)).unwrap_or(p)
+        }
+        _ => path,
+    }
+}
+
+/// Saves bytes into the filing folder › `folder`, or where the person chooses: always with `ask`
+/// ("Save as…"), otherwise when saving without asking is off (`auto_file` overrides that).
+/// Returns the path, or `"CANCELLED"` when the Save dialog was cancelled.
 #[tauri::command]
-pub async fn save_file(app: AppHandle, folder: String, name: String, data: String, auto_file: Option<bool>) -> Result<String, String> {
+pub async fn save_file(app: AppHandle, folder: String, name: String, data: String, auto_file: Option<bool>, ask: Option<bool>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = unb64(&data)?;
         let st = app.state::<Arc<AppState>>();
         let name = clean(&name);
-        if !auto_file.unwrap_or_else(|| st.config().filing) {
-            let Some(chosen) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
-                return Ok("CANCELLED".to_string());
-            };
-            let path = chosen.into_path().map_err(|e| format!("Couldn’t save there: {e}"))?;
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("Couldn’t make the folder {}: {e}", parent.display()))?;
+        let path = if ask.unwrap_or(false) || !auto_file.unwrap_or_else(|| st.config().filing) {
+            match ask_where(&app, &name)? {
+                Some(p) => p,
+                None => return Ok("CANCELLED".to_string()),
             }
-            std::fs::write(&path, bytes).map_err(|e| format!("Couldn’t save {}: {e}", path.display()))?;
-            if let Ok(canon) = path.canonicalize() {
-                lock(&st.saved_paths).insert(canon);
+        } else {
+            let mut dir = root(&app).join(clean(&folder));
+            if st.config().filing_by_month {
+                dir = dir.join(chrono::Local::now().format("%Y-%m").to_string());
             }
-            return Ok(path.to_string_lossy().to_string());
-        }
-        let mut dir = root(&app).join(clean(&folder));
-        if st.config().filing_by_month {
-            dir = dir.join(chrono::Local::now().format("%Y-%m").to_string());
-        }
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn’t make the folder {}: {e}", dir.display()))?;
-        let (stem, ext) = match name.rsplit_once('.') {
-            Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-            _ => (name.clone(), String::new()),
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn’t make the folder {}: {e}", dir.display()))?;
+            free_path(&dir, &name)
         };
-        let mut path = dir.join(&name);
-        let mut n = 2;
-        while path.exists() {
-            path = dir.join(format!("{stem} ({n}){ext}"));
-            n += 1;
-        }
         std::fs::write(&path, bytes).map_err(|e| format!("Couldn’t save {}: {e}", path.display()))?;
+        st.remember_file(&path);
         Ok(path.to_string_lossy().to_string())
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Only files this app saved (under Documents/Reberon or chosen via Save dialog) can be opened here.
+/// "Save a copy…": an already saved file, also kept where the person chooses.
+#[tauri::command]
+pub async fn copy_saved(app: AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let from = inside(&app, &path)?;
+        let name = from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document".into());
+        let Some(to) = ask_where(&app, &name)? else { return Ok("CANCELLED".to_string()) };
+        // Copying a file onto itself would empty it.
+        if to.canonicalize().ok().as_deref() != Some(from.as_path()) {
+            std::fs::copy(&from, &to).map_err(|e| format!("Couldn’t save {}: {e}", to.display()))?;
+        }
+        app.state::<Arc<AppState>>().remember_file(&to);
+        Ok(to.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Serialize)]
+pub struct Recent {
+    path: String,
+    at: String,
+    /// Still where it was saved (not moved or deleted since).
+    there: bool,
+}
+
+/// The last files saved on this computer, newest first.
+#[tauri::command]
+pub async fn recent_files(app: AppHandle) -> Vec<Recent> {
+    let list = lock(&app.state::<Arc<AppState>>().recent).clone();
+    list.into_iter().map(|f| Recent { there: Path::new(&f.path).is_file(), path: f.path, at: f.at }).collect()
+}
+
+/// Only files this app saved (in the filing folder, or chosen in a Save dialog) can be opened here.
 fn inside(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path);
     let r = root(app);
-    let canon = p.canonicalize().map_err(|_| "That file is no longer there.".to_string())?;
+    let canon = p.canonicalize().map_err(|_| "That file is no longer there. It was moved or deleted.".to_string())?;
     let base = r.canonicalize().unwrap_or(r);
-    let st = app.state::<Arc<AppState>>();
-    if canon.starts_with(&base) || lock(&st.saved_paths).contains(&canon) {
+    let saved = canon.starts_with(&base) || lock(&app.state::<Arc<AppState>>().recent).iter().any(|f| Path::new(&f.path).canonicalize().is_ok_and(|c| c == canon));
+    if saved {
         Ok(canon)
     } else {
         Err("Only documents saved by The House can be opened here.".into())
@@ -188,4 +258,23 @@ pub fn filing_set(app: AppHandle, on: bool, folder: Option<String>, by_month: bo
         c.filing_kinds = kinds;
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_names_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("house-files-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(free_path(&dir, "Sales.xlsx"), dir.join("Sales.xlsx"));
+        std::fs::write(dir.join("Sales.xlsx"), b"1").unwrap();
+        assert_eq!(free_path(&dir, "Sales.xlsx"), dir.join("Sales (2).xlsx"));
+        // Typed without the ending: it is added, and still doesn't replace the first file.
+        assert_eq!(with_extension(dir.join("Sales"), Some("xlsx")), dir.join("Sales (2).xlsx"));
+        assert_eq!(with_extension(dir.join("Sales.XLSX"), Some("xlsx")), dir.join("Sales.XLSX"));
+        assert_eq!(with_extension(dir.join("Dec 27.12"), Some("pdf")), dir.join("Dec 27.12.pdf"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

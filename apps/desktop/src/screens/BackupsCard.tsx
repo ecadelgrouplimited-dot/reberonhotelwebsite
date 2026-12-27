@@ -15,11 +15,11 @@ export function BackupsCard() {
   const confirm = useConfirm();
   const read = useCallback(() => void native.backupsList().then(setRows).catch(() => undefined), []);
   useEffect(read, [read]);
-  const run = async (key: string, f: () => Promise<unknown>, ok: string) => {
+  const run = async (key: string, f: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
     try {
       await f();
-      toast.success(ok);
+      if (ok) toast.success(ok);
       read();
     } catch (e) {
       toast.error(String(e));
@@ -45,7 +45,7 @@ export function BackupsCard() {
               <span className="flex-1">
                 {when(r.madeAt)} <span className="text-fg-subtle">· {mb(r.bytes)}</span>
               </span>
-              <Button size="sm" variant="ghost" onClick={() => void run(`x-${r.name}`, () => native.backupExport(r.name), 'Copied to Documents › Reberon › Backups')}>
+              <Button size="sm" variant="ghost" onClick={() => void run(`x-${r.name}`, async () => toast.success('Backup copied', { description: await native.backupExport(r.name), duration: 12_000 }))}>
                 Copy to Documents
               </Button>
               <Button

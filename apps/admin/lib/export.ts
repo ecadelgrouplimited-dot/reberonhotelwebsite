@@ -2,6 +2,7 @@
 import { brandNow, loadBrand, type Brand } from './brand';
 import { escapeHtml, fileSlug, kampalaStamp, printDocument } from './print';
 import { money } from './money';
+import { saveFile, type SaveMode } from './save-as';
 
 /**
  * Every list and report in the House exports through here, in three forms:
@@ -42,7 +43,9 @@ export interface ExportSpec {
   filename?: string;
   orientation?: 'portrait' | 'landscape';
 }
-export type ExportFormat = 'xlsx' | 'xlsx-open' | 'csv' | 'pdf';
+/** 'print' and 'pdf' are the same in a browser; the desktop makes the PDF file for 'pdf'. */
+export type ExportFormat = 'xlsx' | 'xlsx-open' | 'csv' | 'pdf' | 'print';
+export type ExportResult = Awaited<ReturnType<typeof saveFile>> | undefined;
 /** Several reports in one file: an Excel tab each, one PDF with a part each, or a .zip of CSVs. */
 export interface ExportBook {
   title: string;
@@ -78,18 +81,6 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\
 const sheetTime = (t: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(t));
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
 const defaultName = (brand: Brand, s: ExportSpec) => s.filename ?? `${fileSlug(brand.name)}-${fileSlug(s.title)}-${today()}`;
-
-function download(blob: Blob, name: string, openNow = false) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  if (openNow) a.dataset.openNow = '1';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
 
 /* ─────────────────────────── CSV ─────────────────────────── */
 
@@ -367,12 +358,14 @@ function toHtmlTable(s: ExportSpec) {
   ${s.totals ? `<tfoot><tr>${c.map((_, i) => `<td${right(i)}>${escapeHtml(fmt(s.totals![i], i))}</td>`).join('')}</tr></tfoot>` : ''}</table>`;
 }
 
-export async function exportData(format: ExportFormat, s: ExportSpec) {
+export async function exportData(format: ExportFormat, s: ExportSpec, mode: SaveMode = {}): Promise<ExportResult> {
+  const download = (blob: Blob, file: string, openNow = false) => saveFile(blob, file, { ...mode, openNow });
   const brand = await Promise.race([loadBrand(), new Promise<Brand>((r) => setTimeout(() => r(brandNow()), 1500))]);
   const name = defaultName(brand, s);
   if (format === 'csv') return download(new Blob([toCsv(s)], { type: 'text/csv;charset=utf-8' }), `${name}.csv`);
   if (format === 'xlsx' || format === 'xlsx-open') return download(toXlsx(brand, s), `${name}.xlsx`, format === 'xlsx-open');
-  return printDocument({
+  await printDocument({
+    save: format === 'print' ? undefined : mode.ask ? 'ask' : 'file',
     title: s.title,
     subtitle: s.subtitle,
     meta: s.meta,
@@ -380,13 +373,15 @@ export async function exportData(format: ExportFormat, s: ExportSpec) {
     filename: name,
     orientation: s.orientation ?? (cols(s).length > 7 ? 'landscape' : 'portrait'),
   });
+  return undefined;
 }
 
 /** Several reports in one go (see ExportBook). */
-export async function exportBook(format: ExportFormat, book: ExportBook) {
+export async function exportBook(format: ExportFormat, book: ExportBook, mode: SaveMode = {}): Promise<ExportResult> {
+  const download = (blob: Blob, file: string, openNow = false) => saveFile(blob, file, { ...mode, openNow });
   const sheets = book.sheets.filter((s) => rowCount(s) > 0);
   if (!sheets.length) throw new Error('Nothing to export');
-  if (sheets.length === 1 && !book.meta) return exportData(format, { ...sheets[0]!, filename: book.filename ?? sheets[0]!.filename });
+  if (sheets.length === 1 && !book.meta) return exportData(format, { ...sheets[0]!, filename: book.filename ?? sheets[0]!.filename }, mode);
   const brand = await Promise.race([loadBrand(), new Promise<Brand>((r) => setTimeout(() => r(brandNow()), 1500))]);
   const name = book.filename ?? `${fileSlug(brand.name)}-${fileSlug(book.title)}-${today()}`;
   if (format === 'csv') {
@@ -395,7 +390,8 @@ export async function exportBook(format: ExportFormat, book: ExportBook) {
   }
   if (format === 'xlsx' || format === 'xlsx-open') return download(toXlsx(brand, sheets.map((s) => ({ ...s, subtitle: s.subtitle ?? book.subtitle, meta: [...(book.meta ?? []), ...(s.meta ?? [])] })), book.title), `${name}.xlsx`, format === 'xlsx-open');
   const wide = sheets.some((s) => cols(s).length > 7);
-  return printDocument({
+  await printDocument({
+    save: format === 'print' ? undefined : mode.ask ? 'ask' : 'file',
     title: book.title,
     subtitle: book.subtitle,
     meta: book.meta,
@@ -405,6 +401,7 @@ export async function exportBook(format: ExportFormat, book: ExportBook) {
     filename: name,
     orientation: wide ? 'landscape' : 'portrait',
   });
+  return undefined;
 }
 
 /** Shorthand for money cells. */

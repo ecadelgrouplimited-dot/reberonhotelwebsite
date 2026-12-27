@@ -23,6 +23,8 @@ export interface PrintOptions {
   note?: string;
   /** Saved-PDF name without extension. */
   filename?: string;
+  /** The House Desktop: make the PDF file instead of printing, in the filing folder or where the person chooses. */
+  save?: 'file' | 'ask';
 }
 
 let author: string | null = null;
@@ -192,13 +194,23 @@ export async function printDocument(o: PrintOptions) {
     <meta charset="utf-8"><base href="${escapeHtml(location.origin)}/"><title>${escapeHtml(name)}</title>
     ${styles}
     <style>${DOC_CSS}${pageCss(brand, o)}</style>
-  </head><body class="${escapeHtml(document.body.className)}"><div class="rb-page">
+  </head><body class="${escapeHtml(document.body.className)}"><div class="rb-page${o.orientation === 'landscape' ? ' rb-landscape' : ''}">
     ${letterhead(brand, o)}
     <div class="rb-doc">${body}</div>
     <div class="rb-end">${o.note ? `${escapeHtml(o.note)} · ` : ''}Internal document of ${escapeHtml(brand.name)}. UGX and USD are shown separately and never converted.</div>
   </div></body></html>`);
   doc.close();
   await settle(doc);
+
+  const savePdf = (window as Window & { __rbSavePdf?: (doc: Document, title: string, ask: boolean) => Promise<void> }).__rbSavePdf;
+  if (o.save && savePdf) {
+    try {
+      await savePdf(doc, name, o.save === 'ask');
+    } finally {
+      frame.remove();
+    }
+    return;
+  }
 
   const before = document.title;
   document.title = name;

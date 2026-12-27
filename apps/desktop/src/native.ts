@@ -93,7 +93,10 @@ export const native = {
   cacheClear: (everyone = false) => invoke<void>('cache_clear', { everyone }),
   setServer: (server: string) => invoke<string>('set_server', { server }),
   setDevice: (o: { name?: string; kiosk?: boolean; filing?: boolean }) => invoke<void>('set_device', { name: o.name ?? null, kiosk: o.kiosk ?? null, filing: o.filing ?? null }),
-  saveFile: (folder: string, name: string, data: string, autoFile?: boolean) => invoke<string>('save_file', { folder, name, data, autoFile: autoFile ?? null }),
+  /** `ask`: the system's Save window. 'CANCELLED' when it was closed without saving. */
+  saveFile: (folder: string, name: string, data: string, autoFile?: boolean, ask = false) => invoke<string>('save_file', { folder, name, data, autoFile: autoFile ?? null, ask }),
+  copySaved: (path: string) => invoke<string>('copy_saved', { path }),
+  recentFiles: () => invoke<{ path: string; at: string; there: boolean }[]>('recent_files'),
   openSaved: (path: string, reveal = false) => invoke<void>('open_saved', { path, reveal }),
   documentsFolder: () => invoke<string>('documents_folder'),
   openPrint: (html: string, title: string, autoPrint = true) => invoke<string>('open_print', { html, title, autoPrint }),

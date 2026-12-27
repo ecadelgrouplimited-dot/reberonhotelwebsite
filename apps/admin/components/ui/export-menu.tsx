@@ -2,16 +2,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, ExternalLink, FileSpreadsheet, FileText, Printer, Sheet } from 'lucide-react';
 import { toast } from 'sonner';
-import { exportData, type ExportFormat, type ExportSpec } from '@/lib/export';
+import { exportData, type ExportFormat, type ExportResult, type ExportSpec } from '@/lib/export';
+import { IS_DESKTOP, canAskWhere } from '@/lib/save-as';
 import { printScreen, type PrintOptions } from '@/lib/print';
 import { Button } from './button';
 
-const IS_DESKTOP = !!process.env.NEXT_PUBLIC_DESKTOP;
+/** Says where an export went. The desktop shows its own notice, with the full path. */
+export function exportDone(title: string, r: ExportResult) {
+  if (IS_DESKTOP || !r) return;
+  if (r.how === 'saved') toast.success(`Saved as ${r.name}`, { description: 'In the folder you chose.' });
+  else if (r.how === 'downloaded') toast.success(`${title} exported`, { description: `${r.name} is in your Downloads folder.` });
+}
+/** "Save as…" makes sense for files; a browser's PDF is saved from its own print window. */
+export const canSaveAs = (f: ExportFormat) => canAskWhere() && f !== 'xlsx-open' && f !== 'print' && (IS_DESKTOP || f !== 'pdf');
 
 const OPTIONS: { f: ExportFormat; label: string; hint: string; icon: typeof Sheet }[] = [
   ...(IS_DESKTOP ? [{ f: 'xlsx-open' as const, label: 'Open in Excel', hint: 'Opens straight in Excel or Calc', icon: ExternalLink }] : []),
   { f: 'xlsx', label: 'Excel', hint: 'Formatted workbook with totals', icon: FileSpreadsheet },
-  { f: 'pdf', label: 'PDF / Print', hint: 'Branded A4 document', icon: FileText },
+  ...(IS_DESKTOP
+    ? [{ f: 'pdf' as const, label: 'PDF', hint: 'Branded A4 file', icon: FileText }, { f: 'print' as const, label: 'Print', hint: 'Straight to a printer', icon: Printer }]
+    : [{ f: 'pdf' as const, label: 'PDF / Print', hint: 'Branded A4 document', icon: FileText }]),
   { f: 'csv', label: 'CSV', hint: 'Plain data for other systems', icon: Sheet },
 ];
 
@@ -46,15 +56,14 @@ export function ExportMenu({
     };
   }, [open]);
 
-  const run = async (f: ExportFormat) => {
+  const run = async (f: ExportFormat, ask = false) => {
     setOpen(false);
     const s = spec();
     if (!s || !s.rows.length) return toast.info('Nothing to export with the current filters');
     try {
-      await exportData(f, s);
-      if (f !== 'pdf' && f !== 'xlsx-open') toast.success(`${s.title} exported`);
-    } catch {
-      toast.error('Could not export this list');
+      exportDone(s.title, await exportData(f, s, { ask }));
+    } catch (e) {
+      toast.error('Could not export this list', { description: (e as Error).message });
     }
   };
 
@@ -73,7 +82,7 @@ export function ExportMenu({
         <ChevronDown className="size-3 opacity-60" />
       </Button>
       {open && (
-        <div role="menu" className="absolute right-0 z-40 mt-1 w-64 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-lg">
+        <div role="menu" className="absolute right-0 z-40 mt-1 w-72 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-lg">
           {more?.map((o) => (
             <button
               key={o.label}
@@ -94,19 +103,20 @@ export function ExportMenu({
           ))}
           {more?.length ? <div className="mx-2 my-1 border-t border-line pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-fg-subtle">This view</div> : null}
           {OPTIONS.map((o) => (
-            <button
-              key={o.f}
-              role="menuitem"
-              type="button"
-              onClick={() => run(o.f)}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2"
-            >
-              <o.icon className="size-4 shrink-0 text-fg-muted" />
-              <span>
-                <span className="block text-[12.5px] font-semibold">{o.label}</span>
-                <span className="block text-[11px] text-fg-muted">{o.hint}</span>
-              </span>
-            </button>
+            <div key={o.f} className="flex items-center gap-1 rounded-lg transition hover:bg-surface-2">
+              <button role="menuitem" type="button" onClick={() => run(o.f)} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left">
+                <o.icon className="size-4 shrink-0 text-fg-muted" />
+                <span className="min-w-0">
+                  <span className="block text-[12.5px] font-semibold">{o.label}</span>
+                  <span className="block text-[11px] text-fg-muted">{o.hint}</span>
+                </span>
+              </button>
+              {canSaveAs(o.f) && (
+                <button role="menuitem" type="button" aria-label={`Save ${o.label} as…`} title="Choose the folder and the name" onClick={() => run(o.f, true)} className="mr-1.5 shrink-0 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-semibold text-fg-muted hover:border-line-strong hover:text-fg">
+                  Save as…
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}

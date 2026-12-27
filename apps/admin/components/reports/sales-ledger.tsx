@@ -11,7 +11,7 @@ import { exportBook, type Cell, type Column, type ExportFormat, type ExportSpec 
 import { money } from '@/lib/money';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { ExportMenu } from '@/components/ui/export-menu';
+import { ExportMenu, canSaveAs, exportDone } from '@/components/ui/export-menu';
 import { SelectInput, Switch } from '@/components/ui/field';
 import { Empty, Pill, Section, Skeleton, Tabs } from '@/components/ui/bits';
 import { Delta, Kpi, ShareBars, fmtDay } from './finance-ui';
@@ -285,18 +285,19 @@ function BookDialog({ open, onClose, d, f, filtersOn, grouped, period }: { open:
       /* first time */
     }
   }, []);
-  const run = async () => {
+  const run = async (ask = false) => {
     setBusy(true);
     try {
       localStorage.setItem(BOOK_KEY, JSON.stringify({ picked, format }));
       const used = useFilters ? f : NO_FILTERS;
       const curs: Cur[] = d.rows.some((r) => r.currency === 'USD') ? ['UGX', 'USD'] : ['UGX'];
       const sheets = VIEWS.filter((v) => picked.includes(v.key)).flatMap((v) => curs.map((c) => (v.key === 'reconcile' ? reconcileSpec(d, c, period) : toSpec(buildView(v.key, d, used, c, grouped), c, { subtitle: period, tab: v.label }))));
-      await exportBook(format, { title: 'Sales ledger', subtitle: period, meta: filtersOn && useFilters ? [['Showing', 'Filtered as on screen']] : [['Showing', 'All sales']], filename: `reberon-sales-ledger-${d.from}-to-${d.to}`, sheets });
-      if (format !== 'pdf') toast.success('Sales ledger exported');
+      const r = await exportBook(format, { title: 'Sales ledger', subtitle: period, meta: filtersOn && useFilters ? [['Showing', 'Filtered as on screen']] : [['Showing', 'All sales']], filename: `reberon-sales-ledger-${d.from}-to-${d.to}`, sheets }, { ask });
+      if (r?.how === 'cancelled') return;
+      exportDone('Sales ledger', r);
       onClose();
     } catch (e) {
-      toast.error((e as Error).message === 'Nothing to export' ? 'Nothing to export with these choices' : 'Could not export');
+      toast.error((e as Error).message === 'Nothing to export' ? 'Nothing to export with these choices' : `Could not export: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -304,7 +305,7 @@ function BookDialog({ open, onClose, d, f, filtersOn, grouped, period }: { open:
   return (
     <Dialog
       open={open} onClose={onClose} size="lg" title="Full sales book" description={`${period}. Your choices are remembered on this computer.`}
-      footer={<><span className="mr-auto text-[12px] text-fg-muted">{picked.length} table{picked.length === 1 ? '' : 's'}</span><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!picked.length} onClick={() => void run()}>Export</Button></>}
+      footer={<><span className="mr-auto text-[12px] text-fg-muted">{picked.length} table{picked.length === 1 ? '' : 's'}</span><Button variant="ghost" onClick={onClose}>Cancel</Button>{canSaveAs(format) && <Button disabled={busy || !picked.length} onClick={() => void run(true)}>Save as…</Button>}<Button variant="primary" loading={busy} disabled={!picked.length} onClick={() => void run()}>Export</Button></>}
     >
       <div className="grid gap-5">
         <div className="grid gap-2 sm:grid-cols-2">

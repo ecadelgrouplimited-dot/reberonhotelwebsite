@@ -7,6 +7,8 @@ import type { InventoryDashboardDTO, InventoryItemDTO, MenuMarginRowDTO, MoneyBy
 import { get } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { exportBook, m, type Cell, type ColumnKind, type ExportFormat, type ExportSection, type ExportSpec } from '@/lib/export';
+import { IS_DESKTOP } from '@/lib/save-as';
+import { canSaveAs, exportDone } from '@/components/ui/export-menu';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { SelectInput, Switch, TextInput } from '@/components/ui/field';
@@ -442,7 +444,6 @@ const DEFAULTS: Saved = {
   hideZero: false,
   assets: false,
 };
-const IS_DESKTOP = !!process.env.NEXT_PUBLIC_DESKTOP;
 
 export function StockExportDialog({
   open,
@@ -496,7 +497,7 @@ export function StockExportDialog({
   const chosen = useMemo(() => REPORTS.filter((r) => s.reports.includes(r.key)), [s.reports]);
   const periodNeeded = s.reports.some((k) => k !== 'stock' && k !== 'reorder');
 
-  const run = async () => {
+  const run = async (ask = false) => {
     if (!s.reports.length) return toast.info('Pick at least one report');
     if (from > to) return toast.error('“From” is after “to”');
     setBusy(true);
@@ -528,14 +529,16 @@ export function StockExportDialog({
       const nowOnly = s.reports.every((k) => k === 'stock' || k === 'reorder');
       const period = `${fmtDay(from)} – ${fmtDay(to)} ${to.slice(0, 4)}`;
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date());
-      await exportBook(s.format, {
+      const saved = await exportBook(s.format, {
         title: nowOnly ? (s.reports.length === 1 && s.reports[0] === 'reorder' ? 'Reorder list' : 'Stock levels') : 'Stock report',
         subtitle: nowOnly ? `As at ${fmtDay(today)} ${today.slice(0, 4)}` : period,
         meta: [...(nowOnly ? [] : [['Period', period] as [string, string]]), ['Department', deptName(dept || null) === '—' ? 'All departments' : deptName(dept)], ...(s.group !== 'none' ? [['Grouped by', s.group] as [string, string]] : [])],
         filename: nowOnly ? `reberon-stock-levels-${today}` : `reberon-stock-report-${from}-to-${to}`,
         sheets,
-      });
-      if (s.format !== 'pdf' && s.format !== 'xlsx-open') toast.success(`Exported${empty.length ? ` (nothing to show in: ${empty.join(', ')})` : ''}`);
+      }, { ask });
+      if (saved?.how === 'cancelled') return;
+      exportDone('Stock report', saved);
+      if (empty.length) toast.info(`Nothing to show in: ${empty.join(', ')}`);
       onClose();
     } catch (e) {
       toast.error((e as Error).message === 'Nothing to export' ? 'Nothing to export with these choices' : 'Could not export');
@@ -564,6 +567,7 @@ export function StockExportDialog({
             {s.reports.length} report{s.reports.length === 1 ? '' : 's'} · {FORMATS.find((f) => f.f === s.format)?.label}
           </span>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          {canSaveAs(s.format) && <Button disabled={busy || !s.reports.length} onClick={() => void run(true)}>Save as…</Button>}
           <Button variant="primary" loading={busy} disabled={!s.reports.length} onClick={() => void run()} icon={<ReceiptText className="size-3.5" />}>
             Export
           </Button>

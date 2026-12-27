@@ -99,7 +99,7 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function Tabs<T extends string>({ value, onChange, items, className }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode; count?: number }[]; className?: string }) {
   return (
-    <div role="tablist" className={cn('flex gap-0.5 overflow-x-auto border-b border-line', className)}>
+    <div role="tablist" className={cn('flex gap-0.5 overflow-x-auto overflow-y-hidden border-b border-line', className)}>
       {items.map((it) => (
         <button
           key={it.value}

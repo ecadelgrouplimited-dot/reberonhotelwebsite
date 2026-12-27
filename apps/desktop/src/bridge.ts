@@ -22,7 +22,8 @@ import { isPermissionGranted, requestPermission, sendNotification } from '@tauri
 import { toast } from 'sonner';
 import { b64ToBytes, bytesToB64, native, type DesktopInfo } from './native';
 import { navigate } from './shims/navigation';
-import { autoSavePrinted, printableHtml, screenName, titleOf } from './filing';
+import { autoSavePrinted, kindOf, folderOf, pdfFromHtml, pdfName, printableHtml, screenName, titleOf } from './filing';
+import { showSaved } from './saved';
 
 export { printableHtml, titleOf } from './filing';
 import { installCounter, onApiDone, onApiQueued, thankOnDisplay } from './counter';
@@ -122,36 +123,39 @@ const FOLDERS: [RegExp, string][] = [
 /** Where a download goes: a known document kind by its API path, else the screen it came from. */
 export const folderFor = (hint: string) => FOLDERS.find(([re]) => re.test(hint.toLowerCase()))?.[1] ?? screenName();
 
-export async function saveBlob(blob: Blob, name: string, folder = folderFor(name), openNow = false) {
-  const id = toast.loading(openNow ? `Opening ${name}…` : `Saving ${name}…`);
+export async function saveBlob(blob: Blob, name: string, folder = folderFor(name), mode: { openNow?: boolean; ask?: boolean } = {}) {
+  const id = toast.loading(mode.openNow ? `Opening ${name}…` : `Saving ${name}…`);
   try {
     const data = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
-    const path = await native.saveFile(folder, name, data, openNow ? true : undefined);
+    const path = await native.saveFile(folder, name, data, mode.openNow ? true : undefined, mode.ask);
     if (path === 'CANCELLED') {
-      toast.dismiss(id);
+      toast.info('Not saved', { id, duration: 3000 });
       return null;
     }
-    const short = path.split(/[\\/]/).slice(-3).join(' › ');
-    if (openNow) {
-      await native.openSaved(path, false);
-      toast.success(`Opened ${name}`, {
-        id,
-        duration: 5000,
-        action: { label: 'Show in folder', onClick: () => void native.openSaved(path, true).catch((e) => toast.error(String(e))) },
-      });
-      return path;
-    }
-    toast.success(`Saved ${short}`, {
-      id,
-      duration: 8000,
-      action: { label: 'Open', onClick: () => void native.openSaved(path).catch((e) => toast.error(String(e))) },
-      cancel: { label: 'Show in folder', onClick: () => void native.openSaved(path, true).catch((e) => toast.error(String(e))) },
-    });
+    // Shown before opening: the file is there even if no program opens it.
+    showSaved(path, { id, title: mode.openNow ? 'Saved and opening' : 'Saved' });
+    if (mode.openNow) await native.openSaved(path).catch((e) => toast.error(`Couldn’t open ${name}: ${String(e)}`));
     return path;
   } catch (e) {
-    toast.error(`Couldn’t save ${name}: ${String(e)}`, { id });
+    toast.error(`Couldn’t save ${name}`, { id, description: String((e as Error)?.message ?? e), duration: 15_000 });
     return null;
   }
+}
+
+/** Files made in the page (exports, cards, pictures), by their blob: address. */
+const blobs = new Map<string, Blob>();
+function rememberBlobs() {
+  const create = URL.createObjectURL.bind(URL);
+  const revoke = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (o: Blob | MediaSource) => {
+    const url = create(o);
+    if (o instanceof Blob) blobs.set(url, o);
+    return url;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    blobs.delete(url);
+    revoke(url);
+  };
 }
 
 const fileNameOf = (res: Response, path: string) => {
@@ -205,6 +209,18 @@ function inlineStyles(doc: Document) {
   style.textContent = css.join('\n');
   clone.querySelector('head')?.appendChild(style);
   return clone.outerHTML;
+}
+
+/** "PDF" and "Save as…" on an export: the file itself, without the print window (lib/print.ts). */
+async function savePdf(doc: Document, title: string, ask: boolean) {
+  const id = toast.loading('Making the PDF…');
+  try {
+    const blob = await pdfFromHtml('<!doctype html>' + inlineStyles(doc), title);
+    toast.dismiss(id);
+    await saveBlob(blob, pdfName(title, kindOf(title)), folderOf(kindOf(title), title), { ask });
+  } catch (e) {
+    toast.error('Couldn’t make the PDF', { id, description: String((e as Error)?.message ?? e), duration: 15_000 });
+  }
 }
 
 /** Prints a document already in the page (an iframe the House built) through a print window. */
@@ -262,10 +278,12 @@ function handleAnchor(a: HTMLAnchorElement, e?: Event): boolean {
   if (a.hasAttribute('download') && /^(blob:|data:)/.test(a.href)) {
     e?.preventDefault();
     const name = a.getAttribute('download') || 'download';
-    const openNow = a.dataset.openNow === '1';
-    void fetch(a.href)
-      .then((r) => r.blob())
-      .then((b) => saveBlob(b, name, screenName(), openNow));
+    const mode = { openNow: a.dataset.openNow === '1', ask: a.dataset.ask === '1' };
+    const folder = screenName();
+    const made = blobs.get(a.href);
+    void (made ? Promise.resolve(made) : fetch(a.href).then((r) => r.blob()))
+      .then((b) => saveBlob(b, name, folder, mode))
+      .catch((e) => toast.error(`Couldn’t save ${name}`, { description: String((e as Error)?.message ?? e), duration: 15_000 }));
     return true;
   }
   if (apiPath(a.href)) {
@@ -332,6 +350,7 @@ function installServiceWorkerStub() {
 }
 
 export async function installBridge(): Promise<DesktopInfo> {
+  rememberBlobs();
   const info = await native.info();
   globalThis.__RB_SERVER__ = info.server.replace(/\/$/, '');
   globalThis.__RB_MEDIA_URL__ = `${globalThis.__RB_SERVER__}/media`;
@@ -355,6 +374,7 @@ export async function installBridge(): Promise<DesktopInfo> {
     return null;
   }) as typeof window.open;
 
+  (window as Window & { __rbSavePdf?: typeof savePdf }).__rbSavePdf = savePdf;
   window.print = () => void native.printWindow().catch((e) => toast.error(String(e)));
 
   document.addEventListener(

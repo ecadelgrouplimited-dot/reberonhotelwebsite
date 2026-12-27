@@ -10,6 +10,10 @@
 import { toast } from 'sonner';
 import { NAV } from '@/components/shell/nav';
 import { bytesToB64, native } from './native';
+import { pdfFromHtml } from './pdf';
+import { showSaved } from './saved';
+
+export { pdfFromHtml } from './pdf';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -84,7 +88,9 @@ const stamp = () => {
 /** "Receipt RCT-2026-00148.pdf"; a report or screen gets the date: "Occupancy 2026-12-02 14.05.pdf". */
 export function pdfName(title: string, kind: Kind) {
   const base = cleanName(title.replace(/\s*[·|]\s*The House.*$/i, ''));
-  return `${kind === 'reports' || !/\d/.test(base) ? `${base} ${stamp()}` : base}.pdf`;
+  // An export already carries its dates ("…-2026-12-01-to-2026-12-27"); a second one only makes it harder to read.
+  const dated = /\d{4}-\d{2}-\d{2}$/.test(base);
+  return `${!dated && (kind === 'reports' || !/\d/.test(base)) ? `${base} ${stamp()}` : base}.pdf`;
 }
 
 /* ───────── documents as HTML, PDFs ───────── */
@@ -103,95 +109,13 @@ export function titleOf(html: string, fallback = 'Document') {
   return new DOMParser().parseFromString(`<p>${raw}</p>`, 'text/html').body.textContent || fallback;
 }
 
-/** Logos and photos fetched through Rust (kept for offline) so the PDF canvas stays clean. */
-async function inlineImages(doc: Document) {
-  await Promise.all(
-    [...doc.images].map(async (img) => {
-      const src = img.getAttribute('src');
-      if (!src || src.startsWith('data:') || src.startsWith('blob:')) return;
-      try {
-        const blob = await (await fetch(new URL(src, doc.baseURI).href)).blob();
-        const data = await new Promise<string>((resolve, reject) => {
-          const fr = new FileReader();
-          fr.onload = () => resolve(String(fr.result));
-          fr.onerror = reject;
-          fr.readAsDataURL(blob);
-        });
-        img.setAttribute('src', data);
-      } catch {
-        img.remove();
-      }
-    }),
-  );
-}
-
-/** A PDF of printable HTML (a House document, or a printed screen). */
-export async function pdfFromHtml(html: string, title: string): Promise<Blob> {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.tabIndex = -1;
-  frame.style.cssText = 'position:fixed;left:-12000px;top:0;width:900px;height:1300px;border:0;opacity:0;pointer-events:none';
-  document.body.appendChild(frame);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('The document took too long to load')), 30_000);
-      frame.onload = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      frame.srcdoc = printableHtml(html);
-    });
-    const doc = frame.contentDocument!;
-    doc.documentElement.classList.add('embedded');
-    await inlineImages(doc);
-    await Promise.race([doc.fonts?.ready, new Promise((r) => setTimeout(r, 1500))]);
-    await new Promise((r) => setTimeout(r, 120));
-    const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import('jspdf'), import('html2canvas-pro')]);
-    const sheet = doc.querySelector<HTMLElement>('.sheet, .rb-page') ?? doc.body;
-    const narrow = sheet.getBoundingClientRect().width < 420;
-    const canvas = await html2canvas(sheet, { scale: narrow ? 3 : 2.2, backgroundColor: '#ffffff', useCORS: true, logging: false });
-    const img = (c: HTMLCanvasElement) => c.toDataURL('image/jpeg', 0.92);
-    let pdf: InstanceType<typeof jsPDF>;
-    if (narrow) {
-      const w = 80;
-      const h = Math.max(60, (canvas.height / canvas.width) * (w - 6) + 6);
-      pdf = new jsPDF({ unit: 'mm', format: [w, h], compress: true });
-      pdf.addImage(img(canvas), 'JPEG', 3, 3, w - 6, h - 6);
-    } else {
-      pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-      const margin = 12;
-      const w = 210 - margin * 2;
-      const pageH = 297 - margin * 2;
-      const pxPerMm = canvas.width / w;
-      const slicePx = Math.floor(pageH * pxPerMm);
-      for (let y = 0, page = 0; y < canvas.height; y += slicePx, page++) {
-        const part = document.createElement('canvas');
-        part.width = canvas.width;
-        part.height = Math.min(slicePx, canvas.height - y);
-        part.getContext('2d')!.drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
-        if (page > 0) pdf.addPage();
-        pdf.addImage(img(part), 'JPEG', margin, margin, w, part.height / pxPerMm);
-      }
-    }
-    pdf.setProperties({ title, creator: 'The House · Reberon Hotel' });
-    return pdf.output('blob');
-  } finally {
-    frame.remove();
-  }
-}
-
 /* ───────── saving ───────── */
 
-const shortPath = (p: string) => p.split(/[\\/]/).slice(-3).join(' › ');
-
-/** Saves into the filing folder without asking (auto-filing), with a small notice. */
+/** Saves into the filing folder without asking (auto-filing), and says where. */
 async function saveQuietly(blob: Blob, name: string, folder: string) {
   const data = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
   const path = await native.saveFile(folder, name, data, true);
-  toast.success(`Saved a copy to ${shortPath(path)}`, {
-    duration: 4000,
-    action: { label: 'Open', onClick: () => void native.openSaved(path).catch((e) => toast.error(String(e))) },
-  });
+  showSaved(path, { title: 'PDF copy kept', brief: true });
   return path;
 }
 
@@ -214,6 +138,7 @@ export async function autoSavePrinted(html: string, title: string, url = '') {
     const pdf = await pdfFromHtml(html, title);
     await saveQuietly(pdf, pdfName(title, kind), folderOf(kind, title, url));
   } catch (e) {
-    console.warn('auto-save', e);
+    // Printing worked; say so when the copy didn't, or a missing file is only noticed weeks later.
+    toast.error('The PDF copy wasn’t saved', { description: String((e as Error)?.message ?? e), duration: 12_000 });
   }
 }

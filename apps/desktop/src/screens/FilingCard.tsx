@@ -6,6 +6,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import { Button } from '@/components/ui/button';
 import { native } from '../native';
 import { forgetFiling, KINDS } from '../filing';
+import { saveCopy } from '../saved';
 
 type Filing = { on: boolean; folder: string; custom: boolean; byMonth: boolean; kinds: string[] };
 
@@ -60,7 +61,7 @@ export function FilingCard() {
           <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={f.on} onChange={(e) => void save({ on: e.target.checked })} />
           <span>
             Save downloads and exports here without asking
-            <span className="block text-[12px] text-fg-muted">Into a folder named after the screen they came from (Reservations, Reports, Guests…). Off: you choose where, each time.</span>
+            <span className="block text-[12px] text-fg-muted">Into a folder named after the screen they came from (Reservations, Reports, Guests…). Off: you choose where, each time. “Save as…” on an export always lets you choose.</span>
           </span>
         </label>
         <label className="flex cursor-pointer items-start gap-2 text-sm">
@@ -80,6 +81,50 @@ export function FilingCard() {
           </label>
         ))}
       </div>
+      <Recent />
     </section>
+  );
+}
+
+const when = (iso: string) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+
+/** What was saved on this computer, wherever it went. */
+function Recent() {
+  const [list, setList] = useState<{ path: string; at: string; there: boolean }[]>([]);
+  const [all, setAll] = useState(false);
+  const read = () => void native.recentFiles().then(setList).catch(() => undefined);
+  useEffect(() => {
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, []);
+  const fail = (e: unknown) => void toast.error(String(e));
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <p className="text-sm font-medium">Recent files</p>
+      <p className="text-[12px] text-fg-muted">The last files saved on this computer, and where each one is.</p>
+      {!list.length && <p className="mt-2 text-[12.5px] text-fg-subtle">Nothing saved yet.</p>}
+      <ul className="mt-2 divide-y divide-line">
+        {(all ? list : list.slice(0, 8)).map((r) => {
+          const name = r.path.split(/[\\/]/).pop()!;
+          return (
+            <li key={r.path} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+              <div className="min-w-0 flex-1 basis-64">
+                <p className="break-words text-[13px] font-medium">{name}</p>
+                <p className="break-all text-[11.5px] text-fg-muted">{when(r.at)} · {r.there ? r.path.slice(0, -name.length - 1) : 'moved or deleted since'}</p>
+              </div>
+              {r.there && (
+                <div className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => void native.openSaved(r.path).catch(fail)}>Open</Button>
+                  <Button size="sm" variant="ghost" onClick={() => void native.openSaved(r.path, true).catch(fail)}>Show in folder</Button>
+                  <Button size="sm" variant="ghost" onClick={() => void saveCopy(r.path).then(read)}>Save a copy…</Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {list.length > 8 && <Button size="sm" variant="ghost" onClick={() => setAll((v) => !v)}>{all ? 'Show fewer' : `Show all ${list.length}`}</Button>}
+    </div>
   );
 }

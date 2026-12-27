@@ -398,6 +398,8 @@ pub fn run() {
             set_device,
             set_till,
             files::save_file,
+            files::copy_saved,
+            files::recent_files,
             files::open_saved,
             files::documents_folder,
             files::open_print,

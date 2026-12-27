@@ -1,7 +1,7 @@
 //! Everything the app holds while running: config, secrets, the open store, who is signed in,
 //! their short-lived access passes (memory only), and whether the server can be reached.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
@@ -22,6 +22,12 @@ pub const DEFAULT_SERVER: &str = "https://reberonhotel.com";
 pub const SERVER_CANDIDATES: &[&str] = &["https://reberonhotel.com", "https://api.reberonhotel.com"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecentFile {
+    pub path: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
     pub server: String,
@@ -33,6 +39,8 @@ pub struct Config {
     pub filing: bool,
     /// Where files go; empty = Documents/Reberon.
     pub filing_folder: Option<String>,
+    /// Where “Save as…” last saved, so the next one starts there.
+    pub last_save_folder: Option<String>,
     /// Sub-folders per month (Receipts/2026-12/…).
     pub filing_by_month: bool,
     /// Printed documents that also get a PDF copy in the filing folder: receipts, invoices,
@@ -60,6 +68,7 @@ impl Default for Config {
             kiosk: false,
             filing: true,
             filing_folder: None,
+            last_save_folder: None,
             filing_by_month: true,
             filing_kinds: ["receipts", "invoices", "quotations", "folios", "pos", "reports", "other"].iter().map(|s| s.to_string()).collect(),
             current_user: None,
@@ -107,7 +116,8 @@ pub struct AppState {
     pub kick: Mutex<Option<mpsc::Sender<()>>>,
     pub sync_gate: Mutex<()>,
     pub print_jobs: Mutex<HashMap<String, PrintJob>>,
-    pub saved_paths: Mutex<HashSet<PathBuf>>,
+    /// The files The House saved on this computer, newest first (recent-files.json).
+    pub recent: Mutex<Vec<RecentFile>>,
     pub app: OnceLock<AppHandle>,
 }
 
@@ -127,6 +137,7 @@ impl AppState {
             .user_agent(format!("TheHouseDesktop/{} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::OS))
             .build()
             .map_err(|e| e.to_string())?;
+        let recent = std::fs::read_to_string(dir.join("recent-files.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let st = AppState {
             dir,
             secrets,
@@ -140,7 +151,7 @@ impl AppState {
             kick: Mutex::new(None),
             sync_gate: Mutex::new(()),
             print_jobs: Mutex::new(HashMap::new()),
-            saved_paths: Mutex::new(HashSet::new()),
+            recent: Mutex::new(recent),
             app: OnceLock::new(),
         };
         st.save_config();
@@ -172,6 +183,16 @@ impl AppState {
         if std::fs::write(&tmp, serde_json::to_vec_pretty(&c).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(tmp, path);
         }
+    }
+
+    /// Remembers a saved file, so it can be found, opened and shown again (after a restart too).
+    pub fn remember_file(&self, path: &std::path::Path) {
+        let path = path.to_string_lossy().to_string();
+        let mut list = lock(&self.recent);
+        list.retain(|f| f.path != path);
+        list.insert(0, RecentFile { path, at: store::now() });
+        list.truncate(60);
+        let _ = std::fs::write(self.dir.join("recent-files.json"), serde_json::to_vec(&*list).unwrap_or_default());
     }
 
     pub fn server(&self) -> String {
