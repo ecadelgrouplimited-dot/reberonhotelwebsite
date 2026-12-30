@@ -350,7 +350,7 @@ function IconPicker({ value, onChange }: { value: GuestMenuIcon | null; onChange
   );
 }
 
-function ImageField({ id, url, onChange, label }: { id: string | null; url: string | null; onChange: (id: string | null) => void; label: string }) {
+export function ImageField({ id, url, onChange, label }: { id: string | null; url: string | null; onChange: (id: string | null) => void; label: string }) {
   const [picker, setPicker] = useState(false);
   const src = id ? thumb(id, 320) : url;
   return (

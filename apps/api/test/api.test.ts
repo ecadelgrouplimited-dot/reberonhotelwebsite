@@ -6,6 +6,7 @@
  */
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readMoneyMessage } from '@reberon/contracts';
 
 const API = process.env.API_URL ?? 'http://localhost:4000';
 const PASSWORD = process.env.SEED_PASSWORD ?? 'Reberon@Elgon1900';
@@ -1910,6 +1911,141 @@ describe('the guest menu and its QR codes (ADR-106)', () => {
       if (qrId) await owner.del(`/admin/guest-menu/qr/${qrId}`);
       if (menuId) await owner.del(`/admin/guest-menu/menus/${menuId}`);
     }
+  });
+});
+
+describe('reservations for a special day (ADR-113)', () => {
+  test('book, edit, find, pay by mobile money, arrive; a number alone opens nothing; the last places go once', async () => {
+    const pub = new Client();
+    const owner = await as('owner@reberonhotel.com');
+    const desk = await as('desk@reberonhotel.com');
+    const kitchen = await as('kitchen@reberonhotel.com');
+    const housekeeping = await as('housekeeping@reberonhotel.com');
+    const uuid = () => crypto.randomUUID();
+    const plus = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+    const slug = `test-day-${Date.now().toString(36)}`;
+    const config = {
+      theme: 'newyear', prefix: 'TST', maxParty: 10, useMenu: true,
+      days: [
+        { id: 'eve', label: 'TEST Eve', date: plus(5), time: 'From 7 pm', capacity: 12, walkIns: 30, isOpen: true },
+        { id: 'day', label: 'TEST Day', date: plus(6), capacity: null, isOpen: true },
+      ],
+      options: [{ id: 'buffet', name: 'TEST Buffet', priceMinor: '50000', per: 'PERSON', isAvailable: true }],
+      deposit: { kind: 'PERCENT', value: 50 },
+      payTo: [{ network: 'MTN', number: '0700 000 000', name: 'TEST' }],
+    };
+    const input = { name: 'TEST Special Day', slug, isOpen: false, config };
+
+    // Who may do what
+    assert.equal((await pub.get('/admin/occasions')).status, 401);
+    assert.equal((await housekeeping.get('/admin/occasions')).status, 403);
+    assert.equal((await desk.post('/admin/occasions', input)).status, 403, 'the desk does not set days up');
+    let r = await owner.post('/admin/occasions', input);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const id = r.body.id as string;
+    const preview = new URL(r.body.previewUrl).searchParams.get('preview');
+
+    // Closed: hidden from guests, except through the House's preview link, which cannot book
+    assert.equal((await pub.get(`/public/occasions/${slug}`)).status, 404);
+    r = await pub.get(`/public/occasions/${slug}?preview=${preview}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.isOpen, false);
+    const guest = { dayId: 'eve', partySize: 4, name: 'TEST Guest', phone: '0772 000 111', picks: [{ kind: 'OPTION', id: 'buffet', qty: 4 }] };
+    assert.equal((await pub.post(`/public/occasions/${slug}/reserve`, { ...guest, requestId: uuid() })).status, 400, 'closed');
+    assert.equal((await owner.patch(`/admin/occasions/${id}`, { ...input, isOpen: true })).status, 200);
+    r = await pub.get(`/public/occasions/${slug}`);
+    assert.equal(r.body.isOpen, true);
+    assert.equal(r.body.config.days[0].left, 12);
+    assert.equal(r.body.config.days[0].walkIns, undefined, 'planning numbers stay in the House');
+    assert.equal(r.body.config.days[0].capacity, undefined);
+
+    // Reserve: prices come from the hotel, and a second tap returns the same reservation
+    const menu = (await pub.get('/public/guest-menu')).body.menus as { sections: { items: { id: string; prices: (string | null)[]; isAvailable: boolean }[] }[] }[];
+    const dish = menu.flatMap((m) => m.sections.flatMap((s) => s.items)).find((i) => i.isAvailable && i.prices[0])!;
+    const requestId = uuid();
+    const body = { ...guest, requestId, picks: [...guest.picks, { kind: 'MENU', id: dish.id, qty: 2, unitMinor: '1' }] };
+    r = await pub.post(`/public/occasions/${slug}/reserve`, body);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const mine = r.body;
+    assert.match(mine.number, /^TST-\d{5}$/);
+    const total = 200_000n + BigInt(dish.prices[0]!) * 2n;
+    assert.equal(mine.totalMinor, total.toString());
+    assert.equal(mine.depositMinor, ((total + 1n) / 2n).toString());
+    assert.equal(mine.status, 'PENDING');
+    assert.equal((await pub.post(`/public/occasions/${slug}/reserve`, body)).body.number, mine.number, 'a double tap books once');
+    assert.equal((await pub.post(`/public/occasions/${slug}/reserve`, { ...guest, requestId: uuid(), partySize: 11 })).status, 400, 'over the party limit');
+    assert.equal((await pub.post(`/public/occasions/${slug}/reserve`, { ...guest, requestId: uuid(), picks: [{ kind: 'OPTION', id: 'nope', qty: 1 }] })).status, 400);
+
+    // Eight places left: of three parties of four at once, two fit
+    const rush = await Promise.all([1, 2, 3].map((n) => pub.post(`/public/occasions/${slug}/reserve`, { dayId: 'eve', partySize: 4, name: `TEST Rush ${n}`, phone: `077200022${n}`, requestId: uuid(), picks: [] })));
+    assert.deepEqual(rush.map((x) => x.status).sort(), [201, 201, 400]);
+
+    // The number alone, or with another phone, opens nothing; the private link does
+    assert.equal((await pub.post('/public/occasions/open', { token: mine.number })).status, 404);
+    assert.equal((await pub.post('/public/occasions/open', { token: `${mine.number}.${'a'.repeat(22)}` })).status, 404);
+    const wrong = await pub.post('/public/occasions/find', { number: mine.number, phone: '0772999999' });
+    const unknown = await pub.post('/public/occasions/find', { number: 'TST-00000', phone: '0772000111' });
+    assert.equal(wrong.status, 400);
+    assert.equal(wrong.body.detail, unknown.body.detail, 'the answer does not say which numbers exist');
+    r = await pub.post('/public/occasions/find', { number: mine.number.replace('-', ' ').toLowerCase(), phone: '+256772000111' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.mine.token, mine.token);
+
+    // The guest changes their mind; the phone that proves who they are stays
+    r = await pub.post('/public/occasions/change', { ...guest, token: mine.token, partySize: 3, phone: '0779999999', picks: [{ kind: 'OPTION', id: 'buffet', qty: 3 }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.totalMinor, '150000');
+    assert.equal(r.body.phone, '+256772000111');
+
+    // "I have paid" counts only when staff have seen the money, and one transaction counts once
+    r = await pub.post('/public/occasions/claim', { token: mine.token, amountMinor: '75000', reference: 'tst 123 456' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.paidMinor, '0');
+    assert.equal(r.body.status, 'PENDING');
+    assert.equal((await owner.get(`/admin/occasions/${id}`)).body.toCheck, 1);
+    let rows = (await desk.get(`/admin/occasions/${id}/reservations`)).body as { id: string; number: string; payments: { id: string }[] }[];
+    const row = rows.find((x) => x.number === mine.number)!;
+    assert.equal((await kitchen.post(`/admin/occasions/payments/${row.payments[0]!.id}/confirm`)).status, 403, 'the kitchen does not confirm money');
+    r = await desk.post(`/admin/occasions/reservations/${row.id}/payments`, { method: 'MOBILE_MONEY', amountMinor: '75000', reference: 'TST123456' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.payments.length, 1, 'the guest’s claim was confirmed, not counted twice');
+    assert.equal(r.body.paidMinor, '75000');
+    assert.equal(r.body.status, 'CONFIRMED');
+    const other = rows.find((x) => x.number !== mine.number)!;
+    r = await desk.post(`/admin/occasions/reservations/${other.id}/payments`, { method: 'MOBILE_MONEY', amountMinor: '75000', reference: 'tst123456' });
+    assert.equal(r.status, 409, 'the same transaction on another reservation');
+
+    // The plan for the kitchen: reserved, walk-ins, and what to prepare
+    const plan = (await kitchen.get(`/admin/occasions/${id}`)).body.plan[0];
+    assert.equal(plan.reserved, 11);
+    assert.equal(plan.planFor, 41);
+    assert.equal(plan.items.find((i: { name: string }) => i.name === 'TEST Buffet').qty, 3);
+
+    // At the door
+    r = await desk.post(`/admin/occasions/reservations/${row.id}/status`, { status: 'ARRIVED', arrivedGuests: 5 });
+    assert.equal(r.body.status, 'ARRIVED');
+    assert.equal(r.body.arrivedGuests, 5);
+    assert.equal((await pub.post('/public/occasions/change', { ...guest, token: mine.token })).status, 400, 'no changes after arriving');
+    assert.equal((await pub.post('/public/occasions/cancel', { token: mine.token })).status, 400);
+
+    // Taking a payment back needs the refund permission and a reason
+    const pid = r.body.payments[0].id;
+    r = await owner.post(`/admin/occasions/payments/${pid}/void`, { reason: 'TEST wrong reservation' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.paidMinor, '0');
+
+    // A day with reservations cannot be removed, nor the occasion deleted
+    assert.equal((await owner.patch(`/admin/occasions/${id}`, { ...input, config: { ...config, days: [config.days[1]] } })).status, 409);
+    assert.equal((await owner.del(`/admin/occasions/${id}`)).status, 409);
+    rows = (await owner.get(`/admin/occasions/${id}/reservations`)).body;
+    for (const x of rows) await owner.post(`/admin/occasions/reservations/${x.id}/status`, { status: 'CANCELLED', reason: 'TEST over' });
+    assert.equal((await owner.patch(`/admin/occasions/${id}`, input)).status, 200, 'closed again');
+  });
+
+  test('reads mobile money messages', () => {
+    const a = readMoneyMessage('You have received UGX 150,000 from JANE DOE, 256772000111. Reason: NY48213. Transaction ID: 27845120934. New balance UGX 900,000');
+    assert.deepEqual(a, { amountMinor: '150000', reference: '27845120934', number: 'NY-48213' });
+    assert.deepEqual(readMoneyMessage('hello'), { amountMinor: null, reference: null, number: null });
   });
 });
 

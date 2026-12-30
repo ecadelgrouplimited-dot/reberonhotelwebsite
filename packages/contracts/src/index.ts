@@ -27,3 +27,4 @@ export * from './reviews.js';
 export * from './gallery.js';
 export * from './rounds.js';
 export * from './guest-menu.js';
+export * from './occasions.js';

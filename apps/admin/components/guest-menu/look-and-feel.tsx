@@ -37,7 +37,7 @@ export function LookAndFeel({ data }: { data: GuestMenuAdminDTO }) {
   const preview = (k: GuestMenuThemeKey) => `${data.menuUrl}?theme=${k}`;
 
   return (
-    <div className="grid gap-4 pb-20">
+    <div className="grid gap-4 pb-40">
       {/* Showing now */}
       <div className="card overflow-hidden">
         <div className="relative flex flex-col gap-4 p-5 sm:flex-row sm:items-center" style={{ background: `radial-gradient(120% 120% at 100% 0%, ${now.theme.colors.bg2}, ${now.theme.colors.bg})`, color: now.theme.colors.ink }}>
@@ -154,7 +154,7 @@ export function LookAndFeel({ data }: { data: GuestMenuAdminDTO }) {
       </div>
 
       {/* Save bar */}
-      <div className={cn('fixed inset-x-0 bottom-0 z-30 flex justify-center p-3 transition', dirty ? 'translate-y-0' : 'pointer-events-none translate-y-full opacity-0')}>
+      <div className={cn('fixed inset-x-0 bottom-20 z-40 flex justify-center p-3 transition', dirty ? 'translate-y-0' : 'pointer-events-none translate-y-full opacity-0')}>
         <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-2.5 shadow-xl">
           <span className="text-[13px] text-fg-muted">Unsaved changes</span>
           <Button size="sm" variant="ghost" onClick={() => setS(data.settings)}>Undo</Button>

@@ -3317,3 +3317,78 @@ model GuestMenuScan {
   @@index([day])
   @@index([qrId, day])
 }
+
+/// A special day that takes reservations (ADR-113): New Year first. The look, days, packages, deposit and
+/// mobile money numbers are in config (zOccasionConfig).
+model Occasion {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  slug      String   @unique
+  name      String
+  isOpen    Boolean  @default(false)
+  config    Json
+  isSeed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  reservations OccasionReservation[]
+}
+
+model OccasionReservation {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  occasionId    String    @db.Uuid
+  /// "NY-48213": shown at the door and typed as the mobile money reference
+  number        String    @unique
+  /// Made once per form, so a double tap or a retry never books twice
+  requestId     String?   @unique
+  dayId         String
+  partySize     Int
+  name          String
+  /// E.164
+  phone         String
+  email         String?
+  note          String?
+  /// OccasionLine[]: names and prices as they were when picked
+  lines         Json      @default("[]")
+  totalMinor    BigInt    @default(0)
+  depositMinor  BigInt    @default(0)
+  currency      Currency  @default(UGX)
+  /// PENDING | CONFIRMED | ARRIVED | CANCELLED | NO_SHOW
+  status        String    @default("PENDING")
+  arrivedGuests Int?
+  arrivedAt     DateTime?
+  source        String    @default("web")
+  createdByName String?
+  isSeed        Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  occasion Occasion          @relation(fields: [occasionId], references: [id], onDelete: Restrict)
+  payments OccasionPayment[]
+
+  @@index([occasionId, status])
+  @@index([occasionId, phone])
+}
+
+model OccasionPayment {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  reservationId  String   @db.Uuid
+  /// MOBILE_MONEY | CASH | CARD | BANK_TRANSFER
+  method         String
+  amountMinor    BigInt
+  currency       Currency @default(UGX)
+  /// The network's transaction ID; one confirmed payment each (partial unique index in the migration)
+  reference      String?
+  payerPhone     String?
+  note           String?
+  /// CLAIMED (the guest says so) | CONFIRMED | REJECTED | VOID
+  status         String   @default("CONFIRMED")
+  recordedById   String?  @db.Uuid
+  recordedByName String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  reservation OccasionReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@index([reservationId])
+  @@index([status])
+}

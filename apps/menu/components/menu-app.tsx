@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Baby, Check, ChefHat, Copy, CupSoda, Flame, HandPlatter, Leaf, MapPin, Megaphone, MessageCircle, Minus, Phone, Plus, Search,
+  Baby, CalendarDays, Check, ChefHat, Copy, CupSoda, Flame, HandPlatter, Leaf, MapPin, Megaphone, MessageCircle, Minus, Phone, Plus, Search,
   ShoppingBag, Sparkles, Star, Trash2, Wheat, Wifi, X, ChevronUp, type LucideIcon,
 } from 'lucide-react';
 import {
@@ -45,9 +45,11 @@ export interface MenuAppProps {
   initialMenu: string | null;
   at: string | null;
   fromQr: boolean;
+  /** A special day taking reservations now (ADR-113) */
+  reserve: { slug: string; name: string; line: string | null } | null;
 }
 
-export function MenuApp({ data, theme, greeting, subline, initialMenu, at, fromQr }: MenuAppProps) {
+export function MenuApp({ data, theme, greeting, subline, initialMenu, at, fromQr, reserve }: MenuAppProps) {
   const { settings, menus } = data;
   const [menuSlug, setMenuSlug] = useState(() => menus.find((m) => m.slug === initialMenu)?.slug ?? menus[0]?.slug ?? '');
   const menu = menus.find((m) => m.slug === menuSlug) ?? menus[0];
@@ -299,6 +301,16 @@ export function MenuApp({ data, theme, greeting, subline, initialMenu, at, fromQ
               <Megaphone className="ic-s" aria-hidden />
               <span>{settings.announcement}</span>
             </p>
+          )}
+          {reserve && (
+            <a href={`/reserve/${reserve.slug}`} className="reserve-card">
+              <CalendarDays className="ic" aria-hidden />
+              <span>
+                <strong>{reserve.name}</strong>
+                {reserve.line && <span>{reserve.line}</span>}
+              </span>
+              <b>Reserve</b>
+            </a>
           )}
         </section>
 

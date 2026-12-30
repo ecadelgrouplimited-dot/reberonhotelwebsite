@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { GUEST_MENU_THEMES, resolveGuestMenuTheme, type GuestMenuThemeKey } from '@reberon/contracts';
-import { readMenu } from '@/lib/api';
+import { currentOccasion, readMenu } from '@/lib/api';
 import { MenuApp } from '@/components/menu-app';
 
 // Prices, sold-out items and the day's theme are always current.
@@ -35,7 +35,7 @@ export async function generateMetadata({ searchParams }: { searchParams: SP }): 
 }
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
-  const { sp, data, resolved } = await look(searchParams);
+  const [{ sp, data, resolved }, occasion] = await Promise.all([look(searchParams), currentOccasion()]);
   if (!data || !resolved) {
     return (
       <main className="down">
@@ -58,6 +58,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         initialMenu={one(sp.m)}
         at={at ? at.slice(0, 60) : null}
         fromQr={!!at}
+        reserve={occasion ? { slug: occasion.slug, name: occasion.name, line: occasion.config.subline } : null}
       />
     </>
   );

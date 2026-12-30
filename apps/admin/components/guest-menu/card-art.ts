@@ -99,6 +99,9 @@ export interface CardOptions {
   style: QrStyle;
   /** The menu's address, printed small under the code */
   host: string;
+  /** Other words than the menu's (a reservations poster) */
+  heading?: string;
+  script?: string;
 }
 
 /** One card, A6 at 300 dpi. */
@@ -150,10 +153,13 @@ export async function drawCard(card: Card, o: CardOptions): Promise<HTMLCanvasEl
   // Heading
   ctx.fillStyle = L.accent;
   ctx.font = `${mm(9.5)}px ${F.slab}, Georgia, serif`;
-  spaced(ctx, 'OUR MENU', cx, mm(24), mm(0.9));
+  const heading = o.heading ?? 'OUR MENU';
+  const hs = fit(ctx, heading, (s) => `${s}px ${F.slab}, Georgia, serif`, mm(9.5), inner - heading.length * mm(0.9));
+  ctx.font = `${hs}px ${F.slab}, Georgia, serif`;
+  spaced(ctx, heading, cx, mm(24), mm(0.9));
   ctx.fillStyle = L.ink;
   ctx.font = `${mm(8)}px ${F.script}, cursive`;
-  ctx.fillText('Scan, browse, enjoy', cx, mm(34));
+  ctx.fillText(o.script ?? 'Scan, browse, enjoy', cx, mm(34));
 
   // The code, on white, framed
   const box = mm(62);

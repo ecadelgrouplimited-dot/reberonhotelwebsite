@@ -61,6 +61,9 @@ export const PERMISSIONS = [
   'rounds:manage',
   /** The guest menu at menu.reberonhotel.com: its content, QR codes and look (ADR-106) */
   'menu:manage',
+  /** Special-day reservations (ADR-113): work the list; set the day up */
+  'occasions:operate',
+  'occasions:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -78,7 +81,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'dashboard:view', 'rounds:scan', 'reports:read', 'payments:record', 'payments:refund',
     'receipts:read', 'receipts:issue', 'receipts:void', 'quotations:manage',
     'expenses:manage', 'requisitions:request', 'requisitions:approve',
-    'inventory:manage', 'rates:read', 'bookings:read', 'hr:manage', 'day:close',
+    'inventory:manage', 'rates:read', 'bookings:read', 'hr:manage', 'day:close', 'occasions:operate',
   ],
   DESK: [
     'dashboard:view', 'rounds:scan', 'media:read', 'media:upload', 'inbox:read', 'inbox:write',
@@ -86,13 +89,13 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'rates:read', 'payments:record', 'desk:operate', 'rooms:inspect', 'guests:read',
     'guests:write', 'messages:read', 'receipts:read', 'receipts:issue',
     'pos:operate', 'healthclub:operate', 'quotations:manage', 'requisitions:request',
-    'day:close', 'maintenance:report', 'lostfound:manage', 'events:manage',
+    'day:close', 'maintenance:report', 'lostfound:manage', 'events:manage', 'occasions:operate',
   ],
   KITCHEN: [
-    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage', 'occasions:operate',
   ],
   BAR: [
-    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage',
+    'dashboard:view', 'rounds:scan', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report', 'menu:manage', 'occasions:operate',
   ],
   GYM: [
     'dashboard:view', 'rounds:scan', 'healthclub:operate', 'pos:operate', 'inventory:manage', 'requisitions:request', 'maintenance:report',
@@ -176,6 +179,8 @@ export const PERMISSION_INFO: PermissionInfo[] = [
   { key: 'maintenance:manage', group: 'Operations & POS', label: 'Run maintenance', description: 'Assign and close work orders, record costs, and take rooms out of service while they are repaired.' },
   { key: 'lostfound:manage', group: 'Front desk and rooms', label: 'Lost and found', description: 'Log items found in the hotel, match them to guests, return or dispose of them.' },
   { key: 'events:manage', group: 'Website', label: 'Event guest lists', description: 'See who is coming to events, check guests in at the door, add or cancel places.' },
+  { key: 'occasions:operate', group: 'Operations & POS', label: 'Special-day reservations', description: 'See who is coming on New Year and other special days, add and change reservations, mark arrivals. Taking payments also needs “Take payments”.' },
+  { key: 'occasions:manage', group: 'Operations & POS', label: 'Set up special days', description: 'Days, packages, theme, deposit and the mobile money numbers guests pay to; open and close reservations.', money: true },
   { key: 'careers:manage', group: 'Operations & POS', label: 'Careers & applications', description: 'Post jobs, read applications and CVs, move applicants through interviews and hire them.' },
   { key: 'requisitions:request', group: 'Operations & POS', label: 'Submit requisitions', description: 'Request departmental stock replenishment, supplies or maintenance.' },
   { key: 'requisitions:approve', group: 'Operations & POS', label: 'Approve & disburse requisitions', description: 'Manager/Director approval and store disbursement for requisitions.', money: true },

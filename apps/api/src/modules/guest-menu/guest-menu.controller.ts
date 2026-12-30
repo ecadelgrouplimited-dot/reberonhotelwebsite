@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   zGuestMenuInput,
   zGuestMenuItemInput,
@@ -129,7 +129,9 @@ export class GuestMenuAdminController {
 export class GuestMenuPublicController {
   constructor(private readonly menu: GuestMenuService) {}
 
+  // Every page view comes from the menu app's one address, and the answer is cached.
   @Get()
+  @SkipThrottle()
   read() {
     return this.menu.publicMenu();
   }

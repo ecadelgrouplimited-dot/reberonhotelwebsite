@@ -132,6 +132,20 @@ export function defaultNotificationRules() {
         emailEnabled: false,
       },
       {
+        id: 'SPECIAL_DAY',
+        label: 'Special-Day Reservation',
+        description: 'Fires when a guest reserves for New Year or another special day, cancels, or says they have paid.',
+        category: 'FRONT_DESK',
+        urgency: 'HIGH',
+        roles: ['DESK', 'MANAGER', 'OWNER'],
+        recipientUserIds: [] as string[],
+        customEmails: [] as string[],
+        popupEnabled: true,
+        soundEnabled: true,
+        soundTone: 'soft',
+        emailEnabled: false,
+      },
+      {
         id: 'NEW_APPLICATION',
         label: 'New Job Application',
         description: 'Fires when someone applies for a job on the careers page.',
@@ -205,6 +219,8 @@ export function ruleIdForAction(action: string): string | null {
   if (/^maintenance\.(report_urgent|out_of_service)$/.test(action)) return 'MAINTENANCE_FAULT';
   // Routine maintenance and lost-and-found updates are not alerts (assignees get their own push).
   if (action.startsWith('maintenance.') || action.startsWith('lostfound.')) return null;
+  if (/^occasion\.(reserved|cancelled|claimed)$/.test(action)) return 'SPECIAL_DAY';
+  if (action.startsWith('occasion.')) return null;
   if (action === 'event.rsvp') return 'EVENT_RSVP';
   if (action === 'careers.application') return 'NEW_APPLICATION';
   // Other event, careers and consent activity is housekeeping, not an alert.
@@ -228,6 +244,7 @@ export function hrefForAction(action: string, entityType: string | null, entityI
   if (entityType === 'Feedback' && entityId) return `/feedback?open=${entityId}`;
   if (entityType === 'WorkOrder' && entityId) return `/maintenance?open=${entityId}`;
   if (entityType === 'JobApplication' && entityId) return `/careers?open=${entityId}`;
+  if (action.startsWith('occasion.')) return entityType === 'OccasionReservation' && entityId ? `/special-days?open=${entityId}` : '/special-days';
   if (entityType === 'Event' && entityId) return `/website/events/${entityId}/guests`;
   if (action.includes('check_out') || action.includes('housekeeping') || action.includes('hk')) return '/housekeeping';
   if (action.includes('desk') || action.includes('check_in')) return '/desk';

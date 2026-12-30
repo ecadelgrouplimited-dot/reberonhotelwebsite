@@ -28,6 +28,7 @@ import { LaunchModule } from './modules/launch/launch.module.js';
 import { StockModule } from './modules/stock/stock.module.js';
 import { RoundsModule } from './modules/rounds/rounds.module.js';
 import { GuestMenuModule } from './modules/guest-menu/guest-menu.module.js';
+import { OccasionsModule } from './modules/occasions/occasions.module.js';
 import { HealthController } from './modules/health.controller.js';
 
 @Module({
@@ -52,6 +53,7 @@ import { HealthController } from './modules/health.controller.js';
     LaunchModule,
     RoundsModule,
     GuestMenuModule,
+    OccasionsModule,
     StockModule,
     PublicLifeModule,
   ],

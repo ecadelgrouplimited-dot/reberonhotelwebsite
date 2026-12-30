@@ -48,6 +48,7 @@ const SHORT: Record<string, string> = {
   '/lost-found': 'Lost & Found',
   '/pos': 'POS',
   '/pos/tables': 'Tables',
+  '/special-days': 'Special Days',
   '/guest-menu': 'Guest Menu',
   '/health-club': 'Health Club',
   '/rounds': 'Rounds',
@@ -109,6 +110,7 @@ const SPECIAL_TINT: Record<string, [string, string]> = {
   '/rack': ['#22C55E', '#15803D'],
   '/health-club': ['#06B6D4', '#0E7490'],
   '/rounds': ['#D76E1B', '#1A1E43'],
+  '/special-days': ['#B8892C', '#12121F'],
   '/guest-menu': ['#E11D2A', '#3A0C12'],
 };
 
