@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import {
   OCCASION_EXPECTED,
   OCCASION_STATUS_LABELS,
@@ -10,6 +11,8 @@ import {
   zOccasionConfig,
   type MediaRef,
   type OccasionAdminDTO,
+  type OccasionBannerDTO,
+  type OccasionBannerState,
   type OccasionConfig,
   type OccasionDay,
   type OccasionDayPlan,
@@ -40,6 +43,7 @@ import { RedisService } from '../../common/redis.service.js';
 import { AuditService } from '../../common/audit.service.js';
 import type { AuthUser } from '../../common/auth.js';
 import { badRequest, conflict, notFound } from '../../common/errors.js';
+import { Events } from '../../common/events.js';
 import { env } from '../../config.js';
 import { toMediaRef } from '../content/mappers.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -71,6 +75,7 @@ export class OccasionsService {
     private readonly redis: RedisService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /* ───────────── Shapes ───────────── */
@@ -171,7 +176,7 @@ export class OccasionsService {
     const c = this.config(o);
     const taken = await this.reservedByDay(this.prisma, o.id);
     const reason = this.closedReason(o, c);
-    const { days, coverId, ...rest } = c;
+    const { days, coverId, banner: _b, ...rest } = c;
     return {
       slug: o.slug,
       name: o.name,
@@ -195,6 +200,54 @@ export class OccasionsService {
       .filter(({ o, c }) => !this.closedReason(o, c))
       .sort((a, b) => firstDay(a.c).localeCompare(firstDay(b.c)))[0];
     return next ? this.toPublic(next.o, false) : null;
+  }
+
+  /* ───────────── The banner on the website (ADR-114) ───────────── */
+
+  private bannerState(c: OccasionConfig): OccasionBannerState {
+    const now = new Date();
+    if (!c.banner.isOn) return 'OFF';
+    if (!c.days.some((d) => now < dayEnds(d)) || (c.banner.endsAt && now >= kampalaLocal(c.banner.endsAt))) return 'ENDED';
+    return c.banner.startsAt && now < kampalaLocal(c.banner.startsAt) ? 'SCHEDULED' : 'LIVE';
+  }
+
+  /** The website carries one banner at a time: the live one whose day is over soonest. */
+  private async liveBanner() {
+    const last = (c: OccasionConfig) => c.days.map((d) => d.date).sort().at(-1)!;
+    return (await this.prisma.occasion.findMany())
+      .map((o) => ({ o, c: this.config(o) }))
+      .filter(({ c }) => this.bannerState(c) === 'LIVE')
+      .sort((a, b) => last(a.c).localeCompare(last(b.c)) || a.o.slug.localeCompare(b.o.slug))[0];
+  }
+
+  async banner(): Promise<OccasionBannerDTO | null> {
+    const live = await this.liveBanner();
+    if (!live) return null;
+    const { o, c } = live;
+    const b = c.banner;
+    const now = new Date();
+    const button =
+      b.buttonTo === 'RESERVE' ? (this.closedReason(o, c) ? null : { label: b.buttonLabel ?? 'Reserve your place', href: `${env.MENU_URL}/reserve/${o.slug}` })
+      : b.buttonTo === 'MENU' ? { label: b.buttonLabel ?? 'See the menu', href: env.MENU_URL }
+      : b.buttonTo === 'LINK' && b.buttonUrl ? { label: b.buttonLabel ?? 'Find out more', href: b.buttonUrl }
+      : null;
+    return {
+      key: createHash('sha256').update(JSON.stringify([o.id, b])).digest('base64url').slice(0, 12),
+      theme: b.theme ?? c.theme,
+      title: b.title ?? c.greeting ?? o.name,
+      text: b.text ?? c.subline,
+      days: b.showDays ? c.days.filter((d) => now < dayEnds(d)).map((d) => ({ label: d.label, date: d.date, time: d.time })) : [],
+      image: b.showPhoto ? await this.cover(b.imageId ?? c.coverId) : null,
+      button,
+      effects: b.effects,
+      canClose: b.canClose,
+      places: b.places,
+      pages: b.pages,
+    };
+  }
+
+  private async refreshWebsite() {
+    await this.events.emitAsync(Events.ContentChanged, { tags: ['occasions'] });
   }
 
   /** One by its address. A day that was never opened shows only to the House's preview link. */
@@ -512,6 +565,7 @@ export class OccasionsService {
       };
     });
     const url = `${env.MENU_URL}/reserve/${o.slug}`;
+    const state = this.bannerState(c);
     return {
       id: o.id,
       slug: o.slug,
@@ -521,6 +575,8 @@ export class OccasionsService {
       url,
       previewUrl: `${url}?preview=${mac(`occasion-preview:${o.id}`)}`,
       cover: await this.cover(c.coverId),
+      bannerImage: await this.cover(c.banner.imageId),
+      bannerState: state === 'LIVE' && (await this.liveBanner())?.o.id !== o.id ? 'BEHIND' : state,
       plan,
       toCheck: await this.prisma.occasionPayment.count({ where: { status: 'CLAIMED', reservation: { occasionId: id } } }),
       updatedAt: o.updatedAt.toISOString(),
@@ -531,6 +587,7 @@ export class OccasionsService {
     try {
       const o = await this.prisma.occasion.create({ data: { name: body.name, slug: body.slug, isOpen: body.isOpen, config: body.config as unknown as Prisma.InputJsonValue } });
       await this.audit.record({ actor, action: 'occasion.setup', entityType: 'Occasion', entityId: o.id, summary: `Special day added: ${o.name}` });
+      await this.refreshWebsite();
       return this.admin(o.id);
     } catch (e) {
       if (isUnique(e)) throw conflict('Another special day uses that web address');
@@ -550,8 +607,10 @@ export class OccasionsService {
         if (lost.length) throw conflict(`${lost.map((d) => d.label).join(' and ')} already has reservations. Switch the day off instead of removing it.`);
         return { before, o: await tx.occasion.update({ where: { id }, data: { name: body.name, slug: body.slug, isOpen: body.isOpen, config: body.config as unknown as Prisma.InputJsonValue } }) };
       });
-      const what = before.isOpen !== o.isOpen ? (o.isOpen ? 'reservations opened' : 'reservations closed') : 'set-up changed';
+      const banner = (x: Occasion) => this.config(x).banner.isOn;
+      const what = before.isOpen !== o.isOpen ? (o.isOpen ? 'reservations opened' : 'reservations closed') : banner(before) !== banner(o) ? (banner(o) ? 'website banner switched on' : 'website banner taken off') : 'set-up changed';
       await this.audit.record({ actor, action: 'occasion.setup', entityType: 'Occasion', entityId: id, summary: `${o.name}: ${what}`, before: { name: before.name, slug: before.slug, isOpen: before.isOpen, config: before.config }, after: { name: o.name, slug: o.slug, isOpen: o.isOpen, config: o.config } });
+      await this.refreshWebsite();
       return this.admin(id);
     } catch (e) {
       if (isUnique(e)) throw conflict('Another special day uses that web address');
@@ -564,6 +623,7 @@ export class OccasionsService {
     if (await this.prisma.occasionReservation.count({ where: { occasionId: id } })) throw conflict('This day has reservations, so it stays on record. Close it instead.');
     await this.prisma.occasion.delete({ where: { id } });
     await this.audit.record({ actor, action: 'occasion.setup', entityType: 'Occasion', entityId: id, summary: `Special day removed: ${o.name}` });
+    await this.refreshWebsite();
   }
 
   /* ───────────── The House: reservations ───────────── */

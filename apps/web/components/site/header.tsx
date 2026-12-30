@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Menu } from 'lucide-react';
 import { t } from '@reberon/contracts/text';
 import { cn } from '@/lib/cn';
+import { DayBannerStrip } from './day-banner';
 import { Logo } from './logo';
 import { MobileNav } from './mobile-nav';
 import { useSite } from './site-provider';
@@ -52,6 +53,7 @@ export function Header() {
         data-hidden={hidden && !menuOpen}
         className={cn('site-header fixed inset-x-0 top-0 z-50 border-b border-transparent', light ? 'text-mist-50' : 'text-fg')}
       >
+        <DayBannerStrip />
         <div className="container-x flex h-[4.5rem] items-center justify-between gap-6">
           <Link href="/" className="relative z-10 -m-2 p-2" aria-label={`${site.name} — home`}>
             <Logo site={site} />

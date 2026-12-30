@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { BLOCK_MAP, type LText, type MediaRef, type PageDTO, type SiteDTO } from '@reberon/contracts';
 import type { CtaContext } from '@/lib/cta';
 import { SectionHeading } from '@/components/ui/section-heading';
@@ -15,6 +16,7 @@ import { TourEmbed } from './tour-embed';
 import { Cards } from './cards';
 import { Video } from './video';
 import { CookieTable, EventList, JobList } from './life';
+import { DayBannerHere } from '@/components/site/day-banner';
 import type { BlockProps } from './types';
 
 function Gallery({ block, media }: BlockProps<{ eyebrow?: LText; heading?: LText; media?: string[] }>) {
@@ -68,6 +70,8 @@ const REGISTRY: Record<string, (p: BlockProps<never, never>) => React.ReactNode>
 const BLEED = new Set(['hero', 'quote', 'spacer', 'nowStrip', 'manifesto']);
 
 export function Blocks({ page, site, ctx = {} }: { page: Pick<PageDTO, 'blocks' | 'media'>; site: SiteDTO; ctx?: CtaContext }) {
+  // The special-day banner's places inside a page (ADR-114): after the opening section and halfway down
+  const middle = Math.max(1, Math.floor(page.blocks.length / 2)) - 1;
   return (
     <>
       {page.blocks.map((block, index) => {
@@ -75,19 +79,31 @@ export function Blocks({ page, site, ctx = {} }: { page: Pick<PageDTO, 'blocks' 
         if (!C) return null;
         const tone = block.tone && block.tone !== 'default' ? `tone-${block.tone}` : '';
         const el = <C block={block as never} media={page.media} site={site} ctx={ctx} index={index} />;
+        const day = ctx.pagePath && (
+          <>
+            {index === 0 && <DayBannerHere at="UNDER_OPENING" />}
+            {index === middle && <DayBannerHere at="MIDDLE" />}
+          </>
+        );
         if (BLEED.has(block.type)) {
           return (
-            <div key={block.id} id={block.anchor ?? `b-${block.id}`} className={tone} data-block-id={block.id} data-block-label={BLOCK_MAP[block.type]?.label}>
-              {el}
-            </div>
+            <Fragment key={block.id}>
+              <div id={block.anchor ?? `b-${block.id}`} className={tone} data-block-id={block.id} data-block-label={BLOCK_MAP[block.type]?.label}>
+                {el}
+              </div>
+              {day}
+            </Fragment>
           );
         }
         const prevTone = page.blocks[index - 1]?.tone ?? 'default';
         const tight = index > 0 && prevTone === (block.tone ?? 'default') && !BLEED.has(page.blocks[index - 1]!.type);
         return (
-          <section key={block.id} id={block.anchor ?? `b-${block.id}`} className={cn(tone, 'section-y', tight && '!pt-0')} data-block-id={block.id} data-block-label={BLOCK_MAP[block.type]?.label}>
-            {el}
-          </section>
+          <Fragment key={block.id}>
+            <section id={block.anchor ?? `b-${block.id}`} className={cn(tone, 'section-y', tight && '!pt-0')} data-block-id={block.id} data-block-label={BLOCK_MAP[block.type]?.label}>
+              {el}
+            </section>
+            {day}
+          </Fragment>
         );
       })}
     </>

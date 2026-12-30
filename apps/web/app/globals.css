@@ -233,6 +233,31 @@
 .site-header[data-solid='true'] { background: var(--glass); backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px); border-color: var(--line); }
 @media (prefers-reduced-transparency: reduce) { .site-header[data-solid='true'] { background: var(--bg); backdrop-filter: none; } }
 
+/* ───────────── Special-day banner (ADR-114) ───────────── */
+
+/* The strip sits in the fixed header, so the page starts below it. */
+:root:has(.day-strip) { --day-h: 2.75rem; scroll-padding-top: 8.25rem; }
+#main { padding-top: var(--day-h, 0px); }
+/* One card is enough: the one above the footer stands in only on pages without the chosen place. */
+#main:has(.day-here) > .day-stand-in { display: none; }
+.day-fx { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.day-fx i { position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); background: var(--c); border-radius: 999px; opacity: 0; animation: var(--t) linear var(--w) infinite; }
+.day-fx[data-move='fall'] i { top: -8%; animation-name: day-fall; }
+.day-fx[data-move='rise'] i { top: 104%; animation-name: day-rise; }
+.day-fx[data-move='twinkle'] i { animation-name: day-twinkle; animation-timing-function: ease-in-out; }
+.day-fx[data-move='burst'] i { animation-name: day-burst; animation-timing-function: ease-out; box-shadow: 0 -14px 0 -1px var(--c), 0 14px 0 -1px var(--c), 14px 0 0 -1px var(--c), -14px 0 0 -1px var(--c), 10px 10px 0 -1px var(--c), -10px -10px 0 -1px var(--c), 10px -10px 0 -1px var(--c), -10px 10px 0 -1px var(--c); }
+.day-fx[data-shape='paper'] i { border-radius: 1px; height: calc(var(--s) * 1.8); }
+.day-fx[data-shape='petal'] i { border-radius: 100% 0 100% 0; }
+.day-fx[data-shape='heart'] i { background: none; border-radius: 0; }
+.day-fx[data-shape='heart'] i::before { content: '♥'; color: var(--c); font-size: calc(var(--s) * 2.4); line-height: 1; }
+@keyframes day-fall { 0% { transform: none; opacity: 0; } 10%, 85% { opacity: 0.75; } 100% { transform: translate(28px, 30rem) rotate(300deg); opacity: 0; } }
+@keyframes day-rise { 0% { transform: none; opacity: 0; } 10%, 70% { opacity: 0.7; } 100% { transform: translate(-18px, -30rem); opacity: 0; } }
+@keyframes day-twinkle { 0%, 100% { opacity: 0.1; transform: scale(0.6); } 50% { opacity: 0.8; transform: scale(1); } }
+@keyframes day-burst { 0% { opacity: 0; transform: scale(0.1); } 12% { opacity: 0.9; } 45%, 100% { opacity: 0; transform: scale(2.2); } }
+@media (prefers-reduced-motion: reduce) { .day-fx { display: none; } }
+html[data-a11y-motion] .day-fx { display: none; }
+@media print { .day-strip, .day-here, .day-stand-in { display: none !important; } #main { padding-top: 0; } }
+
 /* Details / accordion with animated height (interpolate-size where supported) */
 details.acc::details-content { block-size: 0; overflow: clip; transition: block-size 0.5s var(--ease-out-soft), content-visibility 0.5s allow-discrete; }
 details.acc[open]::details-content { block-size: auto; }

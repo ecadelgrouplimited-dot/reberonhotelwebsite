@@ -2179,3 +2179,68 @@ describe('the concierge says only what the hotel has entered (ADR-109)', () => {
     assert.doesNotMatch(all, /48.?h|complimentary|Prado|Halal|760 ?512 ?691/i);
   });
 });
+
+describe('the special day on the website (ADR-114)', () => {
+  test('switched on and off from the House; one at a time; dates, links and private details are checked', async () => {
+    const pub = new Client();
+    const owner = await as('owner@reberonhotel.com');
+    const desk = await as('desk@reberonhotel.com');
+    const plus = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+    const shown = async () => (await pub.get('/public/occasions/website/banner')).body.banner;
+    const day = (n: string, inDays: number, banner?: object) => ({
+      name: `TEST Banner ${n}`, slug: `test-banner-${n}-${Date.now().toString(36)}`, isOpen: false,
+      config: { theme: 'valentine', prefix: 'TBN', greeting: `TEST ${n}`, days: [{ id: 'd', label: 'TEST Day', date: plus(inDays), capacity: 40, walkIns: 25 }], deposit: { kind: 'NONE', value: 0 }, ...(banner ? { banner } : {}) },
+    });
+    const made: string[] = [];
+    try {
+      // Days set up before banners existed have none
+      const a = day('a', 2);
+      let r = await owner.post('/admin/occasions', a);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const id = r.body.id as string;
+      made.push(id);
+      assert.equal(r.body.bannerState, 'OFF');
+      assert.notEqual((await shown())?.title, 'TEST a');
+      const put = (banner: object, isOpen = false) => owner.patch(`/admin/occasions/${id}`, { ...a, isOpen, config: { ...a.config, banner } });
+
+      assert.equal((await desk.patch(`/admin/occasions/${id}`, a)).status, 403, 'the desk does not change the website');
+      r = await put({ isOn: true, pages: ['/accommodation'], places: ['TOP', 'POPUP'] });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.bannerState, 'LIVE');
+      let b = await shown();
+      assert.equal(b.title, 'TEST a');
+      assert.equal(b.theme, 'valentine', 'the day\'s theme unless another is chosen');
+      assert.deepEqual([b.pages, b.places], [['/accommodation'], ['TOP', 'POPUP']]);
+      assert.equal(b.button, null, 'no way to reserve while reservations are closed');
+      assert.ok(!/walkIns|capacity|payTo/.test(JSON.stringify(b)), 'planning numbers stay in the House');
+      const key = b.key;
+
+      r = await put({ isOn: true, theme: 'christmas' }, true);
+      b = await shown();
+      assert.equal(b.theme, 'christmas');
+      assert.ok(b.button.href.endsWith(`/reserve/${a.slug}`));
+      assert.notEqual(b.key, key, 'a changed banner shows again to those who closed the old one');
+      assert.equal((await pub.get(`/public/occasions/${a.slug}`)).body.config.banner, undefined);
+
+      // Links and dates
+      for (const buttonUrl of ['javascript:alert(1)', '//evil.example', '/\\evil.example', 'http://plain.example', null]) assert.equal((await put({ buttonTo: 'LINK', buttonUrl })).status, 422, String(buttonUrl));
+      assert.equal((await put({ isOn: true, places: [] })).status, 422);
+      assert.equal((await put({ isOn: true, buttonTo: 'LINK', buttonUrl: '/events' })).status, 200);
+      assert.equal((await shown()).button.href, '/events');
+      assert.equal((await put({ isOn: true, startsAt: `${plus(1)}T09:00` })).body.bannerState, 'SCHEDULED');
+      assert.notEqual((await shown())?.title, 'TEST a');
+      assert.equal((await put({ isOn: true, endsAt: `${plus(-1)}T09:00` })).body.bannerState, 'ENDED');
+
+      // Two on: the day that ends sooner has the website, then the other takes over
+      await put({ isOn: true });
+      r = await owner.post('/admin/occasions', day('b', 9, { isOn: true }));
+      made.push(r.body.id);
+      assert.equal(r.body.bannerState, 'BEHIND');
+      assert.equal((await shown()).title, 'TEST a');
+      assert.equal((await put({ isOn: false })).body.bannerState, 'OFF');
+      assert.equal((await shown()).title, 'TEST b');
+    } finally {
+      for (const id of made) assert.equal((await owner.del(`/admin/occasions/${id}`)).status, 204);
+    }
+  });
+});

@@ -1,16 +1,16 @@
 'use client';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Check, Copy, Download, Plus, Trash2 } from 'lucide-react';
-import { GUEST_MENU_THEME_PRESETS, GUEST_MENU_THEMES, type OccasionAdminDTO, type OccasionConfig, type OccasionInput } from '@reberon/contracts';
+import { Copy, Download, Plus, Trash2 } from 'lucide-react';
+import { zOccasionBanner, type OccasionAdminDTO, type OccasionConfig, type OccasionInput } from '@reberon/contracts';
 import { ApiError, del, patch, post } from '@/lib/api';
-import { cn } from '@/lib/cn';
 import { Section } from '@/components/ui/bits';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
 import { SelectInput, Switch, TextArea, TextInput } from '@/components/ui/field';
 import { ImageField } from '@/components/guest-menu/menu-editor';
 import { cardPng, cardsPdf, openPdf, saveFile, type CardOptions } from '@/components/guest-menu/card-art';
+import { ThemePicker } from './theme-picker';
 import { QR_STYLES } from '@/components/guest-menu/qr-art';
 
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -28,7 +28,7 @@ function blank(base: OccasionAdminDTO | null): OccasionInput {
       theme: 'classic', greeting: null, subline: null, message: null, coverId: null, prefix: 'RB',
       days: [{ id: newId(), label: '', date: '', time: null, note: null, capacity: null, walkIns: 0, isOpen: true }],
       options: [], useMenu: true, maxParty: 20, closesAt: null, editUntil: null, deposit: { kind: 'NONE', value: 0 },
-      payTo: base?.config.payTo ?? [], payNote: base?.config.payNote ?? null, phone: base?.config.phone ?? null, whatsapp: base?.config.whatsapp ?? null, terms: null,
+      payTo: base?.config.payTo ?? [], payNote: base?.config.payNote ?? null, phone: base?.config.phone ?? null, whatsapp: base?.config.whatsapp ?? null, terms: null, banner: zOccasionBanner.parse({}),
     },
   };
 }
@@ -92,20 +92,7 @@ export function SetupTab({ data, base, onSaved, onCancel }: { data: OccasionAdmi
       </Section>
 
       <Section title="Theme" description="Colours and effects on the guest page and the ticket">
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {GUEST_MENU_THEMES.map((k) => {
-            const t = GUEST_MENU_THEME_PRESETS[k];
-            const on = c.theme === k;
-            return (
-              <button key={k} type="button" aria-pressed={on} onClick={() => set('theme', k)} className={cn('overflow-hidden rounded-xl border-2 text-left', on ? 'border-accent' : 'border-line hover:border-line-strong')}>
-                <span className="flex h-14 items-center gap-1.5 px-3" style={{ background: `linear-gradient(120deg, ${t.colors.bg}, ${t.colors.bg2})` }}>
-                  {[t.colors.accent, t.colors.band, t.colors.ink].map((x, i) => <i key={i} className="size-4 rounded-full" style={{ background: x }} />)}
-                </span>
-                <span className="flex items-center justify-between px-3 py-2 text-[13px] font-semibold">{t.name}{on && <Check className="size-4 text-accent" />}</span>
-              </button>
-            );
-          })}
-        </div>
+        <ThemePicker value={c.theme} onChange={(k) => set('theme', k)} />
       </Section>
 
       <Section title="Days" description="Guests choose one of these" actions={<Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => set('days', [...c.days, { id: newId(), label: '', date: '', time: null, note: null, capacity: null, walkIns: 0, isOpen: true }])}>Add a day</Button>}>

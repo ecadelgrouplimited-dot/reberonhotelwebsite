@@ -16,7 +16,8 @@ import { ComingSoonGate, StaffPreviewBar } from '@/components/site/coming-soon-g
 import { SipiConciergeWidget } from '@/components/concierge/sipi-concierge-widget';
 import { CookieConsent } from '@/components/site/cookie-consent';
 import { A11yPanel } from '@/components/site/a11y-panel';
-import { t, typographyVars, readTypography } from '@reberon/contracts';
+import { GUEST_MENU_THEME_PRESETS, t, typographyVars, readTypography } from '@reberon/contracts';
+import { DayBannerEnd, DayBannerPopup, DayBannerProvider } from '@/components/site/day-banner';
 import { FONT_CLASSES } from '@/lib/fonts';
 import './globals.css';
 
@@ -83,7 +84,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [site, rooms, facilities, draft, staffSession] = await Promise.all([api.site(), api.roomTypes(), api.facilities().catch(() => []), draftMode(), getStaffSession()]);
+  const [site, rooms, facilities, draft, staffSession, day] = await Promise.all([
+    api.site(),
+    api.roomTypes(),
+    api.facilities().catch(() => []),
+    draftMode(),
+    getStaffSession(),
+    // An extra: the site never fails for want of it
+    api.dayBanner().then((r) => r.banner && { ...r.banner, look: GUEST_MENU_THEME_PRESETS[r.banner.theme] }).catch(() => null),
+  ]);
   const isMaintenance = site.features.maintenanceMode ?? true;
   const canViewSite = !isMaintenance || draft.isEnabled || !!staffSession;
 
@@ -96,18 +105,22 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <SiteProvider site={site} rooms={rooms}>
           {canViewSite ? (
-            <>
+            <DayBannerProvider banner={day}>
               {draft.isEnabled && <PreviewBanner />}
               {draft.isEnabled && <PreviewBridge adminOrigin={process.env.ADMIN_URL ?? 'http://localhost:3001'} />}
               {isMaintenance && staffSession && <StaffPreviewBar userName={staffSession.name} userEmail={staffSession.email} />}
               <Header />
-              <main id="main">{children}</main>
+              <main id="main">
+                {children}
+                <DayBannerEnd />
+              </main>
               <Footer site={site} />
               <ActionBar />
               <EnquirySheet />
               <SmoothScroll />
               <RevealFallback />
-            </>
+              <DayBannerPopup />
+            </DayBannerProvider>
           ) : (
             <ComingSoonGate site={site} rooms={rooms} />
           )}

@@ -13,9 +13,10 @@ import { useConfirm } from '@/components/ui/confirm';
 import { SelectInput } from '@/components/ui/field';
 import { ReservationsTab } from '@/components/special-days/reservations';
 import { PlanTab } from '@/components/special-days/plan';
+import { BannerTab } from '@/components/special-days/banner';
 import { SetupTab } from '@/components/special-days/setup';
 
-type Tab = 'list' | 'plan' | 'setup';
+type Tab = 'list' | 'plan' | 'banner' | 'setup';
 
 /** New Year and other special days (ADR-113): who is coming, what to prepare, who has paid. */
 export default function SpecialDaysPage() {
@@ -29,7 +30,7 @@ export default function SpecialDaysPage() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const t = q.get('tab') as Tab | null;
-    if (t && ['list', 'plan', 'setup'].includes(t)) setTab(t);
+    if (t && ['list', 'plan', 'banner', 'setup'].includes(t)) setTab(t);
     setOpenId(q.get('open'));
   }, []);
   const list = useQuery({ queryKey: ['occasions'], queryFn: () => get<OccasionRowDTO[]>('/occasions') });
@@ -122,13 +123,15 @@ export default function SpecialDaysPage() {
                 items={[
                   { value: 'list', label: 'Reservations', count: rows.data?.length },
                   { value: 'plan', label: 'What to prepare' },
-                  ...(can('occasions:manage') ? [{ value: 'setup' as const, label: 'Set up' }] : []),
+                  ...(can('occasions:manage') ? [{ value: 'banner' as const, label: 'Website banner' }, { value: 'setup' as const, label: 'Set up' }] : []),
                 ]}
               />
               {tab === 'list' ? (
                 <ReservationsTab o={d} rows={rows.data} error={rows.error as Error | null} openId={openId} setOpenId={setOpenId} onChanged={changed} />
               ) : tab === 'plan' ? (
                 <PlanTab o={d} />
+              ) : !can('occasions:manage') ? null : tab === 'banner' ? (
+                <BannerTab key={d.id} data={d} onSaved={changed} />
               ) : (
                 <SetupTab key={d.id} data={d} base={null} onSaved={changed} onCancel={null} />
               )}

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { MediaRef } from './dto.js';
-import { GUEST_MENU_THEMES } from './guest-menu.js';
+import { GUEST_MENU_THEMES, type GuestMenuThemeKey } from './guest-menu.js';
 
 /**
  * Reservations for a special day (ADR-113): New Year first, then any day the hotel sets up.
@@ -60,6 +60,72 @@ export const zOccasionOption = z.object({
 });
 export type OccasionOption = z.infer<typeof zOccasionOption>;
 
+/* ───────────── The day's banner on the website (ADR-114) ───────────── */
+
+/** Where on a page it shows. Pages without sections (a room, the gallery) show the inline ones above the footer. */
+export const OCCASION_BANNER_PLACES = ['TOP', 'UNDER_OPENING', 'MIDDLE', 'BOTTOM', 'POPUP'] as const;
+export type OccasionBannerPlace = (typeof OCCASION_BANNER_PLACES)[number];
+export const OCCASION_BANNER_PLACE_LABELS: Record<OccasionBannerPlace, { name: string; hint: string }> = {
+  TOP: { name: 'Strip at the top', hint: 'A slim line above the menu' },
+  UNDER_OPENING: { name: 'Under the opening section', hint: 'A large card after the first photo' },
+  MIDDLE: { name: 'Middle of the page', hint: 'A large card halfway down' },
+  BOTTOM: { name: 'Above the footer', hint: 'A large card at the end' },
+  POPUP: { name: 'Pop-up', hint: 'Opens once for each visitor' },
+};
+
+export const zOccasionBanner = z
+  .object({
+    isOn: z.boolean().default(false),
+    places: z.array(z.enum(OCCASION_BANNER_PLACES)).max(5).default(['TOP', 'UNDER_OPENING']),
+    pages: z.array(z.string().regex(/^\/[a-z0-9/-]*$/, 'Choose a page')).max(60).default([]),
+    /** null = the special day's own theme */
+    theme: z.enum(GUEST_MENU_THEMES).nullish().transform((v) => v ?? null),
+    /** null = the day's greeting and line */
+    title: optText(80),
+    text: optText(240),
+    showDays: z.boolean().default(true),
+    showPhoto: z.boolean().default(true),
+    /** null = the day's photo */
+    imageId: z.string().uuid().nullish().transform((v) => v ?? null),
+    /** RESERVE shows only while reservations are open */
+    buttonTo: z.enum(['RESERVE', 'MENU', 'LINK', 'NONE']).default('RESERVE'),
+    buttonLabel: optText(40),
+    buttonUrl: z.string().trim().max(300).nullish().transform((v) => v || null),
+    /** Snow, stars, confetti: whatever the theme brings */
+    effects: z.boolean().default(true),
+    /** Visitors can close the strip at the top */
+    canClose: z.boolean().default(true),
+    /** Kampala time; null = now */
+    startsAt: localTime.nullish().transform((v) => v ?? null),
+    /** Kampala time; null = until the last day is over */
+    endsAt: localTime.nullish().transform((v) => v ?? null),
+  })
+  .superRefine((v, ctx) => {
+    if (v.isOn && !v.places.length) ctx.addIssue({ code: 'custom', path: ['places'], message: 'Choose at least one place for the banner' });
+    if (v.buttonTo === 'LINK' && !/^(\/(?![\/\\])|https:\/\/)\S*$/.test(v.buttonUrl ?? '')) ctx.addIssue({ code: 'custom', path: ['buttonUrl'], message: 'Start the link with / or https://' });
+    if (v.startsAt && v.endsAt && v.endsAt <= v.startsAt) ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'The banner must end after it starts' });
+  });
+export type OccasionBanner = z.infer<typeof zOccasionBanner>;
+
+/** BEHIND = on, but another special day that ends sooner has the website. */
+export type OccasionBannerState = 'OFF' | 'SCHEDULED' | 'LIVE' | 'BEHIND' | 'ENDED';
+
+/** What the website needs to draw it. */
+export interface OccasionBannerDTO {
+  /** Changes when the banner does, so a visitor who closed the old one sees the new one */
+  key: string;
+  theme: GuestMenuThemeKey;
+  title: string;
+  text: string | null;
+  days: { label: string; date: string; time: string | null }[];
+  image: MediaRef | null;
+  button: { label: string; href: string } | null;
+  effects: boolean;
+  canClose: boolean;
+  places: OccasionBannerPlace[];
+  pages: string[];
+}
+
 export const zOccasionConfig = z
   .object({
     theme: z.enum(GUEST_MENU_THEMES),
@@ -85,6 +151,8 @@ export const zOccasionConfig = z
     phone: optText(30),
     whatsapp: optText(30),
     terms: optText(1000),
+    /** Absent on days set up before the banner existed */
+    banner: zOccasionBanner.default(() => zOccasionBanner.parse({})),
   })
   .superRefine((v, ctx) => {
     const unique = (list: { id: string }[], path: string) => new Set(list.map((x) => x.id)).size === list.length || ctx.addIssue({ code: 'custom', path: [path], message: 'Two entries share an id' });
@@ -209,7 +277,7 @@ export interface OccasionPublicDTO {
   /** Taking reservations now */
   isOpen: boolean;
   closedReason: string | null;
-  config: Omit<OccasionConfig, 'days' | 'coverId'> & { days: (Omit<OccasionDay, 'walkIns' | 'capacity'> & { left: number | null; isPast: boolean })[] };
+  config: Omit<OccasionConfig, 'days' | 'coverId' | 'banner'> & { days: (Omit<OccasionDay, 'walkIns' | 'capacity'> & { left: number | null; isPast: boolean })[] };
   cover: MediaRef | null;
 }
 
@@ -242,6 +310,8 @@ export interface OccasionAdminDTO extends OccasionInput {
   /** Shows the page before it is open */
   previewUrl: string;
   cover: MediaRef | null;
+  bannerImage: MediaRef | null;
+  bannerState: OccasionBannerState;
   plan: OccasionDayPlan[];
   /** Payments guests say they made, waiting for staff to check */
   toCheck: number;

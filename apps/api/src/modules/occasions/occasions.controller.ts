@@ -117,6 +117,13 @@ export class OccasionsPublicController {
     return { occasion: await this.svc.current() };
   }
 
+  /** For the website: the banner to show now, if any (ADR-114). */
+  @Get('website/banner')
+  @SkipThrottle()
+  async banner() {
+    return { banner: await this.svc.banner() };
+  }
+
   @Post('open')
   @HttpCode(200)
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
